@@ -19,6 +19,9 @@ State.lua
 Chain.lua
 Details.lua
 Nav.lua
+MapzerothRoads.lua
+MapzerothCityPaths.lua
+RoadNavigation.lua
 Theme.lua
 Brand.lua
 Tree.lua
@@ -27,10 +30,13 @@ ZoneMap.lua
 Window.lua
 Arrow.lua
 Route.lua
+Plan.lua
 MapRoute.lua
 Paths.lua
 Services.lua
 Travel.lua
+MapzerothFlights.lua
+FlightTimer.lua
 QuickBar.lua
 Toast.lua
 Current.lua
@@ -39,6 +45,10 @@ Plates.lua
 QuestAreas.lua
 Corpse.lua
 Nearby.lua
+Trainer.lua
+Gather.lua
+Gear.lua
+Auction.lua
 QuestCard.lua
 MinimapButton.lua
 Hooks.lua

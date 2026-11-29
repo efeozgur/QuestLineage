@@ -116,4 +116,18 @@ Eq(QL.TitleColor(3, QL.TestContext({ level = 5 })), nil, "a normal quest keeps t
 -- live objectives only for a quest in the log
 Eq(QL.LiveObjectives(3), nil, "not in the log")
 
+-- forecast: XP of a list of quests in order, at the level reached by then
+do
+	local ctx = { level = 5, done = { [5] = true } }
+	local f = QL.QuestsForecast({ 3, 5, 99 }, ctx)
+	Eq(f.count, 2, "a done quest is skipped")
+	Eq(f.xp, 450, "the quest with XP data counts")
+	Eq(f.unknown, 1, "a quest without XP data is counted as unknown")
+	Eq(f.gain.startLevel, 5, "starts at your level")
+	Check(f.gain.levels > 0, "the gain is above zero")
+	Check(QL.QuestsForecast({ 3, 5, 99 }, ctx) == f, "cached per context")
+	local none = QL.QuestsForecast({}, { level = 5, done = {} })
+	Eq(none.xp, 0, "an empty list gives nothing")
+end
+
 print("details: ok")

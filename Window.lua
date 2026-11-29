@@ -81,14 +81,37 @@ local function newRow(list, height)
 	ck.num = T.Text(ck, 10, C.bg, nil, true)
 	ck.num:SetPoint("CENTER", 0, 0)
 	ck.num:SetJustifyH("CENTER")
+	-- no route: ticks the quest for a route to build. While a route runs the box shows the route
+	-- itself: a click takes a stop out of it (the quest stays in the log) or adds the quest to it.
 	ck:SetScript("OnClick", function(self)
 		local id = r.questId
-		if id then QL.RouteSelect(id, not QL.RouteSelected(id)) end
+		if not id then return end
+		if QL.RouteActive and QL.RouteActive() then
+			if QL.RouteStop and QL.RouteStop(id) then
+				QL.RemoveRouteQuest(id)
+			elseif QL.AddRouteQuest then
+				QL.AddRouteQuest(id, QL.RouteToken and QL.RouteToken())
+			end
+			QL.Tip():Hide()
+			if QL.RenderWindow then QL.RenderWindow(false) end
+			return
+		end
+		QL.RouteSelect(id, not QL.RouteSelected(id))
 	end)
 	ck:SetScript("OnEnter", function(self)
+		local id = r.questId
 		local tip = QL.Tip()
 		tip:SetOwner(self, "ANCHOR_RIGHT")
-		tip:AddLine(L("Add to the route"), 1, 1, 1)
+		if QL.RouteActive and QL.RouteActive() then
+			if id and QL.RouteStop and QL.RouteStop(id) then
+				tip:AddLine(L("Remove from the route"), 1, 1, 1)
+				tip:AddLine(L("The quest stays in your log."), 0.6, 0.62, 0.68)
+			else
+				tip:AddLine(L("Add to the running route"), 1, 1, 1)
+			end
+		else
+			tip:AddLine(L(id and QL.RouteSelected(id) and "Untick" or "Add to the route"), 1, 1, 1)
+		end
 		tip:Show()
 	end)
 	ck:SetScript("OnLeave", function() QL.Tip():Hide() end)
@@ -122,7 +145,7 @@ local function newRow(list, height)
 		if self.onClick then return self.onClick(self) end
 		if not self.openId then return end
 		-- the Quests list also points the arrow at the quest
-		if self.arrowOnClick and not (QL.RouteActive and QL.RouteActive()) then
+		if self.arrowOnClick then
 			if QL.SetArrowTarget then
 				local ok, err = pcall(QL.SetArrowTarget, self.openId)
 				if not ok then QL.Debug("arrow: " .. tostring(err)); QL.Print(L("The arrow could not be built: /ql errors"), "error") end
@@ -434,13 +457,19 @@ local function renderZoneList(page, ctx)
 	page:ShowSort(false)
 	local here = QL.PlayerZone()
 	local zones = QL.ZoneOverview(ctx)
+	if page.recommendContext ~= ctx then
+		page.recommendContext = ctx
+		page.recommendations = QL.SuggestRegions and QL.SuggestRegions(ctx) or {}
+	end
+	local recommended = {}
+	for rank, suggestion in ipairs(page.recommendations or {}) do recommended[suggestion.area] = { rank = rank, quests = suggestion.quests } end
 	local q = pageQuery(page)
 	-- grouped by continent, continents by name; places without one (dungeons) last
 	local groups, order = {}, {}
 	local shown, open = 0, 0
 	for _, z in ipairs(zones) do
 		if not q or z.name:lower():find(q, 1, true) then
-			local key = z.continent or ""
+			local key = recommended[z.area] and "\001" or (z.continent or "")
 			if not groups[key] then groups[key] = {}; order[#order + 1] = key end
 			table.insert(groups[key], z)
 			shown = shown + 1
@@ -448,9 +477,15 @@ local function renderZoneList(page, ctx)
 		end
 	end
 	table.sort(order, function(a, b)
+		if a == b then return false end
+		if a == "\001" then return true end
+		if b == "\001" then return false end
 		if (a == "") ~= (b == "") then return b == "" end
 		return a < b
 	end)
+	if groups["\001"] then
+		table.sort(groups["\001"], function(a, b) return recommended[a.area].rank < recommended[b.area].rank end)
+	end
 	if q then
 		page.sub:SetText(L("%d of %d match"):format(shown, #zones))
 	elseif #zones == 0 then
@@ -464,7 +499,7 @@ local function renderZoneList(page, ctx)
 		local h = placeRow(list, i, y, ZONES_HEAD_H)
 		h.isHeader = true
 		h.title:SetPoint("TOPLEFT", 18, -12)
-		h.title:SetText((key == "" and L("Dungeons and other places") or key):upper())
+		h.title:SetText((key == "\001" and L("Recommended for your level") or key == "" and L("Dungeons and other places") or key):upper())
 		h.title:SetTextColor(unpack(C.dim))
 		h.sub:Hide(); h.sep:Hide()
 		selectRow(h, false)
@@ -474,9 +509,12 @@ local function renderZoneList(page, ctx)
 			i = i + 1
 			local r = placeRow(list, i, y, ZONES_ROW_H)
 			r.zone = z
+			r.recommended = recommended[z.area]
 			r.tipFn = zoneTip
 			r.onClick = function(self)
 				QL.DB().zonesArea = self.zone.area
+		page.recommendedQuests = self.recommended and self.recommended.quests or nil
+		page.recommendedArea = self.zone.area
 				mapMode, focusId = true, nil
 				if page.filter:GetText() ~= "" then page.filter:SetText("") end
 				QL.RenderWindow(false)
@@ -485,6 +523,7 @@ local function renderZoneList(page, ctx)
 			r.title:SetText((isHere and (T.Hex(C.accent) .. "» |r") or "") .. z.name)
 			r.title:SetTextColor(unpack((z.available + z.active > 0) and C.text or C.muted))
 			local parts = {}
+			if recommended[z.area] then parts[#parts + 1] = L("%d nearby quests"):format(#recommended[z.area].quests) end
 			local lt = zoneLevelText(z, ctx.level)
 			if lt then parts[#parts + 1] = lt end
 			parts[#parts + 1] = L("%d/%d done"):format(z.done, z.total)
@@ -513,6 +552,7 @@ local function renderZoneList(page, ctx)
 end
 
 local function renderZoneQuests(page, ctx, area)
+	if page.recommendedArea ~= area or page.recommendContext ~= ctx then page.recommendedQuests = nil end
 	local T, C = QL.Theme, QL.Theme.C
 	local list = page.list
 	page.back:SetLabel("‹  " .. L("Zones"))
@@ -531,6 +571,17 @@ local function renderZoneQuests(page, ctx, area)
 		local tier = TIER[row.status] or 3
 		return tier, row.id, tier < 3 and QL.QuestXPAt(row.id, ctx.level) or nil, row.level
 	end)
+	if page.recommendedQuests then
+		local rank = {}
+		for i, id in ipairs(page.recommendedQuests) do rank[id] = i end
+		local picked, rest = {}, {}
+		for _, row in ipairs(rows) do
+			if rank[row.id] then picked[rank[row.id]] = row else rest[#rest + 1] = row end
+		end
+		rows = {}
+		for i = 1, #page.recommendedQuests do if picked[i] then rows[#rows + 1] = picked[i] end end
+		for _, row in ipairs(rest) do rows[#rows + 1] = row end
+	end
 	local q = pageQuery(page)
 	local all = #rows
 	if q then
@@ -559,12 +610,14 @@ local function renderZoneQuests(page, ctx, area)
 			r.dist:SetText(QL.DistanceMarkup and QL.DistanceMarkup(id, ctx) or "")
 		end
 		local pointed = QL.ArrowQuest and QL.ArrowQuest() == id
-		r.title:SetText((pointed and (T.Hex(C.accent) .. "» |r") or "") .. QL.QuestTitle(id))
+		local suggested = false
+		for _, suggestedId in ipairs(page.recommendedQuests or {}) do if suggestedId == id then suggested = true; break end end
+		r.title:SetText((pointed and (T.Hex(C.accent) .. "» |r") or "") .. ((not faded and QL.GearMark) and QL.GearMark(id, ctx) or "") .. QL.QuestTitle(id))
 		r.title:SetTextColor(unpack(faded and C.muted or (QL.TitleColor(id, ctx) or C.text)))
 		local s = T.STATUS[st] or T.STATUS.locked
 		local chain = QL.ChainSummary(id, ctx)
 		local dungeon = QL.DungeonMarkup(id)
-		r.sub:SetText((row.level and (QL.LevelMarkup(id, ctx) .. "  ·  ") or "") .. (dungeon and (dungeon .. "  ·  ") or "")
+		r.sub:SetText((suggested and (T.Hex(C.accent) .. L("Suggested") .. "|r  ·  ") or "") .. (row.level and (QL.LevelMarkup(id, ctx) .. "  ·  ") or "") .. (dungeon and (dungeon .. "  ·  ") or "")
 			.. T.Hex(s) .. QL.StatusLabel(id, st, ctx) .. "|r"
 			.. (chain and ("  ·  " .. L("Chain %d/%d"):format(chain.index, chain.total)) or ""))
 		local xp = (not faded) and QL.QuestXPAt(id, ctx.level) or nil
@@ -695,6 +748,18 @@ local function renderQuests()
 	local ctx = QL.Context()
 	-- chain quests live in the Chains tab; by default this list is the standalone ones
 	local quests = QL.ZoneQuestList(area, ctx, { noChains = QL.DB().questsHideChains ~= false })
+	-- Keep selected chain quests visible for review even when the list normally hides chains.
+	if QL.DB().questsHideChains ~= false and QL.RouteSelection then
+		local selected = QL.RouteSelection()
+		if #selected > 0 then
+			local wanted, present = {}, {}
+			for _, id in ipairs(selected) do wanted[id] = true end
+			for _, item in ipairs(quests) do present[item.id] = true end
+			for _, item in ipairs(QL.ZoneQuestList(area, ctx, { noChains = false })) do
+				if wanted[item.id] and not present[item.id] then quests[#quests + 1] = item end
+			end
+		end
+	end
 	local inLog, total = 0, 0
 	for _, q in ipairs(quests) do
 		if q.inLog then inLog = inLog + 1 end
@@ -719,17 +784,43 @@ local function renderQuests()
 	else
 		page.sub:SetText(L("%d quests · %d in your log"):format(#quests, inLog) .. "  ·  " .. T.Hex(C.accent) .. QL.XPText(total) .. "|r")
 	end
+	local selectedOrder = {}
+	local suggestionOrder = page.foot.suggestionOrder
+	if suggestionOrder and QL.RouteSelection then
+		local selection, same = QL.RouteSelection(), true
+		if #selection ~= #suggestionOrder then same = false end
+		for i, id in ipairs(selection) do if id ~= suggestionOrder[i] then same = false; break end end
+		if same then
+			for i, id in ipairs(suggestionOrder) do selectedOrder[id] = i end
+		else
+			page.foot.suggestionOrder = nil
+		end
+	end
+	if next(selectedOrder) then
+		local selected, rest = {}, {}
+		for _, item in ipairs(quests) do
+			local index = selectedOrder[item.id]
+			if index then selected[index] = item else rest[#rest + 1] = item end
+		end
+		local ordered = {}
+		for i = 1, #suggestionOrder do if selected[i] then ordered[#ordered + 1] = selected[i] end end
+		for _, item in ipairs(rest) do ordered[#ordered + 1] = item end
+		quests = ordered
+	end
 	for i, q in ipairs(quests) do
 		local r = listRow(list, i, QUEST_ROW_H)
 		r.questId, r.openId = q.id, q.id
 		r.arrowOnClick = true
 		r.check:Show()
 		r.title:SetPoint("TOPLEFT", 40, -11)
-		local picked = QL.RouteSelected(q.id)
 		local stop = QL.RouteStop and QL.RouteStop(q.id)
+		-- while a route runs only its stops are filled: a tick from before means nothing then
+		local picked = not (QL.RouteActive and QL.RouteActive()) and QL.RouteSelected(q.id)
 		T.Color(r.check.fill, (stop or picked) and C.accent or C.canvas)
 		T.Border(r.check, (stop or picked) and C.accent or C.line)
-		r.check.num:SetText(stop and tostring(stop) or "")
+		local routeInfo = stop and QL.RouteInfo and QL.RouteInfo()
+		local order = stop and ((routeInfo and routeInfo.index or 1) + stop - 1) or selectedOrder[q.id]
+		r.check.num:SetText(order and tostring(order) or "")
 		r.sub:SetPoint("RIGHT", r, "RIGHT", -86, 0)
 		r.distId = q.id
 		r.dist:SetText(QL.DistanceMarkup and QL.DistanceMarkup(q.id, ctx) or "")
@@ -768,11 +859,14 @@ local function renderQuests()
 		foot.go:SetLabel(L("Stop route"))
 		foot.go:SetActive(false)
 		foot.clear:Hide()
+		foot.suggest:Hide()
 	else
+		foot.suggest:SetLabel(L("Suggest nearby quests"))
+		foot.suggest:Show()
 		local n = #QL.RouteSelection()
 		if n == 0 then
 			foot.text:SetText(L("Route"))
-			foot.sub:SetText(L("Tick quests on the left to visit them nearest first."))
+			foot.sub:SetText(L("Suggest nearby quests or tick them on the left."))
 		else
 			foot.text:SetText(L("%d quests ticked"):format(n))
 			foot.sub:SetText(L("Ordered by distance, nearest first, from where you stand."))
@@ -1054,9 +1148,216 @@ local function safe(name, fn, ...)
 	return ok
 end
 
+local function adventureRegionStamp(ctx)
+	local ids = {}
+	for id in pairs(ctx.log or {}) do ids[#ids + 1] = id end
+	table.sort(ids)
+	local parts = { tostring(ctx.level), tostring(ctx.classFlag), tostring(ctx.raceFlag), tostring(QL.PlayerZone and QL.PlayerZone()) }
+	for _, id in ipairs(ids) do parts[#parts + 1] = tostring(id) .. ((ctx.complete and ctx.complete[id]) and ':ready' or ':active') end
+	return table.concat(parts, '|')
+end
+
+local STAGE_VERB = { pickup = 'Pick up', objective = 'Do', turnin = 'Turn in' }
+local UNPLACED_WHY = {
+	unknown = 'No known spot in the database',
+	elsewhere = 'On another continent or map',
+	after = 'Comes after a step without a known spot',
+}
+
+-- "Pick up: A, B  ·  Do: C" for a stop's steps
+local function stopHeadline(stop)
+	local T, C = QL.Theme, QL.Theme.C
+	local byStage, order = {}, {}
+	for _, s in ipairs(stop.steps) do
+		if not byStage[s.stage] then byStage[s.stage] = {}; order[#order + 1] = s.stage end
+		table.insert(byStage[s.stage], QL.QuestTitle(s.id))
+	end
+	local parts = {}
+	for _, st in ipairs(order) do
+		parts[#parts + 1] = T.Hex(C.accent) .. L(STAGE_VERB[st]) .. ':|r ' .. table.concat(byStage[st], ', ')
+	end
+	return table.concat(parts, '  ·  ')
+end
+
+-- where it happens: the step labels (giver, objective, finisher), each once
+local function stopPlace(stop)
+	local seen, out = {}, {}
+	for _, s in ipairs(stop.steps) do
+		local label = s.label
+		if label and not seen[label] then seen[label] = true; out[#out + 1] = label end
+	end
+	return table.concat(out, '  ·  ')
+end
+
+local function questReasonLines(tip, id, info)
+	if not info then return end
+	local parts = {}
+	parts[#parts + 1] = L(info.logged and 'In your log' or 'Not taken yet')
+	parts[#parts + 1] = info.level and L('Level %d'):format(info.level) or L('Level unknown')
+	parts[#parts + 1] = info.xp and QL.XPText(info.xp) or L('XP unknown')
+	if info.class then parts[#parts + 1] = L('Class quest') end
+	if info.chain then parts[#parts + 1] = L('Chain %d/%d'):format(info.chain.index, info.chain.total) end
+	tip:AddLine(QL.QuestTitle(id), 1, 1, 1)
+	tip:AddLine(table.concat(parts, '  ·  '), 0.7, 0.72, 0.78, true)
+end
+
+local function planQuestCount(plan)
+	local n = 0
+	for _ in pairs(plan.info or {}) do n = n + 1 end
+	return n
+end
+
+-- the plan is stale when a quest in it was handed in (or dropped) since it was made
+local function planStale(plan, ctx)
+	for id in pairs(plan.info or {}) do
+		local stage = QL.QuestStage(id, ctx)
+		if not stage then return true end
+		if plan.info[id].logged and not (ctx.log and ctx.log[id]) then return true end
+	end
+	return false
+end
+
+local function renderAdventure()
+	local page, ctx = win.adventurePage, QL.Context()
+	local T, C = QL.Theme, QL.Theme.C
+	local _, _, zone = QL.PlayerZone()
+	page.title:SetText(L('My adventure'))
+	page.zone:SetText((zone or L('Unknown zone')) .. '  ·  ' .. L('Level %d'):format(ctx.level or 0))
+	page.intro:SetText(L('Quests split into steps (pick up, do, turn in), nearest first. Steps at one place share a stop. Distances are straight-line estimates.'))
+	local withAvailable = QL.DB().adventureAvailable ~= false
+	page.available:SetLabel((withAvailable and '✓ ' or '') .. L('Include quests not taken yet'))
+	page.available:SetActive(withAvailable)
+	page.generate:SetLabel(L('Refresh suggestions'))
+	page.start:SetLabel(L('Start guide'))
+	page.routes:SetLabel(L('My routes (%d)'):format(QL.RouteCount and QL.RouteCount() or 0))
+	page.restore:SetLabel(L('Bring back removed (%d)'):format((function() local n = 0; for _ in pairs(page.excluded) do n = n + 1 end; return n end)()))
+	page.restore:SetShown(next(page.excluded) ~= nil)
+	page.regionTitle:SetText(L('Regions for your class'))
+	page.regionNote:SetText(L('Groups of quests for your level whose spots lie close together. Hover for what each rests on and what is not known.'))
+	for _, row in ipairs(page.rows) do row:Hide() end
+	for _, row in ipairs(page.regions) do row:Hide() end
+	page.unplacedHead:Hide()
+	if QL.DataStatus() ~= 'ok' or not QL.IndexReady() then
+		page.message:SetText(L('Quest data is not ready yet.'))
+		page.start:SetEnabled(false)
+		page.summary:SetText('')
+		if page.forecast then page.forecast:Hide() end
+		if QL.DataStatus() == 'ok' and QL.WhenIndexed then QL.WhenIndexed(QL.RenderWindow) end
+		return
+	end
+
+	-- regions (right): what each rests on, and what is missing
+	local stamp = adventureRegionStamp(ctx)
+	if page.regionStamp ~= stamp then
+		page.regionStamp = stamp
+		page.regionSuggestions = ctx.classFlag and QL.SuggestRegions and QL.SuggestRegions(ctx) or {}
+	end
+	local suggestions = page.regionSuggestions or {}
+	page.regionEmpty:SetText(L(not ctx.classFlag and 'Character class is not known yet.' or 'No suitable regions with known locations.'))
+	page.regionEmpty:SetShown(#suggestions == 0)
+	for i, row in ipairs(page.regions) do
+		local s = suggestions[i]
+		row.suggestion = s
+		if s then
+			row.title:SetText((s.here and (T.Hex(C.accent) .. '» |r') or '') .. (QL.AreaName(s.area) or ('#' .. s.area)))
+			local bits = { L('%d nearby quests'):format(#s.quests) }
+			if (s.classQuests or 0) > 0 then bits[#bits + 1] = L('%d class quests'):format(s.classQuests) end
+			if s.lo then bits[#bits + 1] = s.lo == s.hi and L('Lv %d'):format(s.lo) or L('Lv %d–%d'):format(s.lo, s.hi) end
+			row.sub:SetText(table.concat(bits, '  ·  '))
+			local where = s.here and L('You are here') or (s.dist and ('~' .. QL.FormatDistance(s.dist) .. ' ' .. L('straight line')) or (s.elsewhere and L('Elsewhere: %s'):format(s.elsewhere) or L('Distance unknown')))
+			local xp = (s.xp or 0) > 0 and (QL.XPText(s.xp) .. ((s.xpMissing or 0) > 0 and ' +?' or '')) or L('XP unknown')
+			row.why:SetText(T.Hex(C.dim) .. where .. '  ·  ' .. xp .. '|r')
+			row:Show()
+		end
+	end
+
+	-- the plan (left)
+	if not page.plan then
+		page.plan = QL.BuildGuidePlan(ctx, { exclude = page.excluded })
+	end
+	local plan = page.plan
+	local active = QL.RouteActive and QL.RouteActive()
+	local stale = planStale(plan, ctx)
+	local nq = planQuestCount(plan)
+	local msg
+	if stale then msg = L('Quest log changed; refresh the plan.')
+	elseif plan.reason == 'no position' then msg = L('Your position is not known here (an instance?).')
+	elseif plan.reason == 'no level' then msg = L('Character level is not known yet.')
+	elseif #plan.stops == 0 then msg = L('No quests with known spots within about 1500 yards. Refresh after moving, or open a region on the right.')
+	else
+		msg = L('%d quests · %d stops'):format(nq, #plan.stops)
+		if active then msg = msg .. '  ·  ' .. L('a route runs: starting asks to add to it or keep it waiting') end
+	end
+	page.message:SetText(msg)
+	page.summary:SetText(#plan.stops > 0 and (L('About %s in all (straight line)'):format(QL.FormatDistance(plan.total or 0))) or '')
+	-- where the plan leaves you (bottom of the regions column)
+	if QL.ForecastCard and QL.DB().routeForecast ~= false and #plan.quests > 0 then
+		if not page.forecast then
+			page.forecast = QL.ForecastCard(page, false)
+			page.forecast:SetPoint('BOTTOMRIGHT', page, 'BOTTOMRIGHT', -page.gap, 24)
+			page.forecast:SetWidth(page.side)
+		end
+		page.forecast:Set(QL.QuestsForecast(plan.quests, ctx), L('AFTER THIS PLAN'))
+	elseif page.forecast then
+		page.forecast:Hide()
+	end
+	page.start:SetEnabled(#plan.stops > 0 and not stale)
+	page.start:SetAlpha((#plan.stops > 0 and not stale) and 1 or 0.5)
+
+	local list = page.list.child
+	local width = math.max(200, (page.list:GetWidth() or 400))
+	local y, n = 0, 0
+	local function row(kind)
+		n = n + 1
+		local r = page.rows[n] or page.newRow(n)
+		r.kind = kind
+		r:ClearAllPoints()
+		r:SetPoint('TOPLEFT', list, 'TOPLEFT', 0, y)
+		r:SetWidth(width - 10)
+		r:Show()
+		return r
+	end
+	for i, stop in ipairs(plan.stops) do
+		local r = row('stop')
+		r.stopIndex, r.stop, r.questId = i, stop, stop.steps[1].id
+		r.number:SetText(tostring(i))
+		r.number:SetTextColor(unpack(C.accent))
+		r.title:SetText(stopHeadline(stop))
+		local dist = stop.dist and ('~' .. QL.FormatDistance(stop.dist)) or L('distance unknown')
+		r.sub:SetText(T.Hex(C.dim) .. dist .. '|r  ·  ' .. stopPlace(stop))
+		r.up:SetShown(true); r.down:SetShown(true); r.remove:SetShown(true)
+		r.up:SetEnabled(i > 1 and QL.GuidePlanCanMove(plan, i, i - 1))
+		r.down:SetEnabled(i < #plan.stops and QL.GuidePlanCanMove(plan, i, i + 1))
+		r.up:SetAlpha(r.up:IsEnabled() and 1 or 0.35)
+		r.down:SetAlpha(r.down:IsEnabled() and 1 or 0.35)
+		y = y - 62
+	end
+	if #plan.unplaced > 0 then
+		page.unplacedHead:ClearAllPoints()
+		page.unplacedHead:SetPoint('TOPLEFT', list, 'TOPLEFT', 2, y - 6)
+		page.unplacedHead:SetText(L('STEPS WITHOUT A KNOWN SPOT'))
+		page.unplacedHead:Show()
+		y = y - 26
+		for _, u in ipairs(plan.unplaced) do
+			local r = row('unplaced')
+			r.stopIndex, r.stop, r.questId, r.unplaced = nil, nil, u.id, u
+			r.number:SetText('?')
+			r.number:SetTextColor(unpack(C.dim))
+			r.title:SetText(T.Hex(C.dim) .. L(STAGE_VERB[u.stage]) .. ':|r ' .. QL.QuestTitle(u.id))
+			r.sub:SetText(T.Hex(C.dim) .. L(UNPLACED_WHY[u.why] or 'Unknown') .. '|r')
+			r.up:Hide(); r.down:Hide(); r.remove:SetShown(true)
+			y = y - 62
+		end
+	end
+	page.list:SetContentHeight(-y)
+end
+
 function QL.RenderWindow(animate)
 	if not win or not win:IsShown() then return end
 	local page = QL.DB().page or "quests"
+	win.adventureTab:SetLabel(L("Adventure"))
+	win.adventureTab:SetActive(page == "adventure")
+	win.adventurePage:SetShown(page == "adventure")
 	win.questsTab:SetLabel(L("Quests"))
 	win.zoneTab:SetLabel(L("Chains"))
 	win.classTab:SetLabel(L("Class"))
@@ -1079,7 +1380,8 @@ function QL.RenderWindow(animate)
 	win.langTR:SetActive(tr)
 	if not QL.HasWoWTR() then win.langTR.label:SetTextColor(0.4, 0.43, 0.49, 1) end
 	win.legend:SetText(legendText())
-	if page == "quests" then safe("quest list", renderQuests)
+	if page == "adventure" then safe("adventure", renderAdventure); return
+	elseif page == "quests" then safe("quest list", renderQuests)
 	elseif page == "zone" then safe("zone list", renderZone)
 	elseif page == "class" then safe("class list", renderClass)
 	elseif page == "zones" then safe("zones", renderZones)
@@ -1320,6 +1622,7 @@ local function createWindow()
 	local MEDIA = "Interface\\AddOns\\QuestLineage\\Media\\"
 	local y = -8
 	for _, item in ipairs({
+		{ "adventureTab", "nav_zones", "adventure" },
 		{ "questsTab", "nav_quests", "quests" },
 		{ "zoneTab", "nav_chains", "zone" },
 		{ "classTab", "nav_class", "class" },
@@ -1440,10 +1743,10 @@ local function createWindow()
 	f.questsPage = zonePage("sortQuests")
 	do
 		local qp = f.questsPage
-		qp.list:SetPoint("BOTTOMRIGHT", 0, 96)
+		qp.list:SetPoint("BOTTOMRIGHT", 0, 132)
 		local foot = CreateFrame("Frame", nil, qp)
 		foot:SetPoint("BOTTOMLEFT"); foot:SetPoint("BOTTOMRIGHT")
-		foot:SetHeight(92)
+		foot:SetHeight(128)
 		T.Fill(foot, C.header)
 		T.Line(foot, C.line, "TOP")
 		foot.text = T.Text(foot, 12, C.text, nil, true)
@@ -1456,8 +1759,35 @@ local function createWindow()
 		foot.go:SetPoint("BOTTOMLEFT", 16, 12)
 		foot.clear = T.Button(foot, 100, 28)
 		foot.clear:SetPoint("LEFT", foot.go, "RIGHT", 8, 0)
+		foot.suggest = T.Button(foot, 258, 26)
+		foot.suggest:SetPoint("BOTTOMLEFT", 16, 48)
+		foot.suggest:SetScript("OnClick", function()
+			-- the same planner as My adventure (Plan.lua): logged and unaccepted quests, in stage order
+			local ctx = QL.Context()
+			local plan = QL.BuildGuidePlan(ctx, { available = true })
+			local steps = QL.GuidePlanSteps(plan)
+			local ids, seen = {}, {}
+			for _, st in ipairs(steps) do if not seen[st.id] then seen[st.id] = true; ids[#ids + 1] = st.id end end
+			if #ids == 0 then
+				QL.Print(L("No nearby quests with known locations."), "info")
+				return
+			end
+			if qp.filter:GetText() ~= "" then qp.filter:SetText("") end
+			QL.ClearRouteSelection()
+			for _, id in ipairs(ids) do QL.RouteSelect(id, true) end
+			foot.suggestionOrder, foot.suggestionSteps = ids, steps
+			QL.RenderWindow(false)
+		end)
 		foot.go:SetScript("OnClick", function()
-			if QL.RouteActive() then QL.StopRoute() else QL.StartRoute() end
+			-- the suggestion still ticked as it was: follow its steps; otherwise nearest first
+			local steps = foot.suggestionOrder and foot.suggestionSteps
+			if steps then
+				local sel = QL.RouteSelection()
+				if #sel ~= #foot.suggestionOrder then steps = nil end
+				for i, id in ipairs(sel) do if steps and foot.suggestionOrder[i] ~= id then steps = nil end end
+			end
+			foot.suggestionOrder, foot.suggestionSteps = nil, nil
+			if QL.RouteActive() then QL.StopRoute() else QL.StartRoute(nil, false, nil, steps) end
 			QL.RenderWindow(false)
 		end)
 		foot.clear:SetScript("OnClick", function() QL.ClearRouteSelection() end)
@@ -1629,6 +1959,212 @@ local function createWindow()
 		QL.RenderWindow(true)
 	end)
 
+	-- Adventure: a staged plan to review (Plan.lua) without changing the active route until started.
+	local adventure = CreateFrame('Frame', nil, f)
+	adventure:SetPoint('TOPLEFT', RAIL_W, -HEADER_H)
+	adventure:SetPoint('BOTTOMRIGHT')
+	adventure:SetFrameLevel((f:GetFrameLevel() or 1) + 200)
+	T.Fill(adventure, C.bg)
+	local SIDE = 300   -- the regions column
+	local GAP = 24
+	adventure.excluded = {}
+	adventure.title = T.Text(adventure, 24, C.text, nil, true)
+	adventure.title:SetPoint('TOPLEFT', 32, -24)
+	adventure.zone = T.Text(adventure, 13, C.accent, nil, true)
+	adventure.zone:SetPoint('TOPLEFT', adventure.title, 'BOTTOMLEFT', 0, -8)
+	-- left column: everything ends GAP + SIDE + GAP from the right edge
+	adventure.intro = T.Text(adventure, 12, C.muted)
+	adventure.intro:SetPoint('TOPLEFT', 32, -84)
+	adventure.intro:SetPoint('RIGHT', adventure, 'RIGHT', -(GAP + SIDE + GAP), 0)
+	if adventure.intro.SetWordWrap then adventure.intro:SetWordWrap(true) end
+	adventure.available = T.Button(adventure, 250, 24)
+	adventure.available:SetPoint('TOPLEFT', 32, -122)
+	adventure.available:SetScript('OnClick', function()
+		QL.Set('adventureAvailable', QL.DB().adventureAvailable == false)
+		adventure.plan = nil
+		QL.RenderWindow(false)
+	end)
+	adventure.message = T.Text(adventure, 12, C.text, nil, true)
+	adventure.message:SetPoint('LEFT', adventure.available, 'RIGHT', 14, 0)
+	adventure.message:SetPoint('RIGHT', adventure, 'RIGHT', -(GAP + SIDE + GAP), 0)
+	adventure.list = T.Scroll(adventure)
+	adventure.list:SetPoint('TOPLEFT', 32, -158)
+	adventure.list:SetPoint('BOTTOMRIGHT', -(GAP + SIDE + GAP), 72)
+	adventure.unplacedHead = T.Text(adventure.list.child, 10, C.dim, nil, true)
+	adventure.unplacedHead:Hide()
+	adventure.rows = {}
+	function adventure.newRow(i)
+		local row = CreateFrame('Button', nil, adventure.list.child)
+		row:SetHeight(56)
+		row.bg = T.Fill(row, C.card)
+		T.Border(row, C.line)
+		row.number = T.Text(row, 16, C.accent, nil, true)
+		row.number:SetPoint('TOPLEFT', 14, -10)
+		row.title = T.Text(row, 13, C.text, nil, true)
+		row.title:SetPoint('TOPLEFT', 44, -9)
+		row.title:SetPoint('RIGHT', row, 'RIGHT', -112, 0)
+		row.sub = T.Text(row, 11, C.muted)
+		row.sub:SetPoint('TOPLEFT', row.title, 'BOTTOMLEFT', 0, -5)
+		row.sub:SetPoint('RIGHT', row, 'RIGHT', -112, 0)
+		row.remove = T.Button(row, 30, 26)
+		row.remove:SetPoint('RIGHT', -10, 0)
+		row.remove:SetLabel('×')
+		row.down = T.Button(row, 30, 26)
+		row.down:SetPoint('RIGHT', row.remove, 'LEFT', -6, 0)
+		row.down:SetLabel('↓')
+		row.up = T.Button(row, 30, 26)
+		row.up:SetPoint('RIGHT', row.down, 'LEFT', -4, 0)
+		row.up:SetLabel('↑')
+		local function move(offset)
+			local plan, i = adventure.plan, row.stopIndex
+			if plan and i and QL.GuidePlanMove(plan, i, i + offset) then QL.RenderWindow(false) end
+		end
+		row.up:SetScript('OnClick', function() move(-1) end)
+		row.down:SetScript('OnClick', function() move(1) end)
+		row.remove:SetScript('OnClick', function()
+			local plan = adventure.plan
+			if not plan then return end
+			local ids = {}
+			if row.stop then for _, s in ipairs(row.stop.steps) do ids[s.id] = true end else ids[row.questId] = true end
+			for id in pairs(ids) do adventure.excluded[id] = true; QL.GuidePlanRemove(plan, id) end
+			QL.RenderWindow(false)
+		end)
+		row.remove:HookScript('OnEnter', function(self)
+			local tip = QL.Tip(); tip:SetOwner(self, 'ANCHOR_RIGHT')
+			tip:AddLine(L('Remove from the plan'), 1, 1, 1)
+			tip:AddLine(L('Every step of these quests leaves the plan. They stay in your quest log.'), 0.7, 0.7, 0.7, true)
+			tip:Show()
+		end)
+		row.remove:HookScript('OnLeave', function() QL.Tip():Hide() end)
+		row:SetScript('OnEnter', function(self)
+			T.Color(self.bg, C.cardHover)
+			local tip = QL.Tip(); tip:SetOwner(self, 'ANCHOR_RIGHT')
+			local plan, seen = adventure.plan, {}
+			local steps = self.stop and self.stop.steps or { { id = self.questId } }
+			for _, s in ipairs(steps) do
+				if not seen[s.id] then seen[s.id] = true; questReasonLines(tip, s.id, plan and plan.info[s.id]) end
+			end
+			tip:AddLine(L('Click: open the quest'), 0.5, 0.5, 0.5)
+			tip:Show()
+		end)
+		row:SetScript('OnLeave', function(self) T.Color(self.bg, C.card); QL.Tip():Hide() end)
+		row:SetScript('OnClick', function(self) if self.questId then QL.Open(self.questId) end end)
+		adventure.rows[i] = row
+		return row
+	end
+	-- right column: regions
+	adventure.regionTitle = T.Text(adventure, 16, C.text, nil, true)
+	adventure.regionTitle:SetPoint('TOPRIGHT', -GAP, -84)
+	adventure.regionTitle:SetWidth(SIDE)
+	adventure.regionNote = T.Text(adventure, 11, C.muted)
+	adventure.regionNote:SetPoint('TOPLEFT', adventure.regionTitle, 'BOTTOMLEFT', 0, -8)
+	adventure.regionNote:SetWidth(SIDE)
+	if adventure.regionNote.SetWordWrap then adventure.regionNote:SetWordWrap(true) end
+	adventure.regionEmpty = T.Text(adventure, 12, C.dim)
+	adventure.regionEmpty:SetPoint('TOPLEFT', adventure.regionTitle, 'BOTTOMLEFT', 0, -62)
+	adventure.regionEmpty:SetWidth(SIDE)
+	if adventure.regionEmpty.SetWordWrap then adventure.regionEmpty:SetWordWrap(true) end
+	adventure.regions = {}
+	for i = 1, 3 do
+		local row = CreateFrame('Button', nil, adventure)
+		row:SetSize(SIDE, 72)
+		row:SetPoint('TOPRIGHT', -GAP, -158 - (i - 1) * 80)
+		row.bg = T.Fill(row, C.card); T.Border(row, C.line)
+		row.title = T.Text(row, 13, C.text, nil, true)
+		row.title:SetPoint('TOPLEFT', 12, -9); row.title:SetPoint('RIGHT', row, 'RIGHT', -12, 0)
+		row.sub = T.Text(row, 11, C.muted)
+		row.sub:SetPoint('TOPLEFT', row.title, 'BOTTOMLEFT', 0, -5); row.sub:SetPoint('RIGHT', row, 'RIGHT', -12, 0)
+		row.why = T.Text(row, 10, C.dim)
+		row.why:SetPoint('TOPLEFT', row.sub, 'BOTTOMLEFT', 0, -5); row.why:SetPoint('RIGHT', row, 'RIGHT', -12, 0)
+		row:SetScript('OnClick', function(self)
+			if not self.suggestion then return end
+			local zs = win.zonesPage
+			zs.recommendContext, zs.recommendedArea, zs.recommendedQuests = QL.Context(), self.suggestion.area, self.suggestion.quests
+			QL.DB().zonesArea = self.suggestion.area
+			mapMode, focusId = true, nil
+			QL.ShowPage('zones')
+		end)
+		row:SetScript('OnEnter', function(self)
+			T.Color(self.bg, C.cardHover)
+			local s = self.suggestion
+			if not s then return end
+			local tip = QL.Tip(); tip:SetOwner(self, 'ANCHOR_LEFT')
+			tip:AddLine(QL.AreaName(s.area) or ('#' .. s.area), 1, 1, 1)
+			tip:AddLine(L('Rests on'), 0.45, 0.85, 0.8)
+			tip:AddLine('• ' .. L('%d quests from %d levels below yours to %d above, whose spots lie within 600 yards of each other'):format(#s.quests, 4, 3), 0.8, 0.82, 0.86, true)
+			if (s.classQuests or 0) > 0 then tip:AddLine('• ' .. L('%d of them are your class quests'):format(s.classQuests), 0.8, 0.82, 0.86, true) end
+			if (s.xp or 0) > 0 then tip:AddLine('• ' .. L('Known XP at your level: %s'):format(QL.XPText(s.xp)), 0.8, 0.82, 0.86, true) end
+			tip:AddLine(L('Not known'), 0.95, 0.65, 0.35)
+			if (s.xpMissing or 0) > 0 then tip:AddLine('• ' .. L('XP of %d quests'):format(s.xpMissing), 0.8, 0.82, 0.86, true) end
+			if (s.unplaced or 0) > 0 then tip:AddLine('• ' .. L('Where %d more quests for your level are'):format(s.unplaced), 0.8, 0.82, 0.86, true) end
+			tip:AddLine('• ' .. L('Travel time to the zone and how long the quests take (no XP per hour)'), 0.8, 0.82, 0.86, true)
+			tip:AddLine(L('Click: open the zone with these quests first'), 0.5, 0.5, 0.5)
+			tip:Show()
+		end)
+		row:SetScript('OnLeave', function(self) T.Color(self.bg, C.card); QL.Tip():Hide() end)
+		row:Hide()
+		adventure.regions[i] = row
+	end
+	-- footer: refresh, start, removed quests back, the total
+	adventure.generate = T.Button(adventure, 170, 34)
+	adventure.generate:SetPoint('BOTTOMLEFT', 32, 24)
+	adventure.generate:SetScript('OnClick', function() adventure.plan = nil; adventure.regionStamp = nil; QL.RenderWindow(false) end)
+	adventure.start = T.Button(adventure, 170, 34)
+	adventure.start:SetPoint('LEFT', adventure.generate, 'RIGHT', 12, 0)
+	adventure.start:SetActive(true)
+	adventure.start:SetScript('OnClick', function()
+		local plan = adventure.plan
+		if not plan or #plan.stops == 0 then return end
+		local ctx = QL.Context()
+		if planStale(plan, ctx) then
+			adventure.plan = nil
+			QL.Print(L('Quest log changed; review the refreshed plan.'), 'info')
+			QL.RenderWindow(false)
+			return
+		end
+		local steps = QL.GuidePlanSteps(plan)
+		local ids, seen = {}, {}
+		for _, s in ipairs(steps) do if not seen[s.id] then seen[s.id] = true; ids[#ids + 1] = s.id end end
+		local function begin()
+			QL.Set('currentQuest', true)
+			QL.Set('currentLogFilter', 'route')
+			if QL.StartRoute(ids, false, nil, steps) == false then return end
+			adventure.plan = nil
+			f:Hide()
+		end
+		if not (QL.RouteActive and QL.RouteActive()) then begin(); return end
+		-- a route runs: add the plan to it, or keep it waiting and start the plan as a new route
+		local name = QL.RouteName and QL.RouteName() or L('Route')
+		local info = QL.RouteInfo and QL.RouteInfo()
+		local text = L('%s is running (%d stops left).'):format(name, info and #info.order or 0) .. '\n\n'
+			.. L('Add this plan\'s quests to it, or keep it waiting and start the plan as a new route? A waiting route can be continued later under My routes.')
+		local room = QL.RouteRoom and QL.RouteRoom()
+		if not room then
+			text = text .. '\n\n' .. L('%d routes are kept already: delete one under My routes to start a new one.'):format(QL.MAX_ROUTES or 10)
+		end
+		QL.Theme.Confirm(L('A ROUTE IS RUNNING'), text, L('Add to the route'), function()
+			QL.Set('currentQuest', true)
+			QL.Set('currentLogFilter', 'route')
+			QL.MergeIntoRoute(ids, steps)
+			adventure.plan = nil
+			f:Hide()
+		end, room and L('Start as a new route') or nil, room and begin or nil)
+	end)
+	adventure.routes = T.Button(adventure, 150, 26)
+	adventure.routes:SetPoint('LEFT', adventure.start, 'RIGHT', 12, 0)
+	adventure.routes:SetScript('OnClick', function() if QL.ShowRoutesWindow then QL.ShowRoutesWindow() end end)
+	adventure.restore = T.Button(adventure, 190, 26)
+	adventure.restore:SetPoint('LEFT', adventure.routes, 'RIGHT', 12, 0)
+	adventure.restore:SetScript('OnClick', function() adventure.excluded = {}; adventure.plan = nil; QL.RenderWindow(false) end)
+	adventure.restore:Hide()
+	adventure.summary = T.Text(adventure, 11, C.muted)
+	adventure.summary:SetPoint('BOTTOMRIGHT', adventure, 'BOTTOMRIGHT', -(GAP + SIDE + GAP), 34)
+	adventure.summary:SetJustifyH('RIGHT')
+	adventure.side = SIDE
+	adventure.gap = GAP
+	adventure:Hide()
+	f.adventurePage = adventure
+
 	f:SetScript("OnShow", function() f.errorFlag:Hide(); QL.RenderWindow() end)
 	local since = 0
 	f:SetScript("OnUpdate", function(_, elapsed)
@@ -1742,6 +2278,12 @@ local function schedule()
 end
 QL.On("STATE_CHANGED", schedule)
 QL.On("SETTING_CHANGED", schedule)
+-- a route planning setting changed (Options, Route page): the adventure plan and regions are made again
+local PLAN_SETTINGS = { routeForecast = true, adventureAvailable = true, planLevelAbove = true, planGrey = true, planQuests = true, planRadius = true }
+QL.On("SETTING_CHANGED", function(key)
+	local page = win and win.adventurePage
+	if page and PLAN_SETTINGS[key] then page.plan = nil; page.regionStamp = nil end
+end)
 QL.On("ARROW_CHANGED", schedule)
 QL.On("ROUTE_CHANGED", schedule)
 QL.Event("ZONE_CHANGED_NEW_AREA", schedule)

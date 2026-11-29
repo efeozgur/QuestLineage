@@ -131,12 +131,99 @@ function QL.IndexServiceNpc(index, id)
 	end
 end
 
+-- Gathering nodes by their English object name: profession and the skill that opens them (the game's
+-- known values). Filled into index.gather[name] = { object ids } by the same object pass as mailboxes.
+QL.GATHER_NODES = {
+	-- Mining
+	["Copper Vein"] = { "Mining", 1 }, ["Tin Vein"] = { "Mining", 65 }, ["Incendicite Mineral Vein"] = { "Mining", 65 },
+	["Silver Vein"] = { "Mining", 75 }, ["Ooze Covered Silver Vein"] = { "Mining", 75 }, ["Lesser Bloodstone Deposit"] = { "Mining", 75 },
+	["Iron Deposit"] = { "Mining", 125 }, ["Indurium Mineral Vein"] = { "Mining", 150 }, ["Gold Vein"] = { "Mining", 155 },
+	["Ooze Covered Gold Vein"] = { "Mining", 155 }, ["Mithril Deposit"] = { "Mining", 175 }, ["Ooze Covered Mithril Deposit"] = { "Mining", 175 },
+	["Truesilver Deposit"] = { "Mining", 230 }, ["Ooze Covered Truesilver Deposit"] = { "Mining", 230 }, ["Dark Iron Deposit"] = { "Mining", 230 },
+	["Small Thorium Vein"] = { "Mining", 245 }, ["Ooze Covered Thorium Vein"] = { "Mining", 245 }, ["Rich Thorium Vein"] = { "Mining", 275 },
+	["Ooze Covered Rich Thorium Vein"] = { "Mining", 275 }, ["Hakkari Thorium Vein"] = { "Mining", 275 },
+	-- Herbalism
+	["Peacebloom"] = { "Herbalism", 1 }, ["Silverleaf"] = { "Herbalism", 1 }, ["Earthroot"] = { "Herbalism", 15 },
+	["Mageroyal"] = { "Herbalism", 50 }, ["Briarthorn"] = { "Herbalism", 70 }, ["Stranglekelp"] = { "Herbalism", 85 },
+	["Bruiseweed"] = { "Herbalism", 100 }, ["Wild Steelbloom"] = { "Herbalism", 115 }, ["Grave Moss"] = { "Herbalism", 120 },
+	["Kingsblood"] = { "Herbalism", 125 }, ["Liferoot"] = { "Herbalism", 150 }, ["Fadeleaf"] = { "Herbalism", 160 },
+	["Goldthorn"] = { "Herbalism", 170 }, ["Khadgar's Whisker"] = { "Herbalism", 185 }, ["Wintersbite"] = { "Herbalism", 195 },
+	["Firebloom"] = { "Herbalism", 205 }, ["Purple Lotus"] = { "Herbalism", 210 }, ["Arthas' Tears"] = { "Herbalism", 220 },
+	["Sungrass"] = { "Herbalism", 230 }, ["Blindweed"] = { "Herbalism", 235 }, ["Ghost Mushroom"] = { "Herbalism", 245 },
+	["Gromsblood"] = { "Herbalism", 250 }, ["Golden Sansam"] = { "Herbalism", 260 }, ["Dreamfoil"] = { "Herbalism", 270 },
+	["Mountain Silversage"] = { "Herbalism", 280 }, ["Plaguebloom"] = { "Herbalism", 285 }, ["Icecap"] = { "Herbalism", 290 },
+	["Black Lotus"] = { "Herbalism", 300 },
+}
+
 function QL.IndexServiceObject(index, id)
-	if QL.O(id, "name") ~= "Mailbox" then return end
-	index.services = index.services or {}
-	local list = index.services.mail
-	if not list then list = {}; index.services.mail = list end
-	list[#list + 1] = { "object", id }
+	local name = QL.O(id, "name")
+	if name == "Mailbox" then
+		index.services = index.services or {}
+		local list = index.services.mail
+		if not list then list = {}; index.services.mail = list end
+		list[#list + 1] = { "object", id }
+	elseif type(name) == "string" and QL.GATHER_NODES[name] then
+		index.gather = index.gather or {}
+		local list = index.gather[name]
+		if not list then list = {}; index.gather[name] = list end
+		list[#list + 1] = id
+	end
+end
+
+-- /ql maden [herb]: does the database know where gathering nodes are? Per node: object ids, spawn
+-- spots in all and in your zone. A check before the gathering map is built.
+function QL.GatherCount(name, area)
+	local ids = QL.index and QL.index.gather and QL.index.gather[name] or {}
+	local all, here = 0, 0
+	for _, id in ipairs(ids) do
+		local spawns = QL.O(id, "spawns")
+		if type(spawns) == "table" then
+			for a, list in pairs(spawns) do
+				local n = type(list) == "table" and #list or 0
+				all = all + n
+				if area and (a == area or (QL.TopArea and QL.TopArea(a) == area)) then here = here + n end
+			end
+		end
+	end
+	return #ids, all, here
+end
+
+function QL.GatherDebug(arg)
+	local L = QL.L
+	if not (QL.IndexReady and QL.IndexReady()) then
+		QL.Chat(L("The quest index is still being built; try again in a few seconds."))
+		if QL.WhenIndexed then QL.WhenIndexed(function() QL.GatherDebug(arg) end) end
+		return
+	end
+	local prof = (arg == "herb" or arg == "ot" or arg == "bitki") and "Herbalism" or "Mining"
+	local area, _, zoneName = QL.PlayerZone()
+	local names = {}
+	for name, v in pairs(QL.GATHER_NODES) do if v[1] == prof then names[#names + 1] = name end end
+	table.sort(names, function(a, b)
+		local sa, sb = QL.GATHER_NODES[a][2], QL.GATHER_NODES[b][2]
+		if sa ~= sb then return sa < sb end
+		return a < b
+	end)
+	QL.Chat(L("Gathering nodes in the database (%s) · your zone: %s"):format(L(prof), tostring(zoneName or "?")))
+	local found, spots, spotsHere = 0, 0, 0
+	for _, name in ipairs(names) do
+		local ids, all, here = QL.GatherCount(name, area)
+		if ids > 0 then
+			found = found + 1
+			spots, spotsHere = spots + all, spotsHere + here
+			QL.Chat(("  [%d] %s: %d %s, %d %s, %d %s"):format(QL.GATHER_NODES[name][2], name, ids, L("objects"), all, L("spots"), here, L("in your zone")))
+		end
+	end
+	if found == 0 then
+		QL.Chat(L("None found: the database has no gathering nodes, so the map could only learn the spots you gather yourself."))
+	else
+		QL.Chat(L("%d of %d node kinds found · %d spots in all · %d in your zone."):format(found, #names, spots, spotsHere))
+	end
+	if QL.DB().toasts ~= false and QL.Toast then
+		pcall(QL.Toast, found == 0 and L("No gathering nodes in the database (details in the chat).")
+			or L("%d node kinds, %d spots, %d in your zone (details in the chat)."):format(found, spots, spotsHere), found == 0 and "warn" or "success",
+			{ head = L("GATHERING CHECK") })
+	end
 end
 
 -- The character -------------------------------------------------------------------------------------

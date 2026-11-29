@@ -225,6 +225,116 @@ end
 
 local NEXT_LIFE = 5
 local recent = {} -- the last two current quests (the turn-in can come after the log already changed)
+local routeFollowUps, routeTurnIns = {}, {}
+local ROUTE_CHAIN_LIFE = 600
+
+-- Record all possible follow-ups before the route removes a completed stop.
+function QL.NoteRouteChainTurnIn(doneId, routeToken)
+	if not QL.Dependents then return end
+	local found = false
+	local function record(id)
+		if type(id) ~= 'number' or id == doneId then return end
+		routeFollowUps[id] = { source = doneId, token = routeToken, expires = now() + ROUTE_CHAIN_LIFE }
+		found = true
+	end
+	for _, edge in ipairs(QL.Dependents(doneId) or {}) do
+		local id, kind = edge[1], edge[2]
+		if kind ~= 'parent' then record(id) end
+	end
+	if QL.Q and QL.Ids then
+		for _, field in ipairs({'nextQuestInChain', 'breadcrumbForQuestId'}) do
+			for _, id in ipairs(QL.Ids(QL.Q(doneId, field))) do record(id) end
+		end
+	end
+	if found then routeTurnIns[doneId] = now() + ROUTE_CHAIN_LIFE end
+end
+
+function QL.PendingRouteChain(id)
+	local pending = routeFollowUps[id]
+	return pending ~= nil and now() <= pending.expires
+end
+
+-- Straight-line distance to known route stops, not a claim of walkability.
+local function routeProximity(id, ctx)
+	local info = QL.RouteInfo and QL.RouteInfo()
+	if not (info and info.order and info.spots and QL.QuestTarget and C_Map and C_Map.GetWorldPosFromMapPos and CreateVector2D) then return nil end
+	local target = QL.QuestTarget(id, ctx)
+	if not target or not target.points then return nil end
+	local function world(p)
+		local ok, continent, v = pcall(C_Map.GetWorldPosFromMapPos, p.map, CreateVector2D(p.x, p.y))
+		if not ok or not v then return nil end
+		local x, y
+		if type(v.GetXY) == 'function' then x, y = v:GetXY() else x, y = v.x, v.y end
+		if type(x) ~= 'number' or type(y) ~= 'number' then return nil end
+		return continent, x, y
+	end
+	local best
+	for i = 1, math.min(#target.points, 30) do
+		local continent, x, y = world(target.points[i])
+		if x then
+			for j = 1, #info.order do
+				local stop = info.spots[j]
+				if stop then
+					local c, sx, sy = world(stop)
+					if c == continent and sx then
+						local d = math.sqrt((sx-x)^2 + (sy-y)^2)
+						if not best or d < best then best = d end
+					end
+				end
+			end
+		end
+	end
+	return best
+end
+
+function QL.OfferAcceptedRouteChain(id)
+	local pending = routeFollowUps[id]
+	if not pending then return false end
+	routeFollowUps[id] = nil
+	if now() > pending.expires then return false end
+	local ctx = QL.Context()
+	if not ctx.log or not ctx.log[id] or (QL.RouteStop and QL.RouteStop(id)) then return false end
+	local existing = QL.RouteToken and QL.RouteToken()
+	if existing and existing ~= pending.token then return false end
+	local level = QL.QuestLevel and QL.QuestLevel(id)
+	local above = tonumber(QL.DB().planLevelAbove) or 3
+	-- the Route page's level limit holds here too: a follow-up above it is not offered for the plan
+	if type(level) == 'number' and level > 0 and tonumber(ctx.level) and level > ctx.level + above then
+		QL.Print(L('%s (level %d) is above your route level limit (+%d): not added to the plan.'):format(QL.QuestTitle(id), level, above), 'info')
+		return false
+	end
+	local text = QL.QuestTitle(id) .. '\n'
+	if type(level) ~= 'number' or level <= 0 or not tonumber(ctx.level) then
+		text = text .. L('Quest level is unknown.')
+	else
+		text = text .. L('Quest level %d suits your level.'):format(level)
+	end
+	local dist = routeProximity(id, ctx)
+	text = text .. '\n' .. L(not dist and 'Distance to the route is unknown.' or dist <= 600 and 'Near a route stop (straight-line estimate).' or 'Far from route stops (straight-line estimate).')
+	local action = existing and L('Add to plan') or L('Start guide')
+	local dialog = QL.Theme.Confirm(L('THE CHAIN CONTINUES'), text, action, function()
+		local current = QL.RouteToken and QL.RouteToken()
+		local fresh = QL.Context()
+		if not fresh.log or not fresh.log[id] then QL.Print(L('Quest is no longer in your log.'), 'info'); return end
+		if existing then
+			if current ~= existing or not QL.AddRouteQuest(id, existing) then QL.Print(L('Route changed; review the quest before adding it.'), 'info') end
+		elseif not current then
+			QL.Set('currentQuest', true); QL.Set('currentLogFilter', 'route')
+			QL.StartRoute({id})
+		else
+			QL.Print(L('Route changed; review the quest before adding it.'), 'info')
+		end
+	end)
+	if dialog and dialog.no then dialog.no:SetLabel(L('Later')) end
+	return true
+end
+
+QL.Event('QUEST_ACCEPTED', function(_, a, b)
+	local id = tonumber(b) or tonumber(a)
+	if not id or not routeFollowUps[id] then return end
+	local function offer() pcall(QL.OfferAcceptedRouteChain, id) end
+	if C_Timer and C_Timer.After then C_Timer.After(0.1, offer) else offer() end
+end)
 
 local function noteCurrent()
 	if not QL.CurrentQuest then return end
@@ -291,6 +401,7 @@ end
 -- A card for the next quest of the chain: a click points the arrow at it; too high a level says so.
 function QL.OfferChainQuest(doneId)
 	if QL.DB().nextQuestOffer == false then return false end
+	if routeTurnIns[doneId] and now() <= routeTurnIns[doneId] then return true end
 	local ctx = QL.Context()
 	ctx.done = ctx.done or {}
 	ctx.done[doneId] = true -- the cached context may not know the hand-in yet

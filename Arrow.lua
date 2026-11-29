@@ -23,12 +23,13 @@ local MEDIA = "Interface\\AddOns\\QuestLineage\\Media\\"
 local ARRIVED = 10      -- yards
 local UPDATE = 0.03     -- seconds between updates
 local ARROW_SIZE = 62   -- the arrow's size in the classic look (the theme look: THEME_ARROW on a PLATE)
-local THEME_ARROW, PLATE = 40, 82
+local THEME_ARROW, PLATE = 48, 82
 local arrowPx = ARROW_SIZE -- the arrow's size now (set by the style)
 local coreSize = ARROW_SIZE -- the visual size of the arrow with its plate (the text sits below it)
 
 local frame, target, questId
 local hopTarget -- the travel step the arrow leads to (Travel.lua), kept so its projection is cached
+local routeSpotTarget -- the route planner's chosen spot, cached for coordinate projection
 local HOP_AT = 25
 local hopSpot -- where the arrow leads now on the way (a travel step's place), nil otherwise
 
@@ -165,19 +166,16 @@ local function build()
 	f.shade:SetTexture(MEDIA .. "arrow_shade")
 	f.shade:SetAllPoints(f.arrow)
 
-	f.dist = T.Text(f, 19, C.text, nil, true)
+	f.dist = T.Text(f, 22, C.text, nil, true)
 	f.dist:SetPoint("TOP", f.arrow, "BOTTOM", 0, -6)
 	f.dist:SetJustifyH("CENTER")
 	f.dist:SetShadowOffset(1, -1)
-	-- the unit ("yd") small and muted beside the number
-	f.unit = T.Text(f, 10, C.muted, nil, true)
+	-- Keep the distance and unit legible without a separate line beneath them.
+	f.unit = T.Text(f, 13, C.text, nil, true)
 	f.unit:SetShadowOffset(1, -1)
 	f.unit:Hide()
-	f.eta = T.Text(f, 10, C.muted, nil, true)
-	f.eta:SetShadowOffset(1, -1)
-	f.eta:Hide()
-	f.label = T.Text(f, 11, C.muted)
-	f.label:SetPoint("TOP", f.dist, "BOTTOM", 0, -3)
+	f.label = T.Text(f, 13, C.text)
+	f.label:SetPoint("TOP", f.dist, "BOTTOM", 0, -5)
 	f.label:SetJustifyH("CENTER")
 	f.label:SetWidth(240)
 	f.label:SetShadowOffset(1, -1)
@@ -191,6 +189,7 @@ local function build()
 			tip:AddLine(target.title, 1, 1, 1)
 			if target.label then tip:AddLine(target.label, 0.7, 0.7, 0.7, true) end
 		end
+		if self.unit:IsShown() then tip:AddLine(L("Straight-line distance"), 0.7, 0.7, 0.7) end
 		tip:AddLine(L("Drag: move · Right-click: stop"), 0.6, 0.6, 0.6)
 		tip:Show()
 	end)
@@ -275,21 +274,17 @@ function QL.TravelText(secs)
 	return ("~%d:%02d"):format(math.floor(secs / 60), secs % 60)
 end
 
-local function setDistance(num, unit, eta)
+local function setDistance(num, unit)
 	local f = frame
 	f.dist:SetText(num)
 	f.dist:ClearAllPoints()
-	if eta then f.eta:SetText("· " .. eta); f.eta:Show() else f.eta:Hide() end
 	if unit then
 		f.unit:SetText(unit)
 		f.unit:Show()
 		local total = (f.dist:GetStringWidth() or 0) + 3 + (f.unit:GetStringWidth() or 0)
-		if eta then total = total + 6 + (f.eta:GetStringWidth() or 0) end
 		f.dist:SetPoint("TOPLEFT", f.core, "BOTTOM", -total / 2, -6)
 		f.unit:ClearAllPoints()
 		f.unit:SetPoint("BOTTOMLEFT", f.dist, "BOTTOMRIGHT", 3, 2)
-		f.eta:ClearAllPoints()
-		f.eta:SetPoint("BOTTOMLEFT", f.unit, "BOTTOMRIGHT", 6, 0)
 	else
 		f.unit:Hide()
 		f.dist:SetPoint("TOP", f.core, "BOTTOM", 0, -6)
@@ -385,6 +380,11 @@ function QL.UpdateArrow()
 	local loc = QL.Locate(target)
 	frame.title:SetText(target.title or QL.QuestTitle(questId))
 	local ri = QL.RouteInfo and QL.RouteInfo()
+	if ri and ri.next == questId and ri.spots and ri.spots[1] then
+		local spot = ri.spots[1]
+		if not routeSpotTarget or routeSpotTarget.points[1] ~= spot then routeSpotTarget = { points = { spot } } end
+		loc = QL.Locate(routeSpotTarget) or loc
+	end
 	if ri and ri.next == questId then
 		frame.label:SetText(QL.Theme.Hex(QL.Theme.HUD.accent) .. L("Route %d/%d"):format(ri.index, ri.total) .. "|r  ·  " .. (target.label or ""))
 	else
@@ -398,8 +398,9 @@ function QL.UpdateArrow()
 	-- flight, a boat, a zeppelin or the hearthstone is quicker; the arrow leads to that step first
 	local hopped, hopText = false, nil
 	hopSpot = nil
-	if QL.TripNext and questId and not target.corpse and not (QL.RouteActive and QL.RouteActive()) then
-		local ok, hop = pcall(QL.TripNext, questId)
+	if QL.TripNext and questId and not target.corpse then
+		local selectedSpot = ri and ri.next == questId and ri.spots and ri.spots[1]
+		local ok, hop = pcall(QL.TripNext, questId, selectedSpot)
 		if ok and hop then
 			local A = QL.Theme.HUD.accent
 			frame.label:SetText(QL.Theme.Hex(A) .. L("Way") .. "|r  ·  " .. hop.text)
@@ -443,14 +444,25 @@ function QL.UpdateArrow()
 		return
 	end
 	local C = QL.Theme.HUD
+	-- Keep the distance to the destination even when steering through road or detour points.
+	local destinationDistance = loc.dist
 	-- a detour drawn on the map (Paths.lua): the arrow leads through its points before the target
 	-- (on the way to a travel step, the detour drawn to that step's place)
-	local via = hopped
+	local via, manualDetour = hopped, false
 	if QL.DetourNext then
 		local ok, vl, vi, vn = pcall(QL.DetourNext, loc)
 		if ok and vl then
-			via, loc = true, vl
+			via, manualDetour, loc = true, true, vl
 			frame.label:SetText(L("Detour %d/%d"):format(vi, vn) .. "  ·  " .. (hopText or target.label or ""))
+		end
+	end
+	-- A manually drawn detour takes precedence; otherwise follow the road graph.
+	if not manualDetour and questId and not target.corpse and QL.RoadNext and loc.point then
+		local ok, roadLoc, roadIndex, roadCount = pcall(QL.RoadNext, loc.point)
+		if ok and roadLoc and not roadLoc.otherMap then
+			loc, via = roadLoc, true
+			local prefix = ri and ri.next == questId and L("Route %d/%d"):format(ri.index, ri.total) .. "  ·  " or ""
+			frame.label:SetText(prefix .. L("Follow road") .. "  ·  " .. (hopText or target.label or ""))
 		end
 	end
 	if loc.dist < ARRIVED and not via then
@@ -484,8 +496,8 @@ function QL.UpdateArrow()
 	paint(r, g, b, 1)
 	frame.glow:SetVertexColor(r, g, b, 1)
 	if nearness == 0 or not frame.stepped then frame.glow:SetAlpha(0.32) end
-	local dn, du = QL.DistanceParts(loc.dist)
-	setDistance(dn, du, QL.TravelText(QL.TravelSeconds(loc.dist)))
+	local dn, du = QL.DistanceParts(destinationDistance)
+	setDistance(dn, du)
 	bands()
 end
 

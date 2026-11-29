@@ -501,7 +501,7 @@ function Map:Pin(i)
 	p:SetScript("OnClick", function(btn)
 		local id = btn.ids and btn.ids[1]
 		if not id then return end
-		if btn.status ~= "toolow" and QL.SetArrowTarget and not (QL.RouteActive and QL.RouteActive()) then
+		if btn.status ~= "toolow" and QL.SetArrowTarget then
 			pcall(QL.SetArrowTarget, id)
 		end
 		QL.Open(id, { keepMap = true })
@@ -820,7 +820,7 @@ local function worldPin(i)
 	p:SetScript("OnClick", function(btn)
 		local id = btn.ids and btn.ids[1]
 		if not id then return end
-		if btn.status ~= "toolow" and QL.SetArrowTarget and not (QL.RouteActive and QL.RouteActive()) then
+		if btn.status ~= "toolow" and QL.SetArrowTarget then
 			pcall(QL.SetArrowTarget, id)
 		end
 		QL.Open(id, { keepMap = true })

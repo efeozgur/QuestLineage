@@ -151,6 +151,23 @@ function QL.QuestTarget(id, ctx)
 	return { kind = "pickup", label = L("Pick up: ") .. (name or "?"), points = points, questId = id }
 end
 
+-- Where one stage of a quest happens, whatever its state now: "pickup" (the giver), "objective" (the
+-- unfinished objectives' spots; nil when the database has none) or "turnin" (the finisher). Same shape
+-- as QL.QuestTarget; used by the plan to order the stages of quests not reached yet.
+function QL.QuestStageTarget(id, stage)
+	local L = QL.L
+	if stage == "objective" then
+		local points, label = objectivePoints(id)
+		if #points == 0 then return nil end
+		return { kind = "objective", label = label, points = points, questId = id }
+	elseif stage == "turnin" then
+		local points, name = personPoints("finishedBy", id)
+		return { kind = "turnin", label = L("Turn in: ") .. (name or "?"), points = points, questId = id, who = name }
+	end
+	local points, name = personPoints("startedBy", id)
+	return { kind = "pickup", label = L("Pick up: ") .. (name or "?"), points = points, questId = id, who = name }
+end
+
 -- Position and geometry ------------------------------------------------------------------------
 
 function QL.PlayerPosition()

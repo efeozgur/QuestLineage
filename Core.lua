@@ -52,6 +52,28 @@ QL.defaults = {
 	currentScale = 100,  -- the current quest window's size in percent (60-160)
 	cardScale = 100,      -- the quest card's size in percent (60-160)
 	currentZoneTab = true, -- the zone and its level band on a tab above the current quest window
+	gatherMap = true, -- nearby ore veins and herbs (database spots) on the world map
+	gatherMinimap = true, -- ... and on the minimap
+	gatherSize = 100, -- the marks' size in percent (50-250)
+	gatherRadius = 600, -- "nearby": yards from you (200-2000)
+	gatherMining = true, -- ore veins (with Mining)
+	gatherHerbs = true, -- herbs (with Herbalism)
+	gatherGrey = true, -- also those that no longer raise the skill
+	gatherAbove = false, -- also those above the skill
+	gatherWithout = false, -- even without the profession
+	gearQuests = true, -- quests whose rewards beat your gear get a mark and a line (an estimate)
+	ahPanel = true, -- a "For you" panel beside the auction house: scan for gear upgrades
+	ahBudget = 50, -- per cent of your money an auction may cost before it is marked over budget
+	gearOld = 10, -- the gear window calls an item old this many levels below yours (half: getting old)
+	routeForecast = true, -- the level and XP a route / My adventure plan leaves you at (an estimate)
+	trainerAlert = true, -- a card after a level up naming the skills the class trainer now has
+	trainerArrow = false, -- that level up also points the arrow at the nearest class trainer
+	trainerArrowRoute = false, -- ... also while a route runs (the route is kept, off route)
+	trainerGuess = true, -- before the trainer was read: a card at even levels (an estimate)
+	trainerCost = true, -- the card shows the cost and, when short, your money
+	trainerWaiting = true, -- the card counts skills still waiting from earlier levels
+	trainerNames = 5, -- skills named on the card (1-10)
+	trainerLife = 15, -- seconds the card stays (5-60)
 	nextQuestOffer = true, -- a card offering the next quest when the current one is handed in
 	travelHints = true,  -- "Getting there": the way to a quest in another zone or on another continent
 	travelHearth = true, -- the hearthstone counts as a way when it is ready
@@ -60,15 +82,21 @@ QL.defaults = {
 	currentMinimized = false, -- the whole window folded down to its title and progress line
 	currentCollapsed = false, -- its objectives folded
 	currentLogCollapsed = false, -- the "Quests" list under it folded
-	currentLogMax = 15,   -- how many quests that list shows (1-30)
-	currentLogFilter = "all", -- which: "all" | "zone" | "class" | "chain"
+	currentLogMax = 6,    -- approximate visible quest rows before scrolling (1-8)
+	currentLogFilter = "all", -- which: "all" | "zone" | "class" | "chain" | "route"
 	nearbyTarget = true,  -- a card when the creature you target counts for another quest
 	nearbyPlates = true,  -- ... when such a creature's nameplate comes into view
 	nearbyAreas = true,   -- ... when you walk into another quest's objective area
 	nearbyCurrent = true, -- ... and a reminder when you walk into the current quest's own area
 	nearbyCooldown = 3,   -- minutes before the same quest's card can come again (1-15)
-	logObjectives = true, -- the list's rows show their objectives (each row can be minimised: logFolded)
+	logObjectives = false, -- other quests start folded; each row can be expanded
 	questsHideChains = true, -- the main window's Quests tab leaves chain quests to the Chains tab
+	adventureAvailable = true, -- My adventure also plans quests of your zone not taken yet
+	planLevelAbove = 3,  -- route planning: quests at most this many levels above yours (plan and regions)
+	levelWarning = true, -- the quest offer window warns when the quest is above planLevelAbove
+	planGrey = false,    -- route planning: also suggest grey (low-level) quests not taken yet
+	planQuests = 6,      -- route planning: quests in one My adventure plan
+	planRadius = 1500,   -- route planning: look for quests within this many yards
 	currentLocked = false, -- the current quest window pinned in place (its lock button)
 	creatureSearch = true, -- creatures by name on the Search tab and /ql find (a name list in the index)
 	hideGameTracker = true, -- hide the game's own quest tracker (QuestLineage's window replaces it)
@@ -229,8 +257,26 @@ function QL.Command(msg)
 		if QL.PlateDebug then QL.PlateDebug() end
 	elseif cmd == "travel" or cmd == "yol" then
 		if QL.TripDebug then QL.TripDebug(rest) else QL.Chat(L("The arrow is not loaded: quit the game fully and start it again (new files need a restart).")) end
+	elseif cmd == "road" then
+		if QL.RoadDebug then QL.RoadDebug() end
 	elseif cmd == "actions" or cmd == "eylem" then
 		if QL.QuestActionsDebug then QL.QuestActionsDebug() else QL.Chat(L("The arrow is not loaded: quit the game fully and start it again (new files need a restart).")) end
+	elseif cmd == "maden" or cmd == "ore" or cmd == "mining" then
+		if QL.GatherDebug then QL.GatherDebug(rest) end
+	elseif cmd == "ot" or cmd == "herb" or cmd == "herbs" then
+		if QL.GatherDebug then QL.GatherDebug("herb") end
+	elseif cmd == "trainer" or cmd == "egitmen" then
+		if QL.TrainerDebug then QL.TrainerDebug() else QL.Chat(L("The arrow is not loaded: quit the game fully and start it again (new files need a restart).")) end
+	elseif cmd == "ah" or cmd == "auction" or cmd == "mezat" then
+		if not QL.AuctionDebug then QL.Chat(L("The arrow is not loaded: quit the game fully and start it again (new files need a restart)."))
+		elseif rest == "test" then QL.AuctionDebug()
+		elseif rest == "scan" or rest == "tara" then QL.StartAuctionScan()
+		else QL.ShowAuctionPanel(); QL.AuctionDebug() end
+	elseif cmd == "routes" or cmd == "rotalar" then
+		if QL.ShowRoutesWindow then QL.ShowRoutesWindow() end
+	elseif cmd == "gear" or cmd == "ekipman" then
+		if rest == "test" and QL.GearWindowTest then QL.GearWindowTest()
+		elseif QL.ShowGearWindow then QL.ShowGearWindow() else QL.Chat(L("The arrow is not loaded: quit the game fully and start it again (new files need a restart).")) end
 	elseif cmd == "here" or cmd == "burasi" then
 		local map, x, y = QL.PlayerPosition and QL.PlayerPosition()
 		if map and x then
@@ -253,6 +299,11 @@ function QL.Command(msg)
 		QL.Chat("/ql travel [id]  " .. L("how to get to a quest in another zone or on another continent"))
 		QL.Chat("/ql here  " .. L("where you stand: map id and coordinates"))
 		QL.Chat("/ql actions  " .. L("why the quest item and target panel shows what it shows"))
+		QL.Chat("/ql maden | ot  " .. L("check which ore veins / herbs the database knows, and how many in your zone"))
+		QL.Chat("/ql trainer  " .. L("the skills your class trainer has for you, as read at its window"))
+		QL.Chat("/ql routes  " .. L("your routes: the running one and up to 9 waiting"))
+		QL.Chat("/ql gear  " .. L("your gear against your level, and quest rewards that replace it"))
+		QL.Chat("/ql ah [scan|test]  " .. L("gear upgrades at the auction house (open it first)"))
 		QL.Chat("/ql options  " .. L("settings"))
 	else
 		if QL.Open then QL.Open(msg) end

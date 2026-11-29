@@ -37,9 +37,18 @@ function QL.MapRouteStops()
 	local stops = {}
 	local info = QL.RouteInfo and QL.RouteInfo()
 	if info then
+		if info.next and QL.TripNext then
+			local ok, hop = pcall(QL.TripNext, info.next, info.spots and info.spots[1])
+			if ok and hop and hop.point and hop.kind ~= "hearth" then
+				return { { id = info.next, spot = hop.point, n = info.index, title = hop.text, way = true } }, info
+			end
+		end
 		for i, id in ipairs(info.order) do
 			local spot = info.spots[i]
-			if spot then stops[#stops + 1] = { id = id, spot = spot, n = i } end
+			-- An unknown stop breaks the drawable route; skipping it would make a
+			-- later quest appear to be the next stop on the map and minimap.
+			if not spot then break end
+			stops[#stops + 1] = { id = id, spot = spot, n = (info.index or 1) + i - 1 }
 		end
 		return stops, info
 	end
@@ -48,14 +57,10 @@ function QL.MapRouteStops()
 	-- getting there (Travel.lua): a quest far away goes through the flight master, the dock or the
 	-- tram first; the line shows only the next step (where it lands). The plan is made again from
 	-- where you stand, so once you get there the line moves on to the step after it.
-	if target and q and not target.corpse and QL.TripFor and QL.DB().travelArrow ~= false then
-		local ok, plan = pcall(QL.TripFor, q)
-		local s = ok and plan and not plan.simple and plan.steps[1]
-		local pt = s and s.to and s.to.point
-		if pt then
-			local last = #plan.steps == 1
-			stops[1] = { id = last and q or nil, title = (not last) and (QL.TripStepText(s)) or nil,
-				spot = { map = pt.map, x = pt.x, y = pt.y }, n = 1, way = true }
+	if target and q and not target.corpse and QL.TripNext then
+		local ok, hop = pcall(QL.TripNext, q)
+		if ok and hop and hop.point and hop.kind ~= "hearth" then
+			stops[1] = { id = nil, title = hop.text, spot = hop.point, n = 1, way = true }
 			return stops, nil
 		end
 	end
@@ -79,7 +84,24 @@ function QL.MapRoutePoints(mapID, w, h)
 	end
 	for _, s in ipairs(stops) do
 		local x, y = QL.ProjectToMap(s.spot.map, s.spot.x, s.spot.y, mapID)
-		if x then out.stops[#out.stops + 1] = { x * w, -y * h, id = s.id, n = s.n, title = s.title, custom = s.custom } end
+		if x then out.stops[#out.stops + 1] = { x * w, -y * h, id = s.id, n = s.n, title = s.title, custom = s.custom, spot = s.spot } end
+	end
+	-- Each leg has its own path and cache entry. Manual detours still control leg one.
+	if QL.MapRoadPath and not (info and info.custom) and not (QL.DetourEditing and QL.DetourEditing()) then
+		out.roads = {}
+		local start = out.player and { map = map, x = px, y = py } or nil
+		for i, stop in ipairs(out.stops) do
+			if start then
+				local ok, road = pcall(QL.MapRoadPath, start, stop.spot, mapID)
+				if ok and road then
+					local points = {}
+					for _, p in ipairs(road) do points[#points + 1] = { p.x * w, -p.y * h } end
+					out.roads[i] = points
+				end
+			end
+			start = stop.spot
+		end
+		out.road = out.roads[1]
 	end
 	-- the stop-over points of a detour drawn to the arrow's spot (Paths.lua), for the first leg
 	if QL.DetourVias and not (info and info.custom) then
@@ -93,6 +115,27 @@ function QL.MapRoutePoints(mapID, w, h)
 		end
 	end
 	return out
+end
+
+-- /ql road: report the currently displayed first leg and why it fell back.
+function QL.RoadDebug()
+	local map, x, y = QL.PlayerPosition()
+	local stops, info = QL.MapRouteStops()
+	local shown = WorldMapFrame and WorldMapFrame.GetMapID and WorldMapFrame:GetMapID() or map
+	QL.Chat(('road: player map=%s x=%s y=%s displayed=%s custom=%s'):format(tostring(map), tostring(x), tostring(y), tostring(shown), tostring(info and info.custom or false)))
+	local spot = stops and stops[1] and stops[1].spot
+	if not map or not x or not y or not spot then QL.Chat('road: player position or route stop unavailable'); return end
+	QL.Chat(('road: target map=%s x=%s y=%s'):format(tostring(spot.map), tostring(spot.x), tostring(spot.y)))
+	if info and info.custom then QL.Chat('road: custom path uses straight segments'); return end
+	if QL.DetourEditing and QL.DetourEditing() then QL.Chat('road: manual detour editing'); return end
+	local ok, path, why = pcall(QL.MapRoadPath, { map = map, x = x, y = y }, spot, shown)
+	if not ok then QL.Chat('road: error ' .. tostring(path)); return end
+	QL.Chat(path and ('road: ' .. #path .. ' points') or ('road: ' .. tostring(why or 'unavailable')))
+	local city, graph = QL.roadCityDebug, QL.roadGraphDebug
+	if city then QL.Chat(('road city: map=%s converted=%s joined=%s gap=%s'):format(tostring(city.city), tostring(city.converted), tostring(city.joined), city.gap and ('%.1f'):format(city.gap) or 'unknown')) end
+	if not path and graph then QL.Chat(('road snap: start=%s end=%s startXY=%s,%s endXY=%s,%s'):format(
+		graph.startDistance and ('%.1f'):format(graph.startDistance) or '?', graph.endDistance and ('%.1f'):format(graph.endDistance) or '?',
+		tostring(graph.startX), tostring(graph.startY), tostring(graph.endX), tostring(graph.endY))) end
 end
 
 -- Drawing ------------------------------------------------------------------------------------------
@@ -127,7 +170,7 @@ local function line(kind)
 	return l
 end
 
-local function segment(x1, y1, x2, y2, c, alpha, zoom)
+local function segment(x1, y1, x2, y2, c, alpha, zoom, animateFlow)
 	local g = line("glow")
 	g:SetThickness(12 / zoom)
 	g:SetColorTexture(c[1], c[2], c[3], 0.16 * alpha)
@@ -140,7 +183,7 @@ local function segment(x1, y1, x2, y2, c, alpha, zoom)
 	k:SetStartPoint("TOPLEFT", overlay, x1, y1)
 	k:SetEndPoint("TOPLEFT", overlay, x2, y2)
 	local len = math.sqrt((x2 - x1) ^ 2 + (y2 - y1) ^ 2)
-	segments[#segments + 1] = { x1, y1, x2, y2, len, c, alpha }
+	if animateFlow then segments[#segments + 1] = { x1, y1, x2, y2, len, c, alpha } end
 end
 
 local function dot()
@@ -306,12 +349,21 @@ function QL.RefreshMapRoute()
 	local editingDetour = QL.DetourEditing and QL.DetourEditing()
 	local piece = 0
 	for k, s in ipairs(pts.stops) do
+		if pts.roads and pts.roads[k] and not (k == 1 and pts.vias and #pts.vias > 0) then
+			for _, p in ipairs(pts.roads[k]) do
+				if prev then
+					local c, alpha = legColor(k)
+					segment(prev[1], prev[2], p[1], p[2], c, alpha, zoom, k == 1)
+				end
+				prev = p
+			end
+		end
 		if k == 1 and pts.vias then
 			-- the first leg bends through the detour's points
 			for vn, v in ipairs(pts.vias) do
 				if prev then
 					local c, alpha = legColor(1)
-					segment(prev[1], prev[2], v[1], v[2], c, alpha, zoom)
+					segment(prev[1], prev[2], v[1], v[2], c, alpha, zoom, true)
 					piece = piece + 1
 					if editingDetour then
 						local hd = handle(piece)
@@ -332,7 +384,7 @@ function QL.RefreshMapRoute()
 		end
 		if prev then
 			local c, alpha = legColor(k)
-			segment(prev[1], prev[2], s[1], s[2], c, alpha, zoom)
+			segment(prev[1], prev[2], s[1], s[2], c, alpha, zoom, k == 1)
 			if k == 1 and editingDetour then
 				piece = piece + 1
 				local hd = handle(piece)
@@ -555,17 +607,32 @@ function QL.MinimapRoutePoints(half)
 		return nx * half, ny * half
 	end
 	local out = {}
+	local hasDetour = false
 	-- a detour bends the first leg (only a quest route's first stop or the followed stop has one)
 	if QL.DetourVias and not (info and info.editing) then
 		for _, v in ipairs(QL.DetourVias(stops[1].spot)) do
 			local x, y = offset(v)
-			if x then out[#out + 1] = { x = x, y = y, via = true } end
+			if x then out[#out + 1] = { x = x, y = y, via = true }; hasDetour = true end
 		end
 	end
+	local previous = { map = map, x = px, y = py }
 	for i, s in ipairs(stops) do
 		local x, y = offset(s.spot)
 		if x then
+			if previous and QL.MapRoadPath and not (info and info.custom) and not (i == 1 and (hasDetour or (QL.DetourEditing and QL.DetourEditing()))) then
+				local ok, road = pcall(QL.MapRoadPath, previous, s.spot, map)
+				if ok and road then
+					-- Endpoints are already represented by the player and the numbered stop.
+					for j = 2, #road - 1 do
+						local rx, ry = offset({ map = map, x = road[j].x, y = road[j].y })
+						if rx then out[#out + 1] = { x = rx, y = ry, road = true } end
+					end
+				end
+			end
 			out[#out + 1] = { x = x, y = y, n = s.n, id = s.id, title = s.title, next = (i == 1), single = single }
+			previous = s.spot
+		else
+			previous = nil
 		end
 	end
 	return out

@@ -1,0 +1,80 @@
+local QL = dofile('tests/stubs.lua')
+QuestLineageDB = {}
+UnitClass = function() return 'Warrior', 'WARRIOR', 1 end
+UnitLevel = function() return 20 end
+assert(loadfile('Gear.lua'))('QuestLineage', QL)
+
+local function item(t) t.quality = t.quality or 2; return t end
+
+-- how old an item is
+local sword6 = item({ name = 'Old Sword', ilvl = 11, req = 6, loc = 'INVTYPE_WEAPON', cls = 2, sub = 7 })
+assert(QL.GearMadeFor(sword6) == 6, 'required level wins')
+assert(QL.GearMadeFor({ ilvl = 3, req = 0 }) == 1, 'no requirement: item level - 5, at least 1')
+local age, behind = QL.GearAge(sword6, 20, 10)
+assert(age == 'old' and behind == 14, 'a level 6 sword at 20 is old')
+assert(QL.GearAge(sword6, 12, 10) == 'aging', '6 levels behind: getting old')
+assert(QL.GearAge(sword6, 8, 10) == 'ok', '2 levels behind: fine')
+assert(QL.GearAge({}, 8, 10) == 'unknown', 'nothing known')
+
+-- what a class can use
+assert(QL.CanUseItem(item({ loc = 'INVTYPE_CHEST', cls = 4, sub = 3 }), 'WARRIOR', 20), 'warrior: mail')
+local ok, preferred = QL.CanUseItem(item({ loc = 'INVTYPE_CHEST', cls = 4, sub = 2 }), 'WARRIOR', 20)
+assert(ok and not preferred, 'warrior: leather is wearable but not its type')
+assert(not QL.CanUseItem(item({ loc = 'INVTYPE_CHEST', cls = 4, sub = 4 }), 'WARRIOR', 20), 'no plate before 40')
+assert(QL.CanUseItem(item({ loc = 'INVTYPE_CHEST', cls = 4, sub = 4 }), 'WARRIOR', 40), 'plate from 40')
+assert(not QL.CanUseItem(item({ loc = 'INVTYPE_CHEST', cls = 4, sub = 2 }), 'MAGE', 20), 'a mage wears no leather')
+assert(not QL.CanUseItem(item({ loc = 'INVTYPE_2HWEAPON', cls = 2, sub = 8 }), 'MAGE', 20), 'no two-handed sword for a mage')
+assert(QL.CanUseItem(item({ loc = 'INVTYPE_2HWEAPON', cls = 2, sub = 10 }), 'MAGE', 20), 'a staff is fine')
+assert(not QL.CanUseItem(item({ loc = 'INVTYPE_SHIELD', cls = 4, sub = 6 }), 'ROGUE', 20), 'no shield for a rogue')
+assert(QL.CanUseItem(item({ loc = 'INVTYPE_CLOAK', cls = 4, sub = 1 }), 'WARRIOR', 20), 'everyone wears a cloak')
+
+-- upgrades
+local equipped = { [16] = sword6, [5] = item({ name = 'Vest', ilvl = 22, req = 17, loc = 'INVTYPE_CHEST', cls = 4, sub = 3 }) }
+local function ups(list, eq, cls, lv) return QL.GearUpgradesFor(list, eq or equipped, cls or 'WARRIOR', lv or 20) end
+local axe = item({ name = 'Axe', ilvl = 24, req = 19, loc = 'INVTYPE_WEAPON', cls = 2, sub = 0 })
+local u = ups({ { item = 1, facts = axe } })
+assert(#u == 1 and u[1].slot == 16, 'a level 19 axe beats the level 6 sword: main hand')
+assert(QL.UpgradeText(u[1]):find('6', 1, true) and QL.UpgradeText(u[1]):find('19', 1, true), 'text says from and to: ' .. QL.UpgradeText(u[1]))
+assert(#ups({ { item = 2, facts = item({ ilvl = 21, req = 16, loc = 'INVTYPE_CHEST', cls = 4, sub = 3 }) } }) == 0, 'a weaker vest is no upgrade')
+local boots = ups({ { item = 3, facts = item({ ilvl = 8, req = 3, loc = 'INVTYPE_FEET', cls = 4, sub = 3 }) } })
+assert(#boots == 1 and boots[1].from == nil, 'an empty slot: anything fills it')
+assert(QL.UpgradeText(boots[1]):find('empty', 1, true), 'and says empty')
+assert(#ups({ { item = 4, facts = axe } }, nil, 'MAGE') == 0, 'a mage cannot use the axe')
+-- a two-hander worn: off-hand pieces never count, a one-hander replaces the main hand
+local great = item({ name = 'Greatsword', ilvl = 25, req = 20, loc = 'INVTYPE_2HWEAPON', cls = 2, sub = 8 })
+local shield = item({ ilvl = 25, req = 20, loc = 'INVTYPE_SHIELD', cls = 4, sub = 6 })
+assert(#ups({ { item = 5, facts = shield } }, { [16] = great }) == 0, 'no shield under a two-hander')
+-- a class that cannot dual wield compares a one-hander with the main hand only
+local mace = item({ ilvl = 14, req = 9, loc = 'INVTYPE_WEAPON', cls = 2, sub = 4 })
+local pu = ups({ { item = 6, facts = mace } }, { [16] = sword6 }, 'PALADIN')
+assert(#pu == 1 and pu[1].slot == 16, 'paladin: the mace goes against the main hand, not the empty off hand')
+local wu = ups({ { item = 7, facts = item({ ilvl = 8, req = 3, loc = 'INVTYPE_WEAPON', cls = 2, sub = 4 }) } }, { [16] = sword6 }, 'WARRIOR')
+assert(#wu == 1 and wu[1].slot == 17, 'warrior at 20: a weak one-hander still fills the empty off hand')
+-- quality counts
+local white = item({ ilvl = 12, req = 7, loc = 'INVTYPE_WEAPON', cls = 2, sub = 7, quality = 1 })
+assert(#ups({ { item = 8, facts = white } }, { [16] = sword6 }, 'PALADIN') == 0, 'a white sword one level up is no upgrade over a green')
+-- later: a reward above your level says from when
+local later = ups({ { item = 9, facts = item({ ilvl = 28, req = 23, loc = 'INVTYPE_WEAPON', cls = 2, sub = 0 }) } })
+assert(later[1].later == 23 and QL.UpgradeText(later[1]):find('23'), 'from level 23')
+
+-- live: the equipped gear and a quest's reward
+local inv = { [16] = 900 }
+local items = { [900] = { 'Old Sword', 2, 11, 6, 'INVTYPE_WEAPON', 2, 7 }, [500] = { 'Rusty Sword', 2, 24, 19, 'INVTYPE_WEAPON', 2, 7 } }
+GetInventoryItemID = function(_, slot) return inv[slot] end
+GetItemInfo = function(id)
+	local t = items[id]
+	if not t then return nil end
+	return t[1], 'link', t[2], t[3], t[4], 'Weapon', 'Sword', 1, t[5], 'icon', 0, t[6], t[7]
+end
+QL.RewardItems = function(id) return id == 3 and { 500 } or {} end
+QL.ClearGearCache()
+local qu = QL.QuestGearUpgrades(3, { level = 20 })
+assert(#qu == 1 and qu[1].item == 500 and qu[1].slot == 16, 'quest 3 rewards a better sword')
+assert(QL.GearMark(3, { level = 20 }) ~= '', 'its row gets the mark')
+assert(QL.GearMark(1, { level = 20 }) == '', 'a quest without such a reward does not')
+assert(#QL.GearUpgradeLines(3, { level = 20 }) == 1, 'one tooltip line')
+QL.DB().gearQuests = false
+assert(QL.GearMark(3, { level = 20 }) == '' and #QL.GearUpgradeLines(3, { level = 20 }) == 0, 'the setting turns it off')
+QL.DB().gearQuests = nil
+
+print('gear: ok')

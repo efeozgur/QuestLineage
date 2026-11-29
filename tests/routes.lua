@@ -1,0 +1,80 @@
+-- Several routes: a new route never drops the running one, waiting routes continue where they were.
+local QL = dofile('tests/stubs.lua')
+local beforeTurn = #(QL.events.QUEST_TURNED_IN or {})
+assert(loadfile('Route.lua'))('QuestLineage', QL)
+local turnIn = QL.events.QUEST_TURNED_IN[beforeTurn + 1]
+local ctx = QL.TestContext({ level = 9, log = { [1] = true, [2] = true, [3] = true, [4] = true, [5] = true } })
+QL.Context = function() return ctx end
+QL.NodeStatus = function(id) return ctx.done[id] and 'done' or (ctx.log[id] and 'active' or 'available') end
+QL.LiveObjectives = function() return {} end
+QL.QuestTitle = function(id) return 'quest ' .. id end
+QL.PlanRoute = function(ids) local out, spots = {}, {}; for i, id in ipairs(ids) do out[i] = id; spots[i] = { map = 1, x = 0, y = 0 } end; return { order = out, spots = spots, total = 0 } end
+local arrow
+QL.ArrowQuest = function() return arrow end
+QL.SetArrowTarget = function(id) arrow = id end
+QL.ClearArrow = function() arrow = nil end
+local said = {}
+QL.Print = function(msg) said[#said + 1] = msg end
+QL.PlayerZone = function() return 14 end
+QL.AreaName = function() return 'Durotar' end
+
+-- the first route gets a name
+QL.StartRoute({ 1, 2 }, true)
+assert(QL.RouteName() == 'Route 1 · Durotar', 'named after its number and zone: ' .. tostring(QL.RouteName()))
+assert(QL.RouteCount() == 1, 'one route')
+-- a second route: the first waits, nothing is dropped
+QL.StartRoute({ 3, 4 }, true)
+assert(QL.RouteName() == 'Route 2 · Durotar', 'the new route runs')
+assert(arrow == 3, 'the arrow follows the new route')
+local waiting = QL.SavedRoutes()
+assert(#waiting == 1 and waiting[1].name == 'Route 1 · Durotar' and waiting[1].left == 2, 'the first waits with its 2 stops')
+assert(QL.RouteCount() == 2, 'two routes kept')
+
+-- a hand-in counts in the waiting route too
+ctx.done[2] = true
+turnIn('QUEST_TURNED_IN', 2)
+waiting = QL.SavedRoutes()
+assert(waiting[1].left == 1 and waiting[1].done == 1, 'quest 2 is done in the waiting route')
+
+-- continue the waiting one: the running one takes its place
+assert(QL.ResumeSavedRoute(1), 'continue the first route')
+assert(QL.RouteName() == 'Route 1 · Durotar' and arrow == 1, 'route 1 runs again, at quest 1')
+waiting = QL.SavedRoutes()
+assert(#waiting == 1 and waiting[1].name == 'Route 2 · Durotar', 'route 2 waits now')
+assert(QL.RouteCompleted()[1] == 2, 'what was done while waiting is kept')
+
+-- merge: a plan's quests go into the running route
+local added = QL.MergeIntoRoute({ 5, 1 })
+assert(added == 1, 'only the new quest is added')
+assert(QL.RouteStop(5), 'quest 5 is a stop now')
+
+-- a waiting route whose last quest is handed in is complete and leaves the list
+ctx.done[3], ctx.done[4] = true, true
+turnIn('QUEST_TURNED_IN', 3)
+turnIn('QUEST_TURNED_IN', 4)
+assert(#QL.SavedRoutes() == 0, 'route 2 finished while waiting')
+local found
+for _, m in ipairs(said) do if m:find('Waiting route complete', 1, true) then found = true end end
+assert(found, 'and says so')
+
+-- delete and the limit of 10
+QL.StopRoute()
+for i = 1, 10 do ctx.log[100 + i] = true; QL.StartRoute({ 100 + i }, true) end
+assert(QL.RouteCount() == 10, 'ten routes kept')
+assert(not QL.RouteRoom(), 'no room for an eleventh')
+ctx.log[200] = true
+assert(QL.StartRoute({ 200 }, true) == false, 'an eleventh does not start')
+assert(QL.RouteStop(110), 'the running route is untouched')
+assert(QL.DeleteSavedRoute(1), 'delete a waiting route')
+assert(QL.RouteRoom(), 'room again')
+assert(QL.StartRoute({ 200 }, true) ~= false and QL.RouteStop(200), 'now it starts')
+
+-- park: the running one waits, none runs
+assert(QL.ParkRoute(true), 'keep waiting')
+assert(not QL.RouteActive() and arrow == nil, 'nothing runs, the arrow is free')
+assert(QL.SavedRoutes()[1].ids[1] == 200, 'it waits first in the list')
+
+-- saved per character across a reload
+local saved = QL.DB().savedRoutes
+assert(type(saved) == 'table' and next(saved), 'kept in the saved variables')
+print('routes: ok')

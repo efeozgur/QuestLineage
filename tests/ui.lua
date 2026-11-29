@@ -35,9 +35,10 @@ local function mock(kind, name)
 	function mt.SetScale(self, v) self.scale = v end
 	function mt.IsForbidden() return false end
 	function mt.SetPoint(self, ...) self.point = { ... } end
+	function mt.SetSize(self, w, h) self.testWidth, self.testHeight = w, h end
 	function mt.SetFrameStrata(self, v) self.strata = v end
 	function mt.GetFrameStrata(self) return self.strata end
-	function mt.SetTextColor(self, ...) numbers("SetTextColor", ...) end
+	function mt.SetTextColor(self, ...) numbers("SetTextColor", ...); self.testTextColor = {...} end
 	function mt.SetColorTexture(self, ...) numbers("SetColorTexture", ...) end
 	function mt.SetScript(self, s, fn) self.scripts[s] = fn end
 	function mt.SetAttribute(self, k, v) self.attrs = self.attrs or {}; self.attrs[k] = v end
@@ -75,7 +76,7 @@ local function mock(kind, name)
 	function mt.SetChecked(self, v) self.checked = v end
 	function mt.GetName() return name end
 	function mt.GetPoint() return "CENTER", nil, "CENTER", 0, 0 end
-	function mt.CreateTexture(self) local t = mock("Texture"); t.parent = self; return t end
+	function mt.CreateTexture(self) local t = mock("Texture"); t.parent = self; self.testTextures = self.testTextures or {}; table.insert(self.testTextures, t); return t end
 	function mt.CreateFontString(self) local t = mock("FontString"); t.parent = self; return t end
 	function mt.CreateLine(self) local t = mock("Line"); t.parent = self; return t end
 	function mt.SetScale(self, v) self.scale = v end
@@ -146,7 +147,7 @@ Settings = { RegisterCanvasLayoutCategory = function() return { GetID = function
 -- Load ------------------------------------------------------------------------------
 QuestLineageDB = nil
 local QL = {}
-for _, file in ipairs({ "Core.lua", "Locale.lua", "Data.lua", "Zone.lua", "State.lua", "Chain.lua", "Details.lua", "Nav.lua", "Theme.lua", "Brand.lua", "Tree.lua", "Inspector.lua", "ZoneMap.lua", "Window.lua", "Arrow.lua", "Route.lua", "MapRoute.lua", "Services.lua", "Travel.lua", "QuickBar.lua", "Toast.lua", "Current.lua", "QuestActions.lua", "Plates.lua", "QuestAreas.lua", "Corpse.lua", "Paths.lua", "Nearby.lua", "QuestCard.lua", "MinimapButton.lua", "Hooks.lua", "Items.lua", "Options.lua" }) do
+for _, file in ipairs({ "Core.lua", "Locale.lua", "Data.lua", "Zone.lua", "State.lua", "Chain.lua", "Details.lua", "Nav.lua", "Theme.lua", "Brand.lua", "Tree.lua", "Inspector.lua", "ZoneMap.lua", "Window.lua", "Arrow.lua", "Route.lua", "Plan.lua", "MapRoute.lua", "Services.lua", "Travel.lua", "QuickBar.lua", "Toast.lua", "Current.lua", "QuestActions.lua", "Plates.lua", "QuestAreas.lua", "Corpse.lua", "Paths.lua", "Nearby.lua", "Trainer.lua", "Gather.lua", "Gear.lua", "Auction.lua", "QuestCard.lua", "MinimapButton.lua", "Hooks.lua", "Items.lua", "Options.lua" }) do
 	assert(loadfile(file))("QuestLineage", QL)
 end
 for _, fn in ipairs(QL.events.PLAYER_LOGIN) do fn("PLAYER_LOGIN") end
@@ -1036,6 +1037,7 @@ Eq(QL.ArrowTarget().kind, "pickup", "Rumours is not in the log: go to its giver"
 QL.UpdateArrow()
 Eq(arrow.title.text, "Rumours", "quest name on the arrow")
 Eq(arrow.dist.text, "No location data", "Rumours has no giver data in the fixture")
+Check(not arrow.distanceHint and not arrow.eta, "arrow has no extra small distance lines")
 Eq(QuestLineageDB.arrowTargets["Tester-Realm"], 5, "kept per character")
 Eq(arrow.strata, "DIALOG", "the arrow is drawn above the window (HIGH), not behind it")
 QL.Command("arrow")
@@ -1046,6 +1048,7 @@ QL.SetArrowTarget(3)
 QL.UpdateArrow()
 Eq(arrow.dist.text, "191", "distance sqrt(48^2 + 184.8^2): " .. arrow.dist.text)
 Eq(arrow.unit.text, "yd", "the unit beside it")
+Check(not arrow.distanceHint and not arrow.eta, "distance is shown without extra small lines")
 Check(arrow.label.text:find("Bob", 1, true), "what to do there: " .. arrow.label.text)
 Check(arrow.arrow.rotation and arrow.arrow.rotation > 0, "arrow turned")
 Eq(arrow.shade.rotation, arrow.arrow.rotation, "the facet turns with it")
@@ -1151,6 +1154,23 @@ local function rowFor(id)
 end
 Eq(rowFor(5).check.shown, true, "tick boxes on the Quests page")
 Eq(qp2.foot.go.label.text, "Build route", "footer button")
+do
+	local suggest = QL.BuildGuidePlan
+	-- the same planner as My adventure: its steps decide the order (2 picked up first, then 5)
+	QL.BuildGuidePlan = function() return { stops = {
+		{ steps = { { id = 2, stage = "pickup" } } }, { steps = { { id = 5, stage = "objective" } } },
+	}, unplaced = {}, quests = { 2, 5 }, info = {}, total = 0 } end
+	Check(qp2.foot.suggest and qp2.foot.suggest.shown, "nearby suggestions action is available")
+	qp2.foot.suggest.scripts.OnClick(qp2.foot.suggest)
+	Check(QL.RouteSelected(5) and QL.RouteSelected(2), "suggestions select quests for review")
+	local order = QL.RouteSelection()
+	Eq(rowFor(order[1]).check.num.text, "1", "the suggested route order is visible before starting")
+	Eq(qp2.list.rows[1].questId, order[1], "suggested quests appear first for review")
+	Eq(QL.RouteActive(), false, "suggestions do not start a route without the player")
+	Eq(order[1], 2, "in the plan's order")
+	QL.ClearRouteSelection()
+	QL.BuildGuidePlan = suggest
+end
 rowFor(5).check.scripts.OnClick(rowFor(5).check)
 rowFor(2).check.scripts.OnClick(rowFor(2).check)
 QL.RenderWindow(false)
@@ -1162,25 +1182,90 @@ Check(qp2.foot.text.text:find("Route 1/2", 1, true), "footer shows the stop: " .
 Eq(qp2.foot.go.label.text, "Stop route", "stop button")
 Eq(rowFor(5).check.num.text, "1", "stop numbers on the rows")
 Eq(rowFor(2).check.num.text, "2", "second stop")
+-- while a route runs the tick box edits it: a stop's box takes it out, another click puts it back
+rowFor(2).check.scripts.OnClick(rowFor(2).check)
+Eq(QL.RouteStop(2), nil, "the stop's box takes it out of the route")
+Eq(QL.RouteActive(), true, "the route keeps running")
+QL.RenderWindow(false)
+Eq(rowFor(2).check.num.text, "", "its box is empty again")
+rowFor(2).check.scripts.OnClick(rowFor(2).check)
+Check(QL.RouteStop(2) ~= nil, "a click on it adds it back to the running route")
+QL.RenderWindow(false)
+Eq(rowFor(5).check.num.text, "1", "stop numbers on the rows again")
 QL.UpdateArrow()
 Check(arrow.label.text:find("Route 1/2", 1, true), "the arrow says where in the route: " .. arrow.label.text)
--- a list click while routing opens the quest but keeps the route's arrow
+-- a list click while routing points the arrow there: off the route, the route kept
 rowFor(2).scripts.OnClick(rowFor(2))
-Eq(QL.ArrowQuest(), 5, "route keeps the arrow")
+Eq(QL.ArrowQuest(), 2, "a click while routing points the arrow")
 Eq(QL.RouteActive(), true, "still routing")
+Eq(QL.RouteOff(), true, "off the route")
+do
+	local cur = QuestLineageCurrent
+	if cur and QL.RefreshCurrent then
+		QL.RefreshCurrent()
+		Eq(cur.guide.resume:IsShown(), true, "Back to route button shown while off the route")
+		Eq(cur.release.shown, true, "a release chip on the label line while off the route")
+		Check(cur.release.text.text:find("Back to route", 1, true), "it says back to route: " .. tostring(cur.release.text.text))
+		cur.release.scripts.OnClick(cur.release)
+		Eq(QL.RouteOff(), false, "the chip brings the route back")
+		Eq(cur.release.shown, false, "and goes away")
+	end
+end
+QL.ResumeRoute()
+Eq(QL.ArrowQuest(), 5, "back to the route's next stop")
 -- the first stop handed in: on to the next
 for _, fn in ipairs(QL.events.QUEST_TURNED_IN) do fn("QUEST_TURNED_IN", 5) end
 Eq(QL.ArrowQuest(), 2, "on to the next stop")
 Eq(QL.RouteInfo().index, 2, "stop 2 of 2")
+QL.RenderWindow(false)
+Eq(rowFor(2).check.num.text, "2", "the quest list uses the same stop number after a hand-in")
+do
+	local oldInfo, oldTrip = QL.RouteInfo, QL.TripNext
+	QL.RouteInfo = function() return {index = 2, total = 3, order = {2, 5}, spots = {{map=1411,x=0.5,y=0.4},{map=1411,x=0.6,y=0.4}}} end
+	QL.TripNext = function() return nil end
+	local stops = QL.MapRouteStops()
+	Eq(stops[1].n, 2, "map number matches route progress")
+	Eq(stops[2].n, 3, "subsequent map number follows progress")
+	QL.RouteInfo = function() return {index = 2, total = 3, next = 2, order = {2, 5}, spots = {[2]={map=1411,x=0.6,y=0.4}}} end
+	Eq(#QL.MapRouteStops(), 0, "map must not draw a later quest as the next one if the next stop is unknown")
+	QL.RouteInfo, QL.TripNext = oldInfo, oldTrip
+end
 -- the last one: the route ends
 for _, fn in ipairs(QL.events.QUEST_TURNED_IN) do fn("QUEST_TURNED_IN", 2) end
 Eq(QL.RouteActive(), false, "route complete")
 Eq(QL.ArrowQuest(), nil, "arrow stopped")
--- pointing the arrow by hand ends a route
+-- pointing the arrow by hand keeps the route, marked off route
 QL.StartRoute({ 5, 2 }, true)
+local firstStop = QL.RouteInfo().next
 QL.SetArrowTarget(3)
-Eq(QL.RouteActive(), false, "a hand-picked arrow ends the route")
+Eq(QL.RouteActive(), true, "a hand-picked arrow keeps the route")
+Eq(QL.RouteOff(), true, "off route")
+Eq(QL.ArrowQuest(), 3, "the arrow follows the hand pick")
+Eq(QL.DB().routes[next(QL.DB().routes)].off, true, "off route is saved")
+-- a re-plan while off route leaves the arrow alone
+QL.Fire("STATE_CHANGED")
+Eq(QL.ArrowQuest(), 3, "re-plan does not take the arrow back")
+-- a cleared arrow is not a hand pick
 QL.ClearArrow()
+Eq(QL.RouteActive(), true, "a cleared arrow keeps the route")
+-- back to route
+QL.ResumeRoute()
+Eq(QL.RouteOff(), false, "back on the route")
+Eq(QL.ArrowQuest(), firstStop, "the arrow at the route's next stop again")
+-- pointing at the route's next stop by hand also returns to it
+QL.SetArrowTarget(3)
+QL.SetArrowTarget(firstStop)
+Eq(QL.RouteOff(), false, "pointing at the next stop returns to the route")
+-- handing in the quest you left the route for returns to it
+QL.SetArrowTarget(3)
+for _, fn in ipairs(QL.events.QUEST_TURNED_IN) do fn("QUEST_TURNED_IN", 3) end
+Eq(QL.RouteOff(), false, "hand-in of the off-route quest returns to the route")
+Eq(QL.RouteActive(), true, "route still running")
+QL.StopRoute()
+Eq(QL.RouteActive(), false, "only Stop ends it")
+QL.ClearArrow()
+-- the hand-in above was pretend: forget it (Nearby.lua marks it done in the cached context)
+for _, fn in ipairs(QL.events.QUEST_LOG_UPDATE or {}) do fn("QUEST_LOG_UPDATE") end
 QL.ClearRouteSelection()
 Eq(#QL.errors, 0, "route flow without errors: " .. table.concat(QL.errors, " | "))
 
@@ -1204,6 +1289,15 @@ do
 	Check(d, "the route drawn on the minimap")
 	Eq(d.legs, 2, "both legs (the far one clipped to the rim)")
 	Eq(d.badges, 1, "a badge on the stop inside the rim only")
+	local savedRoadPath = QL.MapRoadPath
+	QL.MapRoadPath = function(a, b)
+		return { { x = a.x, y = a.y }, { x = 0.51, y = 0.41 }, { x = b.x, y = b.y } }
+	end
+	local curved = QL.MinimapRoutePoints(half)
+	Check(#curved >= 4 and curved[1].road and not curved[1].n and curved[2].n == 1, "minimap follows road bends without extra stop badges")
+	QL.DrawMinimapRoute()
+	Check(QL.minimapRouteDrawn and QL.minimapRouteDrawn.legs >= 3, "minimap renders curved road segments")
+	QL.MapRoadPath = savedRoadPath
 	-- without a route: the arrow's own target is drawn too, one badge without a number
 	QL.MapRouteStops = function() return { { id = 5, n = 1, spot = { map = 1411, x = 0.52, y = 0.4 } } }, nil end
 	QL.DrawMinimapRoute()
@@ -1256,11 +1350,78 @@ QL.Open(3)
 QL.SetArrowTarget(3)
 WorldMapFrame.shown = true
 WorldMapFrame.scripts.OnShow(WorldMapFrame)
+do
+	local savedInfo, savedLocate, savedRoad, savedTrip, savedActive = QL.RouteInfo, QL.Locate, QL.RoadNext, QL.TripNext, QL.RouteActive
+	local chosen, other = { map = 1411, x = 0.6, y = 0.4 }, { map = 1411, x = 0.55, y = 0.4 }
+	local sought
+	QL.RouteInfo = function() return { next = 3, index = 1, total = 2, spots = { chosen } } end
+	QL.RouteActive = function() return true end
+	QL.Locate = function(t) local p = t.points[1]; return { point = p, dx = 40, dy = 0, dist = 40 } end
+	QL.RoadNext = function(p) sought = p; return { dx = 5, dy = 10, dist = 11, point = p }, 2, 4 end
+	QL.UpdateArrow()
+	Eq(sought, chosen, "arrow follows the route planner's selected spot")
+	Eq(arrow.dist.text, "40", "distance remains the destination distance while steering to a road waypoint")
+	Check(arrow.label.text:find("Follow road", 1, true), "road mode is understandable")
+	Check(arrow.label.text:find("Route 1/2", 1, true), "route progress remains visible on road")
+	local requestedSpot
+	QL.TripNext = function(id, spot) requestedSpot = spot; return { kind = "ride", point = other, text = "to dock" } end
+	sought = nil
+	QL.UpdateArrow()
+	Eq(requestedSpot, chosen, "travel plan uses the selected route stop")
+	Eq(sought, other, "active quest route follows the travel step")
+	local savedPaths = QL.PathStops
+	QL.PathStops = function() return nil end
+	local actualStops, travelInfo = QL.MapRouteStops()
+	Eq(actualStops[1].spot, other, "map shows the same next travel step as the arrow")
+	Check(travelInfo and travelInfo.next == 3, "travel retains route progress")
+	QL.PathStops = savedPaths
+	QL.RouteInfo = function() return nil end
+	QL.RouteActive = function() return false end
+	QL.TripNext = function() return { kind = "walk", point = other, text = "travel" } end
+	sought = nil
+	QL.UpdateArrow()
+	Eq(sought, other, "arrow follows roads to travel steps")
+	QL.RouteInfo, QL.Locate, QL.RoadNext, QL.TripNext, QL.RouteActive = savedInfo, savedLocate, savedRoad, savedTrip, savedActive
+end
 local pts = QL.MapRoutePoints(1411, 600, 400)
 Check(pts.player, "the player on the map")
 Eq(#pts.stops, 1, "the arrow's quest is the one stop")
 Check(math.abs(pts.stops[1][1] - 0.452 * 600) < 1e-6 and math.abs(pts.stops[1][2] + 0.631 * 400) < 1e-6, "canvas position of Bob")
+local savedMapRoadPath = QL.MapRoadPath
+QL.MapRoadPath = function() return { { x = 0.5, y = 0.4 }, { x = 0.48, y = 0.5 }, { x = 0.452, y = 0.631 } } end
+local roadPoints = QL.MapRoutePoints(1411, 600, 400)
+Check(roadPoints.road and #roadPoints.road == 3 and roadPoints.road[2][1] == 0.48 * 600, "road bends reach the map renderer")
+QL.MapRoadPath = savedMapRoadPath
+do
+	local savedStops, savedRoad = QL.MapRouteStops, QL.MapRoadPath
+	QL.MapRouteStops = function()
+		return { { n = 1, spot = { map = 1411, x = 0.45, y = 0.55 } }, { n = 2, spot = { map = 1411, x = 0.3, y = 0.7 } } }, {}
+	end
+	QL.MapRoadPath = function(a, b) return { { x = a.x, y = a.y }, { x = 0.4, y = 0.6 }, { x = b.x, y = b.y } } end
+	local all = QL.MapRoutePoints(1411, 600, 400)
+	Check(all.roads and all.roads[1] and all.roads[2], "every quest leg has road geometry")
+	QL.MapRouteStops, QL.MapRoadPath = savedStops, savedRoad
+end
 QL.RefreshMapRoute()
+do
+	local oldPoints = QL.MapRoutePoints
+	QL.MapRoutePoints = function() return { player = {0,0}, stops = {{100,0,n=1,id=2},{200,0,n=2,id=3}}, roads = { [1] = {{50,0}}, [2] = {{150,0}} } } end
+	QL.RefreshMapRoute()
+	local layer
+	for _, fr in ipairs(frames) do if fr.parent == mapCanvas and fr.playerRing and fr.scripts.OnUpdate then layer = fr end end
+	Check(layer, 'world map route overlay exists')
+	layer.scripts.OnUpdate(layer, 0.01)
+	local count = 0
+	for _, tex in ipairs(layer.testTextures or {}) do
+		if tex.shown and tex.testWidth == 7 and type(tex.texture) == 'string' and tex.texture:find('disc', 1, true) and tex.point then
+			count = count + 1
+			Check(tex.point[4] <= 100, 'flowing dots must stay on the first leg, including road bends')
+		end
+	end
+	Check(count > 0, 'the first route leg has flowing dots')
+	QL.MapRoutePoints = oldPoints
+	QL.RefreshMapRoute()
+end
 local shownBadges, shownLines = 0, 0
 for _, fr in ipairs(frames) do
 	if fr.kind == "Button" and fr.questId == 3 and fr.num and fr.shown then shownBadges = shownBadges + 1; Eq(fr.num.text, "1", "badge number") end
@@ -1513,6 +1674,57 @@ QL.ResetContext()
 -- the log list under it: the other logged quest (Second Steps)
 Eq(cur.logHead.shown, true, "Quests header shown")
 Check(cur.logHead.text.text:find("QUESTS", 1, true), "header text: " .. cur.logHead.text.text)
+-- the "do now" guide: the label, also here, next, postpone, plan
+do
+	Check(cur.label.text:find("DO NOW", 1, true), "label says what to do now: " .. cur.label.text)
+	local saved = { QuestTarget = QL.QuestTarget, WorldPoint = QL.WorldPoint, Locate = QL.Locate, QuestDistance = QL.QuestDistance }
+	-- quest 3 (current) and quest 2 have spots 100 yd apart on one continent
+	QL.QuestTarget = function(id) return { points = { { map = 1411, x = id == 3 and 0.1 or 0.11, y = 0.1 } } } end
+	QL.WorldPoint = function(map, x, y) return 1, x * 10000, y * 10000 end
+	QL.Locate = function(t) return { dist = 50, point = t.points[1] } end
+	QL.QuestDistance = function(id) return id == 2 and 120 or 40 end
+	QL.ResetContext()
+	local steps = QL.GuideSteps(3, QL.Context())
+	Eq(#steps.together, 1, "one other quest at the same place")
+	Eq(steps.together[1].id, 2, "Second Steps is also here")
+	Check(math.abs(steps.together[1].dist - 100) < 0.01, "100 yd apart")
+	Eq(steps.after, nil, "nothing else left for next")
+	QL.RefreshCurrent()
+	Eq(cur.guide.together.shown, true, "also-here line shown")
+	Check(cur.guide.items[1].text.text:find("Second Steps", 1, true), "names it on its own row: " .. cur.guide.items[1].text.text)
+	Eq(cur.guide.items[1].questId ~= nil, true, "the row knows its quest")
+	Eq(cur.guide.after.shown, false, "no next line without another quest")
+	Eq(cur.guide.postpone.enabled, false, "postpone needs something to come after")
+	Eq(cur.guide.plan.shown, true, "plan button shown")
+	-- far apart: not together, it becomes next (nearest by straight line)
+	QL.QuestTarget = function(id) return { points = { { map = 1411, x = id == 3 and 0.1 or 0.3, y = 0.1 } } } end
+	QL.ResetContext()
+	steps = QL.GuideSteps(3, QL.Context())
+	Eq(#steps.together, 0, "2000 yd apart: not together")
+	Eq(steps.after and steps.after.id, 2, "it comes next")
+	Eq(steps.after.reason, "near", "picked as the nearest")
+	QL.RefreshCurrent()
+	Check(cur.guide.items[1].text.text:find("Second Steps", 1, true), "next row: " .. cur.guide.items[1].text.text)
+	Eq(cur.guide.items[2].shown, false, "unused rows hidden")
+	cur.guide.items[1].scripts.OnClick(cur.guide.items[1], "LeftButton")
+	Eq(QL.ArrowQuest(), 2, "a click on the row makes it current")
+	QL.SetArrowTarget(3)
+	QL.RefreshCurrent()
+	Eq(cur.guide.postpone.enabled, true, "postpone enabled")
+	cur.guide.postpone.scripts.OnClick(cur.guide.postpone)
+	Eq(QL.ArrowQuest(), 2, "postponing turns the arrow to the next quest")
+	QL.SetArrowTarget(3)
+	local savedPage = QL.DB().page
+	cur.guide.plan.scripts.OnClick(cur.guide.plan)
+	Eq(QL.DB().page, "adventure", "plan opens the adventure page")
+	Eq(QuestLineageFrame and QuestLineageFrame.shown, true, "in the main window")
+	QuestLineageFrame:Hide()
+	local ap = QuestLineageFrame.adventurePage -- later tests build their own plan and regions
+	ap.plan, ap.regionStamp, ap.regionSuggestions = nil, nil, nil
+	QL.DB().page = savedPage
+	for k, v in pairs(saved) do QL[k] = v end
+	QL.ResetContext()
+end
 -- the EN | TR pill on the list header
 do
 	local pill, savedLang, savedQTR = cur.logHead.lang, QL.DB().lang, QTR_QuestData
@@ -1535,15 +1747,31 @@ do
 end
 Eq(cur.logRows[1].questId, 2, "the other quest in the log")
 Eq(cur.logRows[1].title.text, "Second Steps", "its title")
--- clicking it makes it current
+-- clicking a row opens its objectives; shift-click makes it current
+Check(not QL.LogObjectivesOpen(2), 'other quest objectives start folded')
 cur.logRows[1].scripts.OnClick(cur.logRows[1], "LeftButton")
+Check(QL.LogObjectivesOpen(2), 'click opens objectives')
+IsShiftKeyDown = function() return true end
+cur.logRows[1].scripts.OnClick(cur.logRows[1], "LeftButton")
+IsShiftKeyDown = nil
 Eq(QL.ArrowQuest(), 2, "the arrow turns to it")
 QL.RefreshCurrent()
 Eq(cur.title.text, "Second Steps", "it is the current quest now")
 Eq(cur.logRows[1].questId, 3, "and The Gathering moved to the list")
-Check(cur.logRows[1].sub.text:find("Bob questioned", 1, true), "its first open objective: " .. cur.logRows[1].sub.text)
-Check(cur.logRows[1].sub.text:find("Boar Ribs", 1, true), "and the second one too: " .. cur.logRows[1].sub.text)
-Check(select(2, cur.logRows[1].sub.text:gsub("\n", "")) >= 1, "one line per objective")
+-- what a list card shows: its objective lines and its text line
+local function cardText(r)
+	local out = {}
+	for _, o in ipairs(r.objs or {}) do if o.shown then out[#out + 1] = o.text.text or "" end end
+	if r.sub.shown then out[#out + 1] = r.sub.text or "" end
+	return table.concat(out, "\n")
+end
+cur.logRows[1].scripts.OnClick(cur.logRows[1], "LeftButton")
+Check(cardText(cur.logRows[1]):find("Bob questioned", 1, true), "its first open objective: " .. cardText(cur.logRows[1]))
+Check(cardText(cur.logRows[1]):find("Boar Ribs", 1, true), "and the second one too: " .. cardText(cur.logRows[1]))
+Check(cur.logRows[1].objs[2] and cur.logRows[1].objs[2].shown, "one line per objective")
+Eq(cur.logRows[1].objs[2].count.text, "3/5", "its counter on the right")
+Check(cur.logRows[1].objs[2].bar.shown, "and a bar under it")
+Check(cur.logRows[1].where.shown, "a where-to-go line")
 -- minimise one quest's objectives, then every quest's from the header
 local lr = cur.logRows[1]
 Eq(lr.fold.shown, true, "a minimise button on the row")
@@ -1551,67 +1779,74 @@ Eq(lr.fold.text.text, "–", "open: minus")
 lr.fold.scripts.OnClick(lr.fold)
 Eq(QL.LogObjectivesOpen(3), false, "this quest folded")
 Eq(lr.fold.text.text, "+", "folded: plus")
-Check(not lr.sub.text:find("Boar Ribs", 1, true), "its objective lines gone")
-Check(lr.sub.text:find("objectives", 1, true), "one summary line instead: " .. lr.sub.text)
+Check(not cardText(lr):find("Boar Ribs", 1, true), "its objective lines gone")
+Check(cardText(lr):find("objectives", 1, true), "one summary line instead: " .. cardText(lr))
 lr.fold.scripts.OnClick(lr.fold)
-Check(lr.sub.text:find("Boar Ribs", 1, true), "back again")
-Eq(cur.logHead.all.text.text, "– objectives", "header switch")
+Check(cardText(lr):find("Boar Ribs", 1, true), "back again")
+Eq(cur.logHead.all.text.text, "+ objectives", "header switch")
 cur.logHead.all.scripts.OnClick(cur.logHead.all)
-Eq(QL.DB().logObjectives, false, "every quest folded")
-Check(not lr.sub.text:find("Boar Ribs", 1, true), "this one too")
-Eq(cur.logHead.all.text.text, "+ objectives", "header says how to bring them back")
+Eq(QL.DB().logObjectives, true, "every quest opened")
+Check(cardText(lr):find("Boar Ribs", 1, true), "this one too")
+Eq(cur.logHead.all.text.text, "– objectives", "header says how to fold them")
 cur.logHead.all.scripts.OnClick(cur.logHead.all)
-Check(lr.sub.text:find("Boar Ribs", 1, true), "all open again")
+Check(not cardText(lr):find("Boar Ribs", 1, true), "all folded again")
 -- folding the list
 cur.logHead.scripts.OnClick(cur.logHead)
 Eq(cur.logRows[1].shown, false, "the list folds")
+Eq(cur.logScroll.shown, false, "folding the list hides the scroll viewport")
 cur.logHead.scripts.OnClick(cur.logHead)
 Eq(cur.logRows[1].shown, true, "and opens")
 -- how many the list shows, from the settings page's slider
 local logSlider
 for i = 1, 60 do
 	local f = _G["QuestLineageOption" .. i]
-	if f and f.scripts and f.scripts.OnValueChanged and f.label and (f.label.text or ""):find("Quests in the list", 1, true) then logSlider = f end
+	if f and f.scripts and f.scripts.OnValueChanged and f.label and (f.label.text or ""):find("Visible quest rows", 1, true) then logSlider = f end
 end
 Check(logSlider, "a slider row on the settings page")
 local realLog = QL.LogQuests
 QL.LogQuests = function() return { 3, 4, 5, 6 } end
 logSlider.scripts.OnValueChanged(logSlider, 2.4)
 Eq(QL.DB().currentLogMax, 2, "whole quests")
-Eq(logSlider.label.text, "Quests in the list: 2", "its label")
+Eq(logSlider.label.text, "Visible quest rows: 2", "its label")
 QL.RefreshCurrent()
 local shownRows = 0
 for _, r in ipairs(cur.logRows) do if r.shown then shownRows = shownRows + 1 end end
-Eq(shownRows, 2, "two quests listed")
-Eq(cur.logMore.shown, true, "the rest as a line")
-Eq(cur.logMore.text, "+2 more", "+2 more")
+Eq(shownRows, 4, "all quests remain reachable by scrolling")
+Check(cur.logScroll and cur.logScroll.viewportHeight < cur.logScroll.contentHeight, "long list has a bounded scrolling viewport")
+cur.logScroll.GetHeight = function(self) return self.viewportHeight end
+cur.logScroll.GetVerticalScroll = function(self) return self.testOffset or 0 end
+cur.logScroll.SetVerticalScroll = function(self, value) self.testOffset = value end
+cur.logScroll.child.GetHeight = function() return cur.logScroll.contentHeight end
+cur.logScroll.scripts.OnMouseWheel(cur.logScroll, -1)
+Check(cur.logScroll.testOffset > 0, "mouse wheel scrolls down")
 logSlider.scripts.OnValueChanged(logSlider, 99)
-Eq(QL.DB().currentLogMax, 30, "capped at 30")
+Eq(QL.DB().currentLogMax, 8, "capped at 8 visible rows")
 -- filters: all / zone / class / chain
 QL.Set("currentLogMax", 15)
 QL.LogQuests = function() return { 2, 6, 10 } end
 QL.RefreshCurrent()
 local groups = QL.FilterLogQuests({ 2, 6, 10 }, QL.Context())
-Eq(#cur.logChips, 4, "four filter chips")
+Eq(#cur.logChips, 5, "five filter chips including route")
+Check(cur.logChips[4].point[3] < cur.logChips[1].point[3], "secondary filters are on their own line")
 Check(cur.logChips[1].text.text:find("All", 1, true) and cur.logChips[1].active, "All, on by default: " .. cur.logChips[1].text.text)
-Check(cur.logChips[4].text.text:find("Chain", 1, true), "Chain chip")
-Check(cur.logChips[4].text.text:find(tostring(#groups.chain), 1, true), "with its count")
+Check(cur.logChips[5].text.text:find("Chain", 1, true), "Chain chip")
+Check(cur.logChips[5].text.text:find(tostring(#groups.chain), 1, true), "with its count")
 local function listedIds()
 	local out = {}
 	for _, r in ipairs(cur.logRows) do if r.shown then out[#out + 1] = r.questId end end
 	return out
 end
 Eq(#listedIds(), 3, "all three listed")
-cur.logChips[4].scripts.OnClick(cur.logChips[4])
+cur.logChips[5].scripts.OnClick(cur.logChips[5])
 Eq(QL.DB().currentLogFilter, "chain", "chain filter chosen")
 Eq(#listedIds(), #groups.chain, "only chain quests listed")
 Check(#groups.chain < 3, "quest 10 has no chain, so the filter drops it")
 for _, qid in ipairs(listedIds()) do Check(QL.ChainSummary(qid, QL.Context()), "listed quest is in a chain: " .. qid) end
-Eq(cur.logChips[4].active, true, "its chip lit")
+Eq(cur.logChips[5].active, true, "its chip lit")
 -- an empty filter says so
 local realFilter = QL.FilterLogQuests
 QL.FilterLogQuests = function(...) local g = realFilter(...); g.class = {}; return g end
-cur.logChips[3].scripts.OnClick(cur.logChips[3])
+cur.logChips[4].scripts.OnClick(cur.logChips[4])
 Eq(#listedIds(), 0, "no class quests")
 Eq(cur.logMore.text, "No quests under this filter", "says so")
 cur.logChips[1].scripts.OnClick(cur.logChips[1])
@@ -2176,6 +2411,8 @@ do
 	QL.Fire("TRIP_CHANGED")
 	local plan = QL.TripFor(3, QL.Context())
 	Check(plan, "a plan to the other continent")
+	Eq(QL.TripFor(3, QL.Context(), { map = 1411, x = 0.5, y = 0.5 }), nil, "selected route location overrides other quest spawns")
+	Check(QL.TripFor(3, QL.Context()), "selected route location has its own cache entry")
 	local ks = {}
 	for _, s in ipairs(plan and plan.steps or {}) do ks[#ks + 1] = s.kind end
 	Eq(table.concat(ks, ","), "ride,zeppelin,ride", "Horde: ride to the tower, zeppelin, ride on")
@@ -2266,6 +2503,18 @@ do
 	QL.Command("actions")
 	Eq(QuestLineageTargetButton1.model and QuestLineageTargetButton1.model.npcId, 100, "Bob's face in the first row")
 	Eq(QuestLineageTargetButton2.itemIcon.shown, true, "the ribs' icon on the boar's row")
+	Eq(QuestLineageTargetButton1.name.text, "Bob", "every row names its creature")
+	Check((QuestLineageTargetButton1.sub.text or "") ~= "", "and says what it is for: " .. tostring(QuestLineageTargetButton1.sub.text))
+	Check(QuestLineageTargetButton2.sub.text:find("Boar Ribs", 1, true), "the boar drops the ribs: " .. QuestLineageTargetButton2.sub.text)
+	-- one creature under two database ids, names differing only by case and spaces: one row
+	do
+		local realDroppers, realN = QL.ItemDroppers, QL.N
+		QL.ItemDroppers = function() return { 102, 9102 } end
+		QL.N = function(npc, field) if npc == 9102 and field == "name" then return " boar  " end return realN(npc, field) end
+		local rows = QL.QuestTargetRows(3, ctx3)
+		Eq(#rows, 2, "the same boar twice is one row")
+		QL.ItemDroppers, QL.N = realDroppers, realN
+	end
 	-- the client's quest item wins and needs no Use: check; an item not in the bags never shows
 	local special = GetQuestLogSpecialItemInfo
 	GetQuestLogSpecialItemInfo = function() return "|cffffffff|Hitem:777::|h[Torch]|h|r" end
@@ -2287,6 +2536,21 @@ do
 	QL.Set("questActions", false)
 	Eq(QuestLineageQuestActions.shown, false, "off: hidden")
 	QL.Set("questActions", true)
+	-- a route leading to a quest not taken yet (a pickup step): the panel serves the route's first
+	-- logged quest instead of hiding
+	do
+		local realActive, realInfo = QL.RouteActive, QL.RouteInfo
+		QL.CurrentQuest = function() return 9 end -- not in the log
+		QL.RouteActive = function() return true end
+		QL.RouteInfo = function() return { order = { 9, 3 }, index = 1, total = 2, spots = {} } end
+		QL.RefreshQuestActions()
+		Eq(QL.questActionsShown.quest, 3, "pickup step: the route's logged quest")
+		Eq(QuestLineageQuestActions.shown, true, "panel still shown")
+		QL.RouteActive = function() return false end
+		QL.RefreshQuestActions()
+		Eq(QL.questActionsShown.quest, nil, "no route: a quest not taken has no panel")
+		QL.RouteActive, QL.RouteInfo, QL.CurrentQuest = realActive, realInfo, function() return 3 end
+	end
 	GetQuestLogSpecialItemInfo, QL.QuestLogIndex = special, realIndex
 	GetItemCount, GetItemSpell, InCombatLockdown = nil, nil, nil
 	GetItemIcon = realIcon
@@ -2323,6 +2587,404 @@ do
 	GetContainerItemID, ContainerFrame1, ContainerFrame1Item1, ContainerFrame1Item2 = nil, nil, nil, nil
 	bag:Hide()
 	QL.Context, QL.LiveObjectives = realContext, realLive
+end
+
+-- Recommendations are visible on the zone list and the selected quests are marked.
+do
+	local oldSuggest = QL.SuggestRegions
+	QL.SuggestRegions = function() return { {area = 14, quests = {3, 2}} } end
+	QL.DB().zonesArea = nil
+	f.zonesPage.recommendContext = nil
+	QL.ShowPage("zones")
+	local recommended
+	for _, row in ipairs(f.zonesPage.list.rows) do
+		if row.shown and row.zone and row.zone.area == 14 then recommended = row end
+	end
+	Check(recommended and recommended.sub.text:find("2 nearby quests", 1, true), "recommended region shows its group size")
+	recommended.scripts.OnClick(recommended)
+	local first = f.zonesPage.list.rows[1]
+	Eq(first.questId, 3, "recommended quest appears first")
+	Check(first.sub.text:find("Suggested", 1, true), "recommended quest is labelled")
+	QL.SuggestRegions = oldSuggest
+end
+
+-- The home tracker distinguishes the active route from other logged quests.
+do
+	local savedCtx, savedTarget = QL.Context, QL.QuestTarget
+	local ctx = QL0.TestContext({ log = { [2] = true, [3] = true, [5] = true } })
+	QL.Context = function() return ctx end
+	QL.QuestTarget = function(id)
+		local x = ({[2]=0.51,[3]=0.6,[5]=0.7})[id]
+		if not x then return savedTarget(id) end
+		return { kind = 'pickup', points = { { map = 1411, x = x, y = 0.4 } } }
+	end
+	QL.ClearRouteSelection()
+	for _, id in ipairs({2, 3, 5}) do QL.RouteSelect(id, true) end
+	QL.StartRoute(nil, true)
+	QL.DB().currentLogFilter = 'route'
+	QL.DB().currentLogCollapsed = false
+	QL.DB().currentMinimized = false
+	QL.RefreshCurrent()
+	local prior = QL.RouteInfo().order
+	local choose = prior[2]
+	local chooseRow = cur.logRows[2]
+	Check(chooseRow.moveUp and chooseRow.moveUp.shown, 'route row has an up control')
+	chooseRow.moveUp.scripts.OnClick(chooseRow.moveUp)
+	Eq(QL.RouteInfo().next, choose, 'moving a quest up makes it the next stop')
+	Eq(QL.ArrowQuest(), choose, 'arrow follows the chosen quest without stopping the route')
+	local key = tostring(UnitName and UnitName('player') or '?') .. '-' .. tostring(GetRealmName and GetRealmName() or '?')
+	Eq(QL.DB().routes[key].manualOrder[1], choose, 'manual order is saved')
+	local other = QL.RouteInfo().order[3]
+	local chooseLast = cur.logRows[3]
+	IsShiftKeyDown = function() return true end
+	chooseLast.scripts.OnClick(chooseLast, 'LeftButton')
+	IsShiftKeyDown = nil
+	Eq(QL.RouteInfo().next, other, 'shift-click directly activates another route quest')
+	Eq(QL.ArrowQuest(), other, 'shift-click updates the arrow')
+	-- off the route (the arrow pointed elsewhere by hand): shift-click still turns the arrow and comes back
+	QL.SetArrowTarget(999)
+	Check(QL.RouteOff and QL.RouteOff(), 'pointing elsewhere puts the route off')
+	QL.RefreshCurrent()
+	local offRow
+	for _, lr in ipairs(cur.logRows) do if lr.shown and lr.questId == other then offRow = lr end end
+	Check(offRow, 'the route row is still listed')
+	IsShiftKeyDown = function() return true end
+	offRow.scripts.OnClick(offRow, 'LeftButton')
+	IsShiftKeyDown = nil
+	Eq(QL.ArrowQuest(), other, 'off route: shift-click points the arrow at the route quest')
+	Check(not QL.RouteOff(), 'and the route is followed again')
+	QL.RemoveRouteQuest(999) -- a no-op must not reset the manual order
+	Eq(QL.RouteInfo().next, other, 'manual order stays after a no-op')
+	ctx.complete[choose] = true
+	QL.Fire('STATE_CHANGED')
+	Eq(QL.RouteInfo().next, other, 'manual order survives quest progress replanning')
+	ctx.complete[choose] = nil
+	QL.Fire('STATE_CHANGED')
+	local first = QL.RouteInfo().next
+	local row = cur.logRows[1]
+	Eq(row.questId, first, 'route tab starts at the current stop')
+	Check(row.removeRoute and row.removeRoute.shown, 'route row has a remove button')
+	row.removeRoute.scripts.OnClick(row.removeRoute)
+	Eq(QL.RouteActive(), true, 'removing one of several stops keeps the route running')
+	Check(QL.RouteStop(first) == nil and not QL.RouteSelected(first), 'removed stop leaves route and selection')
+	Eq(#QL.RouteInfo().order, 2, 'remaining route is recalculated')
+	Eq(QL.RouteInfo().total, 2, 'removed stop is not counted as completed')
+	Eq(QL.ArrowQuest(), QL.RouteInfo().next, 'arrow follows recalculated route')
+	Check(ctx.log[first], 'removing from route does not abandon the quest')
+	Eq(#QL.DB().routes[key].ids, 2, 'updated route is persisted')
+	Eq(QL.RemoveRouteQuest(999), false, 'unknown quest leaves the active route unchanged')
+	local second, later = QL.RouteInfo().next, QL.RouteInfo().order[2]
+	Check(QL.RemoveRouteQuest(later), 'remove a later stop')
+	Eq(QL.ArrowQuest(), second, 'removing a later stop preserves the correct current target')
+	Check(QL.RemoveRouteQuest(QL.RouteInfo().next), 'remove final stop')
+	Eq(QL.RouteActive(), false, 'removing final stop stops the route')
+	Eq(QL.DB().routes[key], nil, 'stopped route is removed from saved variables')
+	Eq(QL.RemoveRouteQuest(999), false, 'removing from a stopped route is harmless')
+	QL.Context, QL.QuestTarget = savedCtx, savedTarget
+	QL.ClearRouteSelection()
+	QL.DB().currentLogFilter = 'all'
+end
+
+-- The home tracker distinguishes the active route from other logged quests.
+do
+	local oldInfo, oldActive, oldCurrent, oldLog = QL.RouteInfo, QL.RouteActive, QL.CurrentQuest, QL.LogQuests
+	local running = true
+	QL.RouteActive = function() return running end
+	QL.RouteInfo = function() if running then return {order = {6, 2, 3}} end end
+	QL.CurrentQuest = function() return 3 end
+	QL.LogQuests = function() return {10, 2, 6} end
+	QL.DB().currentLogFilter = 'all'
+	QL.DB().currentLogCollapsed = false
+	QL.DB().currentMinimized = false
+	QL.RefreshCurrent()
+	Check(cur.label.text:find('Route 3/3', 1, true), 'current quest shows its route position')
+	Eq(cur.logRows[1].questId, 6, 'route quests come first in route order')
+	Check(cur.logRows[1].title.text:find('◆', 1, true), 'route quest has a compact marker')
+	Eq(cur.logRows[2].questId, 2, 'second route quest follows')
+	Eq(cur.logRows[3].questId, 10, 'outside quest remains visible')
+	Check(not cur.logRows[3].title.text:find('◆', 1, true), 'outside quest has no route marker')
+	cur.logChips[2].scripts.OnClick(cur.logChips[2])
+	Eq(QL.DB().currentLogFilter, 'route', 'route tab selects route filter')
+	Eq(cur.logRows[1].questId, 6, 'route tab starts with first stop')
+	Eq(cur.logRows[2].questId, 2, 'route tab keeps route order')
+	Eq(cur.logRows[3].questId, 3, 'route tab includes the current quest')
+	Eq(cur.logChips[2].active, true, 'route tab is active')
+	Eq(cur.logRows[4] and cur.logRows[4].shown, false, 'outside quests are excluded')
+	Check(cur.logChips[2].text.text:find('Route', 1, true), 'route tab has a descriptive label')
+	Check(cur.logRows[1].title.text:find('1.', 1, true), 'route tab displays the stop number inline')
+	QL.LogQuests = function() return {} end
+	QL.RefreshCurrent()
+	Eq(cur.logRows[1].questId, 6, 'route tab works when the remaining stops are not in the quest log')
+	QL.LogQuests = function() return {10, 2, 6} end
+	cur.logChips[1].scripts.OnClick(cur.logChips[1])
+	QL.RouteInfo = function() return {order = {6, 3}, index = 2, total = 3} end
+	QL.RefreshCurrent()
+	Check(cur.label.text:find('Route 3/3', 1, true), 'completed stops keep their original route count')
+	Check(cur.logRows[1].title.text:find('◆', 1, true), 'remaining route is marked')
+	QL.CurrentQuest = function() return 10 end
+	QL.RefreshCurrent()
+	Check(cur.label.text:find('Off route', 1, true), 'current quest outside route is labelled')
+	running = false
+	QL.RefreshCurrent()
+	Check(not cur.label.text:find('Off route', 1, true), 'no outside label without an active route')
+	Check(not cur.logRows[1].sub.text:find('Route', 1, true), 'route labels disappear when route stops')
+	cur.logChips[2].scripts.OnClick(cur.logChips[2])
+	Eq(cur.logMore.text, 'No active route', 'route tab explains the empty state')
+	cur.logChips[1].scripts.OnClick(cur.logChips[1])
+	QL.RouteInfo, QL.RouteActive, QL.CurrentQuest, QL.LogQuests = oldInfo, oldActive, oldCurrent, oldLog
+end
+
+do
+	-- My adventure: a staged plan (Plan.lua) drawn as stops, reordered within the stage rules,
+	-- quests removed from the plan (never from the log), steps without a known spot listed apart
+	local oldBuild, oldStart, oldCtx, oldRegions = QL.BuildGuidePlan, QL.StartRoute, QL.Context, QL.SuggestRegions
+	local ctx = QL0.TestContext({log = {[2]=true, [3]=true}})
+	QL.Context = function() return ctx end
+	local function fakePlan()
+		return {
+			stops = {
+				{ steps = { { id = 3, stage = 'objective', label = 'Bob' } }, dist = 100, world = { x = 100, y = 0 } },
+				{ steps = { { id = 2, stage = 'objective', label = 'Boars' } }, dist = 50, world = { x = 150, y = 0 } },
+				{ steps = { { id = 3, stage = 'turnin', label = 'Turn in: Ann' }, { id = 2, stage = 'turnin', label = 'Turn in: Ann' } }, dist = 80, world = { x = 230, y = 0 } },
+			},
+			unplaced = { { id = 5, stage = 'pickup', why = 'unknown' } },
+			quests = { 3, 2, 5 },
+			info = { [3] = { logged = true, level = 3, xp = 120 }, [2] = { logged = true, level = 2 }, [5] = { logged = false } },
+			total = 230,
+		}
+	end
+	local builds = 0
+	QL.BuildGuidePlan = function() builds = builds + 1; return fakePlan() end
+	local regionScans = 0
+	QL.SuggestRegions = function() regionScans = regionScans + 1; return {{area=14, quests={2,3}, classQuests=1, xp=300, xpMissing=1, unplaced=2, lo=2, hi=3}} end
+	local started
+	QL.StartRoute = function(ids, quiet, manual, steps) started = { ids = ids, steps = steps } end
+	f:Show()
+	f.adventureTab.scripts.OnClick(f.adventureTab)
+	Eq(QL.DB().page, 'adventure', 'adventure tab opens')
+	Eq(f.adventurePage.shown, true, 'adventure planner visible')
+	local ap = f.adventurePage
+	ctx = QL0.TestContext({log = {[2]=true, [3]=true}})
+	QL.RenderWindow(false)
+	Eq(regionScans, 1, 'objective updates with unchanged quest membership do not rescan every region')
+	if ap.plan and #ap.plan.quests > 0 then
+		Check(ap.forecast and ap.forecast:IsShown(), 'the plan says where it leaves you')
+		Check(ap.forecast.kicker:GetText() == 'AFTER THIS PLAN', 'labelled as the plan\'s end')
+	end
+	Check(ap.regions[1].title.text:find('Durotar', 1, true), 'class-suitable region is visible')
+	Check(ap.regions[1].sub.text:find('1 class quest', 1, true), 'reason includes class quest count')
+	Check(ap.regions[1].why.text:find('+?', 1, true), 'unknown XP is marked, not hidden: ' .. ap.regions[1].why.text)
+	ap.regions[1].scripts.OnEnter(ap.regions[1])
+	local tipText = {}
+	for _, line in ipairs(QL.Tip().lines) do tipText[#tipText + 1] = line.text end
+	tipText = table.concat(tipText, '\n')
+	Check(tipText:find('Rests on', 1, true) and tipText:find('Not known', 1, true), 'the region says what it rests on and what is missing')
+	Check(tipText:find('no XP per hour', 1, true), 'and that it is not XP per hour')
+	ap.regions[1].scripts.OnLeave(ap.regions[1])
+	-- the stops
+	Check(ap.rows[1].title.text:find('Do:', 1, true) and ap.rows[1].title.text:find('The Gathering', 1, true), 'stop 1 names the step: ' .. ap.rows[1].title.text)
+	Check(ap.rows[3].title.text:find('Turn in:', 1, true), 'stop 3 is the shared turn-in: ' .. ap.rows[3].title.text)
+	Check(ap.rows[1].sub.text:find('~100 yd', 1, true), 'straight-line distance shown as an estimate: ' .. ap.rows[1].sub.text)
+	Check(ap.message.text:find('3 quests', 1, true) and ap.message.text:find('3 stops', 1, true), 'summary: ' .. ap.message.text)
+	-- steps without a known spot are listed apart
+	Eq(ap.unplacedHead.shown, true, 'a heading for steps without a known spot')
+	Check(ap.rows[4].sub.text:find('No known spot', 1, true), 'its reason: ' .. ap.rows[4].sub.text)
+	Eq(ap.rows[4].up.shown, false, 'an unplaced step cannot be moved')
+	-- moving: stop 3 (turn-ins) can go up past quest 2's objective? no: 2's turn-in after its objective
+	Eq(ap.rows[3].up.enabled, false, 'a turn-in cannot move before its own objective')
+	Eq(ap.rows[2].up.enabled, true, "quest 2's objective may go first")
+	ap.rows[2].up.scripts.OnClick(ap.rows[2].up)
+	Check(ap.rows[1].title.text:find('Second Steps', 1, true), 'reordered: ' .. ap.rows[1].title.text)
+	-- removing quest 5 (listed apart): it leaves the plan, not the log
+	ap.rows[4].remove.scripts.OnClick(ap.rows[4].remove)
+	Eq(ap.unplacedHead.shown, false, 'nothing listed apart any more')
+	Eq(ap.excluded[5], true, 'remembered as removed')
+	Eq(ap.restore.shown, true, 'it can be brought back')
+	-- regions open the zone
+	ap.regions[1].scripts.OnClick(ap.regions[1])
+	Eq(QL.DB().page, 'zones', 'region opens the zone quest list')
+	Eq(QL.DB().zonesArea, 14, 'recommended zone selected')
+	QL.ShowPage('adventure')
+	Check(ap.rows[1].title.text:find('Second Steps', 1, true), 'the edited plan is kept while you look around')
+	-- start: the route gets the quests and the staged steps, in the reviewed order
+	ap.start.scripts.OnClick(ap.start)
+	Check(started and started.ids[1] == 2 and started.ids[2] == 3, 'start follows the reviewed order')
+	Check(started.steps and started.steps[1].id == 2 and started.steps[1].stage == 'objective', 'with its steps')
+	Eq(f.shown, false, 'starting closes the large planning window')
+	QL.BuildGuidePlan, QL.StartRoute, QL.Context, QL.SuggestRegions = oldBuild, oldStart, oldCtx, oldRegions
+end
+
+do
+	local oldBuild, oldCtx = QL.BuildGuidePlan, QL.Context
+	local ctx = QL0.TestContext({log = {[2]=true, [3]=true}})
+	QL.Context = function() return ctx end
+	QL.BuildGuidePlan = function() return {
+		stops = { { steps = { { id = 2, stage = 'objective' } }, dist = 10 }, { steps = { { id = 3, stage = 'objective' } }, dist = 10 } },
+		unplaced = {}, quests = { 2, 3 }, info = { [2] = { logged = true }, [3] = { logged = true } }, total = 20 } end
+	QL.StopRoute()
+	f.adventurePage.plan = nil
+	f:Show(); QL.ShowPage('adventure')
+	f.adventurePage.start.scripts.OnClick(f.adventurePage.start)
+	Check(QL.RouteActive() and #QL.RouteInfo().order == 2, 'starting the guide creates a real route')
+	Eq(QL.DB().currentLogFilter, 'route', 'small tracker selects route quests')
+	Check(QuestLineageCurrent.shown, 'small tracker is shown')
+	QL.StopRoute()
+	QL.BuildGuidePlan, QL.Context = oldBuild, oldCtx
+end
+
+do
+	local oldCompleted, oldActive, oldInfo, oldCurrent, oldLog = QL.RouteCompleted, QL.RouteActive, QL.RouteInfo, QL.CurrentQuest, QL.LogQuests
+	QL.RouteCompleted = function() return {5} end
+	QL.RouteActive = function() return true end
+	QL.RouteInfo = function() return {index=2,total=2,order={2}} end
+	QL.CurrentQuest = function() return 2 end
+	QL.LogQuests = function() return {} end
+	QL.DB().currentLogFilter = 'route'
+	QL.DB().currentMinimized, QL.DB().currentLogCollapsed = false, false
+	QL.RefreshCurrent()
+	Eq(cur.logRows[2].questId, 5, 'completed route quest remains in the route list')
+	Check(cur.logRows[2].routeCompleted, 'completed row is marked')
+	Eq(cur.logRows[2].sub.text, 'Completed', 'completed state is explicit')
+	Eq(cur.logRows[2].title.testTextColor[1], QL.Theme.HUD.dim[1], 'completed title is dimmed')
+	Eq(cur.logRows[2].removeRoute.shown, false, 'completed quest has no route edit controls')
+	QL.RouteActive = function() return false end
+	QL.RouteInfo = function() return nil end
+	QL.CurrentQuest = function() return nil end
+	QL.RefreshCurrent()
+	Eq(cur.logRows[1].questId, 5, 'completed history is visible after the route ends and the log is empty')
+	QL.RouteCompleted, QL.RouteActive, QL.RouteInfo, QL.CurrentQuest, QL.LogQuests = oldCompleted, oldActive, oldInfo, oldCurrent, oldLog
+	QL.DB().currentLogFilter = 'all'
+end
+
+-- the route forecast card in the current quest window
+do
+	local oldActive, oldInfo, oldCurrent = QL.RouteActive, QL.RouteInfo, QL.CurrentQuest
+	QL.RouteActive = function() return true end
+	QL.RouteInfo = function() return { index = 1, total = 2, order = { 3, 5 }, spots = {} } end
+	QL.CurrentQuest = function() return 3 end
+	QL.DB().currentMinimized, QL.DB().currentCollapsed = false, false
+	QL.RefreshCurrent()
+	local fc = QuestLineageCurrent.guide and QuestLineageCurrent.guide.forecast
+	Check(fc and fc:IsShown(), "a route shows where it leaves you")
+	Check(fc and fc.xp:GetText():find("XP", 1, true), "the card names the XP")
+	QL.DB().routeForecast = false
+	QL.RefreshCurrent()
+	Eq(fc:IsShown(), false, "the setting turns it off")
+	QL.DB().routeForecast = true
+	QL.RouteActive, QL.RouteInfo, QL.CurrentQuest = oldActive, oldInfo, oldCurrent
+	QL.RefreshCurrent()
+	Eq(fc:IsShown(), false, "no route, no card")
+end
+
+-- /ql maden and /ql ot: the gathering check runs without errors
+do
+	local before = #QL.errors
+	SlashCmdList.QUESTLINEAGE("maden")
+	SlashCmdList.QUESTLINEAGE("ot")
+	Eq(#QL.errors, before, "gathering check without errors: " .. table.concat(QL.errors, " | "))
+end
+
+-- gathering marks: a miner near Durotar's copper spots
+do
+	local before = #QL.errors
+	local oldRanks = QL.ProfessionRanks
+	QL.ProfessionRanks = function() return { Mining = 70 } end
+	QL.DB().gatherRadius = 3000
+	QL.GatherForget()
+	QL.DrawGatherMinimap()
+	Check((QL.gatherMinimapShown or 0) >= 0, "the minimap marks were laid out")
+	if WorldMapFrame and WorldMapFrame.Show then
+		WorldMapFrame:Show()
+		pcall(QL.RefreshGatherMap)
+	end
+	QL.DB().gatherSize = 200
+	QL.GatherForget()
+	QL.DrawGatherMinimap()
+	QL.ProfessionRanks = oldRanks
+	QL.DB().gatherRadius, QL.DB().gatherSize = 600, 100
+	print("gather marks on the minimap: " .. tostring(QL.gatherMinimapShown) .. ", world: " .. tostring(QL.gatherWorld.shown))
+	Eq(#QL.errors, before, "gathering marks without errors: " .. table.concat(QL.errors, " | "))
+end
+
+-- the class trainer window (/ql trainer)
+do
+	local slashErr = #QL.errors
+	SlashCmdList.QUESTLINEAGE("egitmen")
+	local tw = QL.trainerWindow
+	Check(tw and tw:IsShown(), "/ql egitmen opens the trainer window")
+	Check(tw.empty:IsShown(), "not read yet: the window explains how to fill it")
+	QuestLineageDB.trainerSpells = QuestLineageDB.trainerSpells or {}
+	local key = UnitName("player") .. "-" .. (GetRealmName and GetRealmName() or "")
+	QuestLineageDB.trainerSpells[key] = { class = "WARRIOR", maxLevel = 12, readAt = 5, list = {
+		{ name = "Rend", rank = "Rank 2", level = 4, cost = 100, icon = 132155 },
+		{ name = "Cleave", rank = "Rank 1", level = 20, cost = 2000 },
+	} }
+	QL.RefreshTrainerWindow()
+	Eq(tw.empty:IsShown(), false, "with data the rows show")
+	Eq(tw.rows[1].name:GetText(), "Rend", "an open skill first")
+	Eq(tw.rows[1].open, true, "Rend is open at level 5")
+	Eq(tw.rows[2].open, false, "Cleave waits")
+	Eq(#QL.errors, slashErr, "trainer window without errors: " .. table.concat(QL.errors, " | "))
+	tw:Hide()
+end
+
+-- the gear window draws under the mock client
+do
+	local realInv, realInfo = GetInventoryItemID, GetItemInfo
+	GetInventoryItemID = function(_, slot) return slot == 16 and 900 or nil end
+	GetItemInfo = function(id)
+		if id == 900 then return "Old Sword", "link", 2, 11, 6, "Weapon", "Sword", 1, "INVTYPE_WEAPON", "icon", 0, 2, 7 end
+		return nil
+	end
+	QL.Command("gear")
+	Check(QL.gearWindow and QL.gearWindow.shown, "/ql gear opens the gear window")
+	Check(QL.gearWindowCounts and QL.gearWindowCounts.empty > 0, "empty slots are counted")
+	QL.Command("gear test")
+	QL.gearWindow:Hide()
+	-- the auction house panel draws beside the auction house
+	local realAF = AuctionFrame
+	AuctionFrame = CreateFrame("Frame", "AuctionFrame", UIParent)
+	AuctionFrame:Show()
+	QL.ShowAuctionPanel()
+	Check(QL.auctionPanel and QL.auctionPanel.shown, "the auction panel shows")
+	Check((QL.auctionPanel.empty.text or "") ~= "", "and says what a scan does")
+	QL.auctionPanel:Hide()
+	-- the Gear settings page: its buttons open the window and reset the panel's spot
+	QL.OpenOptions("gear")
+	Check(QuestLineageGearOpen and QuestLineageGearReset, "the Gear page has its two buttons")
+	QL.DB().ahPanelPoint = { 100, 500 }
+	QuestLineageGearReset.scripts.OnClick(QuestLineageGearReset)
+	Eq(QL.DB().ahPanelPoint, nil, "reset forgets the dragged spot")
+	QL.gearWindow:Hide()
+	QuestLineageGearOpen.scripts.OnClick(QuestLineageGearOpen)
+	Check(QL.gearWindow.shown, "the button opens the gear window")
+	QL.gearWindow:Hide()
+	if QuestLineageOptionsPanel and QuestLineageOptionsPanel.Hide then QuestLineageOptionsPanel:Hide() end
+	AuctionFrame = realAF
+	GetInventoryItemID, GetItemInfo = realInv, realInfo
+	QL.ClearGearCache()
+end
+
+-- My routes: the window opens and lists what is kept
+do
+	QL.Command("routes")
+	Check(QL.routesWindow and QL.routesWindow.shown, "/ql routes opens My routes")
+	Check(type(QL.routesShown) == "table", "and lists the routes")
+	QL.routesWindow:Hide()
+end
+
+-- a quest offered above the route's level setting gets a warning
+do
+	local function hasLevel(list) for _, w in ipairs(list) do if w.level then return w end end end
+	local ctx = { level = 1, done = {}, log = {}, complete = {} }
+	QL.DB().planLevelAbove = 3
+	Check(hasLevel(QL.OfferWarnings(4, ctx)), "level 6 at level 1 with +3 allowed: warned")
+	Check(hasLevel(QL.OfferWarnings(4, ctx)).text:find("5"), "it says how many levels above")
+	Check(not hasLevel(QL.OfferWarnings(2, ctx)), "level 3 at level 1: no warning")
+	QL.DB().levelWarning = false
+	Check(not hasLevel(QL.OfferWarnings(4, ctx)), "the setting turns it off")
+	QL.DB().levelWarning = nil
+	QL.DB().planLevelAbove = nil
 end
 
 Eq(#QL.errors, 0, "no captured errors: " .. table.concat(QL.errors, " | "))

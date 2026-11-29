@@ -26,6 +26,7 @@ local panel, root, category
 local checks = {}
 local arrowUI, plateUI, fontUI, unitUI, barUI, themeUI = {}, {}, {}, {}, {}, {}
 local buildThemeBlock -- forward: the General page's theme group
+local gearUI = {} -- the Gear page's buttons (built by buildGearExtras, labelled by refresh)
 local buildUnitBlock -- forward: defined with the page builders, used by build()
 local pages, navButtons = {}, {}
 local texts = {} -- { fontString, englishText, size, bold } re-labelled on refresh
@@ -62,7 +63,7 @@ local ROWS = {
 		label = "Current quest's areas", note = "Soft rings where the objectives are, on the minimap and world map. Hover one for the quest." },
 	{ key = "hideGameAreas", page = "maps", group = "Quests",
 		label = "Hide the game's blue quest area on the minimap", note = "Leaves only QuestLineage's rings." },
-	{ key = "mapRoute", page = "maps", group = "Quests",
+	{ key = "mapRoute", page = "route", group = "On the maps",
 		label = "Route on the world map", note = "The route you build in the Quests list, with numbered stops." },
 	{ key = "corpseRoute", page = "maps", group = "When you die",
 		label = "The way to my corpse", note = "A glowing path on both maps, and the arrow points at the corpse." },
@@ -72,7 +73,7 @@ local ROWS = {
 	{ key = "acceptedCurrent", page = "tracking", group = "Current quest window",
 		label = "A quest I accept becomes the current quest", note = "The arrow turns to it (not while a route runs)." },
 	{ key = "currentLogMax", page = "tracking", group = "Current quest window", parent = "currentQuest",
-		slider = { min = 1, max = 30, text = "Quests in the list: %d" }, note = "How many of your other quests show under the current one; the rest as \"+N more\"." },
+		slider = { min = 1, max = 8, text = "Visible quest rows: %d" }, note = "Sets the list height; scroll to see the remaining quests." },
 	{ key = "questsHideChains", page = "general", group = "Quest lists",
 		label = "Leave chain quests out of the Quests tab", note = "The Quests tab lists standalone quests; chains have their own tab." },
 	{ key = "nearbyTarget", page = "tracking", group = "Other quests nearby",
@@ -97,10 +98,10 @@ local ROWS = {
 		label = "Remind me when I reach the current quest's area", note = "A card when you walk into the area where the current quest's objectives are." },
 	{ key = "quickBarVertical", page = "where", group = "The bar", parent = "quickBar",
 		label = "Vertical bar", note = "Lay the icons out in a column instead of a row. The bar's turn button does the same." },
-	{ key = "mapPaths", page = "maps", group = "Your own routes",
+	{ key = "mapPaths", page = "route", group = "Your own routes",
 		label = "\"My route\" panel on the world map", note = "Put stops on the world map yourself (Shift+click while editing), save the route by name and let the arrow follow it." },
 	{ key = "nextQuestOffer", page = "tracking", group = "Other quests nearby",
-		label = "Offer the next quest when the current one is handed in", note = "A small card for five seconds; a click switches to that quest, otherwise nothing changes." },	{ key = "minimapRoute", page = "maps", group = "Quests",
+		label = "Offer the next quest when the current one is handed in", note = "A small card for five seconds; a click switches to that quest, otherwise nothing changes." },	{ key = "minimapRoute", page = "route", group = "On the maps",
 		label = "Route on the minimap", note = "The way to the arrow's target, or to a route's next stop and the stops after it, on the minimap too; a target further away waits on the rim." },
 	{ key = "worldMapPins", page = "maps", group = "Quests",
 		label = "The picked zone's quests on the world map", note = "The zone open on the Zones tab: its quest pins also on the game's world map, on that zone and on its continent." },
@@ -120,11 +121,11 @@ local ROWS = {
 		slider = { min = 1, max = 5, text = "Places listed in the tip: %d" }, note = "How many of the nearest ones the tip shows." },
 	{ key = "quickBarCycle", page = "where", group = "Tips and clicks", parent = "quickBar",
 		slider = { min = 3, max = 30, text = "Click again within %d s for the next nearest" }, note = "A second click on the same icon in this time points the arrow at the next nearest place." },
-	{ key = "travelHints", page = "tracking", group = "Getting there",
+	{ key = "travelHints", page = "route", group = "Getting there",
 		label = "Show the way to quests in other zones", note = "Flight paths, zeppelins, boats, the Deeprun Tram and riding: the quickest way, in the quest's details and the current quest window." },
-	{ key = "travelArrow", parent = "travelHints", page = "tracking", group = "Getting there",
+	{ key = "travelArrow", parent = "travelHints", page = "route", group = "Getting there",
 		label = "The arrow leads through the way", note = "It points at the flight master or the dock first and says what to take there." },
-	{ key = "travelHearth", parent = "travelHints", page = "tracking", group = "Getting there",
+	{ key = "travelHearth", parent = "travelHints", page = "route", group = "Getting there",
 		label = "Count the hearthstone", note = "When it is ready and the inn it is bound to is nearer to the quest. Bind it again once so the spot is known." },
 	{ key = "questActions", page = "tracking", group = "Current quest window",
 		label = "Quest item buttons and creatures to target", note = "A small panel: click to use the current quest's item or to target a creature it still needs. Both can be bound to keys (Key Bindings > AddOns). Shift+drag moves it." },
@@ -132,13 +133,80 @@ local ROWS = {
 		label = "Name the quests that need an item in its tooltip", note = "Each logged quest that needs it, with your count, so it is not sold by mistake." },
 	{ key = "bagMarks", page = "tracking", group = "Quest items",
 		label = "Mark quest items in the bags", note = "A small quest mark on the slot: amber while the quest still needs it, green when that objective is done." },
+	-- route planning (My adventure, "Suggest nearby quests" and the region suggestions)
+	{ key = "adventureAvailable", page = "route", group = "Planning",
+		label = "Include quests not taken yet", note = "My adventure also plans your zone's quests you have not picked up: the giver becomes a stop. The same switch is on the My adventure page." },
+	{ key = "planLevelAbove", page = "route", group = "Planning",
+		slider = { min = 0, max = 10, text = "Quests up to %d levels above yours" }, note = "Higher quests are left out of the plan and the region suggestions. Classic gives full XP up to 5 levels above, but such quests are harder." },
+	{ key = "planGrey", page = "route", group = "Planning", parent = "adventureAvailable",
+		label = "Also suggest grey quests not taken yet", note = "Quests far below your level give little XP; quests already in your log are always planned." },
+	{ key = "planQuests", page = "route", group = "Planning",
+		slider = { min = 3, max = 12, text = "Quests in one plan: %d" }, note = "The nearest ones are taken; more quests make a longer route." },
+	{ key = "planRadius", page = "route", group = "Planning",
+		slider = { min = 500, max = 3000, step = 100, text = "Look for quests within %d yards" }, note = "Straight-line distance from where you stand, on your continent." },
+	{ key = "routeForecast", page = "route", group = "Forecast",
+		label = "Show where the route leaves me", note = "The level and XP you reach when the route's (or the My adventure plan's) quests are done: each quest's XP at the level you will have by then. Quest XP only, kills not counted: an estimate." },
+	-- gathering: nearby ore veins and herbs (page "gather")
+	{ key = "gatherMap", page = "gather", group = "On the maps",
+		label = "Mark nearby ore veins and herbs on the world map", note = "Spots from the database where they can appear, around you only (a faint circle shows how far). They may not be there now: veins and herbs move between spots. Click one to point the arrow there." },
+	{ key = "gatherMinimap", page = "gather", group = "On the maps",
+		label = "On the minimap too", note = "The nearest ones inside the minimap, up to 40." },
+	{ key = "gatherSize", page = "gather", group = "On the maps",
+		slider = { min = 50, max = 250, step = 10, text = "Mark size: %d%%" }, note = "An ore chunk or a leaf in the kind's colour, on a glow, ringed in the skill colour." },
+	{ key = "gatherRadius", page = "gather", group = "On the maps",
+		slider = { min = 200, max = 2000, step = 100, text = "Nearby: within %d yards" }, note = "Straight-line distance from where you stand." },
+	{ key = "gatherMining", page = "gather", group = "What to mark",
+		label = "Ore veins (Mining)", note = "Each ore in its own colour; the ring around it is the game's skill colour: orange, yellow, green raise your skill, grey no longer does." },
+	{ key = "gatherHerbs", page = "gather", group = "What to mark",
+		label = "Herbs (Herbalism)" , note = "The same for herbs." },
+	{ key = "gatherGrey", page = "gather", group = "What to mark",
+		label = "Also those that no longer raise my skill", note = "Grey ones: still worth gathering for the materials." },
+	{ key = "gatherAbove", page = "gather", group = "What to mark",
+		label = "Also those above my skill", note = "Red ones: you cannot gather them yet." },
+	{ key = "gatherWithout", page = "gather", group = "What to mark",
+		label = "Even without the profession", note = "To look before you learn it. Off: only the professions this character has." },
+	-- level up: the class trainer (page "trainer")
+	{ key = "trainerAlert", page = "trainer", group = "The card",
+		label = "Tell me what my class trainer has after a level up", note = "A card naming the new skills, their cost and what is still waiting; a click points the arrow at the nearest class trainer. Open your class trainer once so QuestLineage knows the skills." },
+	{ key = "trainerGuess", page = "trainer", group = "The card", parent = "trainerAlert",
+		label = "Before the trainer is known: remind me at even levels", note = "An estimate: Classic trainers usually have new skills at every even level. Off: no card until you have opened your class trainer once." },
+	{ key = "trainerNames", page = "trainer", group = "The card", parent = "trainerAlert",
+		slider = { min = 1, max = 10, text = "Skills named on the card: %d" }, note = "The others are counted (\"and 3 more\"). /ql trainer lists them all." },
+	{ key = "trainerWaiting", page = "trainer", group = "The card", parent = "trainerAlert",
+		label = "Count the skills still waiting from earlier levels", note = "Skills you could already learn but have not, added to a card about new skills (a level that opens nothing new brings no card)." },
+	{ key = "trainerCost", page = "trainer", group = "The card", parent = "trainerAlert",
+		label = "Show the cost", note = "What the trainer asks for everything open to learn, and your money when it is not enough." },
+	{ key = "trainerLife", page = "trainer", group = "The card", parent = "trainerAlert",
+		slider = { min = 5, max = 60, text = "The card stays %d s" }, note = "Hovering it holds it; a click points the arrow and closes it. With cards off (General) the text goes to the chat." },
+	{ key = "trainerArrow", page = "trainer", group = "Going to the trainer", parent = "trainerAlert",
+		label = "Point the arrow at the class trainer on its own", note = "Right after the card, without a click: the nearest class trainer on your continent." },
+	{ key = "trainerArrowRoute", page = "trainer", group = "Going to the trainer", parent = "trainerArrow",
+		label = "Also while a route runs", note = "The route is kept (off route); \"Back to route\" in the current quest window returns to it. Off: during a route only the card’s click turns the arrow." },
+	{ key = "levelWarning", page = "route", group = "Planning",
+		label = "Warn when a quest offered is above that level", note = "While a quest's offer window is open: a warning when the quest is more levels above yours than the slider above allows. Nothing is refused, you can still take it." },
+	{ key = "gearQuests", page = "gear", group = "Quests",
+		label = "Mark quests whose reward beats your gear", note = "A green ▲ on the quest's row and a line in its tooltip and offer window, e.g. \"Main hand: Lv 6 → Lv 14\". It compares item level and quality, not stats: an estimate. /ql gear shows all of your gear." },
+	{ key = "gearOld", page = "gear", group = "Gear window",
+		slider = { min = 4, max = 20, text = "Gear counts as old %d levels below yours" }, note = "In the gear window (/ql gear): half of it is \"getting old\"." },
+	{ key = "ahPanel", page = "gear", group = "Auction house",
+		label = "Show gear upgrades beside the auction house", note = "A \"For you\" panel: one click scans usable weapons and armour around your level and lists those that beat what you wear, with their price. It never buys: a click finds the item in the auction house." },
+	{ key = "ahBudget", page = "gear", group = "Auction house", parent = "ahPanel",
+		slider = { min = 10, max = 100, step = 10, text = "Budget: %d%% of your money" }, note = "Dearer upgrades are greyed and marked \"over budget\"; those you cannot pay are red." },
 }
 
 local PAGES = {
 	{ id = "general", title = "General", hint = "Language, notifications and the addon's buttons." },
 	{ id = "tracking", title = "Quest tracking", hint = "The current quest window, quests offered by NPCs, tooltips." },
 	{ id = "maps", title = "Maps", hint = "What QuestLineage draws on the minimap and the world map." },
+	{ id = "route", title = "Route", hint = "How routes are planned and shown: level range, plan size, maps, getting there.",
+		groups = { "Planning", "Forecast", "On the maps", "Getting there", "Your own routes" } },
 	{ id = "arrow", title = "Arrow", hint = "The arrow's look, size and position." },
+	{ id = "gather", title = "Gathering", hint = "Ore veins and herbs around you on the maps, coloured by what they do for your skill. /ql maden and /ql ot show what the database knows.",
+		groups = { "On the maps", "What to mark" } },
+	{ id = "trainer", title = "Level up", hint = "After a level up: the skills your class trainer now has, their cost, and the way there. Known after you open your class trainer once (/ql trainer lists them).",
+		groups = { "The card", "Going to the trainer" } },
+	{ id = "gear", title = "Gear", hint = "Your gear against your level, quest rewards that beat it, and upgrades to buy at the auction house. Level and quality are compared, not stats: an estimate.",
+		groups = { "Quests", "Gear window", "Auction house" } },
 	{ id = "where", title = "\"Where?\" bar", hint = "Icons that point the arrow at the nearest trainer, vendor or service." },
 	{ id = "plates", title = "Nameplates", hint = "A quest badge and counter beside the creatures your quests need." },
 }
@@ -584,6 +652,10 @@ local function refresh()
 		a.glow:SetChecked(db.arrowGlow ~= false)
 		a.reset:SetLabel(L("Reset positions"))
 	end
+	if gearUI.open then
+		gearUI.open:SetLabel(L("Open the gear window"))
+		gearUI.reset:SetLabel(L("Reset the panel's position"))
+	end
 
 	-- nameplates
 	local p = plateUI
@@ -632,6 +704,18 @@ local function buildRows(pageId, y)
 		if row.page == pageId then
 			if not byGroup[row.group] then byGroup[row.group] = {}; groups[#groups + 1] = row.group end
 			table.insert(byGroup[row.group], i)
+		end
+	end
+	-- a page may name its groups' order (PAGES[n].groups); groups it does not name follow
+	for _, def in ipairs(PAGES) do
+		if def.id == pageId and def.groups then
+			local named, rest = {}, {}
+			for _, g in ipairs(def.groups) do if byGroup[g] then named[#named + 1] = g end end
+			local inNamed = {}
+			for _, g in ipairs(named) do inNamed[g] = true end
+			for _, g in ipairs(groups) do if not inNamed[g] then rest[#rest + 1] = g end end
+			groups = named
+			for _, g in ipairs(rest) do groups[#groups + 1] = g end
 		end
 	end
 	local order = {}
@@ -755,6 +839,29 @@ local function buildArrowPage(y)
 	end)
 	a.reset = r
 	_G.QuestLineageArrowReset = r
+	return y - 44
+end
+
+-- The gear page's buttons: open the gear window, put the auction panel back beside the auction house.
+
+local function buildGearExtras(y)
+	y = groupHeading(y - 4, "Windows")
+	gearUI.note = text(y, "The gear window lists every slot, the quest rewards and the last auction scan (also /ql gear). The \"For you\" panel can be dragged; this puts it back beside the auction house.", 11, QL.Theme.C.muted, 20)
+	y = y - 40
+	local open = QL.Theme.Button(root, 170, 26)
+	open:SetPoint("TOPLEFT", 20, y)
+	open:SetScript("OnClick", function()
+		if QL.ShowGearWindow then QL.ShowGearWindow() end
+	end)
+	local reset = QL.Theme.Button(root, 210, 26)
+	reset:SetPoint("LEFT", open, "RIGHT", 10, 0)
+	reset:SetScript("OnClick", function()
+		QL.DB().ahPanelPoint = nil
+		if QL.auctionPanel and QL.auctionPanel:IsShown() and QL.ShowAuctionPanel then QL.ShowAuctionPanel() end
+		QL.Print(L("The \"For you\" panel is back beside the auction house."), "success")
+	end)
+	gearUI.open, gearUI.reset = open, reset
+	_G.QuestLineageGearOpen, _G.QuestLineageGearReset = open, reset
 	return y - 44
 end
 
@@ -968,6 +1075,7 @@ local function build()
 			y = buildRows(def.id, y)
 			if def.id == "general" then y = buildUnitBlock(y); y = buildThemeBlock(y) end
 			if def.id == "where" then y = buildBarExtras(y) end
+			if def.id == "gear" then y = buildGearExtras(y) end
 		end
 		endCard(y)
 		page.contentHeight = -y + 20

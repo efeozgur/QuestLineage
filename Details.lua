@@ -261,6 +261,45 @@ function QL.LevelGain(xp, level, have, need)
 	return r
 end
 
+-- Where a list of quests (a route, a plan) leaves the character, in order: each quest's XP at the
+-- level the character will have reached by then (Classic's reduction), the sum and the level gain.
+-- Done quests are skipped; quests without XP data are counted in unknown (the forecast is then low).
+-- Kill XP is not counted. Levels past the current one use the game's table, so they are approximate.
+--   QL.QuestsForecast(ids, ctx) -> { xp, count, unknown, quests = { {id, xp, at} }, gain = QL.LevelGain }
+local forecastCache = setmetatable({}, { __mode = "k" })
+function QL.QuestsForecast(ids, ctx)
+	local key = table.concat(ids or {}, ",")
+	local byCtx = ctx and forecastCache[ctx]
+	if byCtx and byCtx[key] then return byCtx[key] end
+	local level = (ctx and ctx.level) or QL.PlayerLevel()
+	local have = (UnitXP and call(UnitXP, "player")) or 0
+	local need = (UnitXPMax and call(UnitXPMax, "player")) or 0
+	if type(have) ~= "number" then have = 0 end
+	if type(need) ~= "number" then need = 0 end
+	local r = { xp = 0, count = 0, unknown = 0, quests = {} }
+	local lvl = level
+	for _, id in ipairs(ids or {}) do
+		if not (ctx and ctx.done and ctx.done[id]) then
+			r.count = r.count + 1
+			local xp = QL.QuestXPAt(id, lvl)
+			if xp then
+				r.xp = r.xp + xp
+				r.quests[#r.quests + 1] = { id = id, xp = xp, at = lvl }
+				lvl = QL.LevelGain(r.xp, level, have, need).level
+			else
+				r.unknown = r.unknown + 1
+				r.quests[#r.quests + 1] = { id = id }
+			end
+		end
+	end
+	r.gain = QL.LevelGain(r.xp, level, have, need)
+	if ctx then
+		forecastCache[ctx] = forecastCache[ctx] or {}
+		forecastCache[ctx][key] = r
+	end
+	return r
+end
+
 function QL.FormatNumber(n)
 	n = math.floor((n or 0) + 0.5)
 	local sep = QL.UseTurkish() and "." or ","

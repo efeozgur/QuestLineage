@@ -67,12 +67,23 @@ function QL.OfferWarnings(id, ctx)
 	local out = {}
 	if not QL.QuestExists(id) then return out end
 	ctx = ctx or QL.Context()
+	-- above the route's level setting (planLevelAbove): taking it is allowed, but say so
+	local db = QL.DB()
+	local lv, level = QL.QuestLevel(id), tonumber(ctx.level)
+	local above = tonumber(db.planLevelAbove) or 3
+	if db.levelWarning ~= false and lv and level and lv > level + above then
+		out[#out + 1] = { danger = true, level = true,
+			text = string.format(L("Level %d: %d levels above yours (your route setting allows %d)"), lv, lv - level, above) }
+	end
 	local closes = {}
 	for _, e in ipairs(QL.Ids(QL.Q(id, "exclusiveTo"))) do
 		if not ctx.done[e] then closes[#closes + 1] = QL.QuestTitle(e) end
 	end
 	if #closes > 0 then
 		out[#out + 1] = { danger = true, text = L("Taking this quest closes for good: ") .. table.concat(closes, ", ") }
+	end
+	if QL.GearUpgradeLines then
+		for _, line in ipairs(QL.GearUpgradeLines(id, ctx, 2)) do out[#out + 1] = { good = true, text = line } end
 	end
 	local target = QL.Ids(QL.Q(id, "breadcrumbForQuestId"))
 	if #target > 0 then
@@ -1095,7 +1106,7 @@ function QL.ShowQuestCardMode(mode, id)
 	if mode == "detail" then
 		local warns = {}
 		for _, w in ipairs(QL.OfferWarnings(id, ctx)) do
-			warns[#warns + 1] = (w.danger and hex(C.danger) or hex(C.text)) .. w.text .. "|r"
+			warns[#warns + 1] = (w.danger and hex(C.danger) or w.good and "|cff4ade80" or hex(C.text)) .. w.text .. "|r"
 		end
 		place(s.warn, table.concat(warns, "\n"))
 	end

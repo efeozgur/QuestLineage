@@ -91,4 +91,11 @@ QL.GoToService("repair")
 Eq(pointed[4][2], 200, "after a pause it starts from the nearest")
 Eq(QL.GoToService("auction"), nil, "nothing found: nil")
 
+-- gathering nodes: indexed by name in the same object pass
+local ids, all, here = QL.GatherCount("Copper Vein", 14)
+Eq(ids, 1, "the copper vein object is indexed")
+Eq(all, 3, "all its spots")
+Eq(here, 2, "its spots in Durotar")
+Eq(select(1, QL.GatherCount("Tin Vein", 14)), 0, "no tin vein in the fixture")
+
 print("services: ok")

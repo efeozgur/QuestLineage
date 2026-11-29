@@ -679,7 +679,7 @@ local function chainRows(self, ids, ctx)
 			rightColor = QL.Theme.C.muted,
 			click = function()
 				-- a linked quest: open it and point the arrow at it (unless a route is running)
-				if QL.SetArrowTarget and not (QL.RouteActive and QL.RouteActive()) then pcall(QL.SetArrowTarget, id) end
+				if QL.SetArrowTarget then pcall(QL.SetArrowTarget, id) end
 				QL.Open(id)
 			end,
 			tip = function(tip) QL.FillQuestTooltip(tip, id, ctx) end,

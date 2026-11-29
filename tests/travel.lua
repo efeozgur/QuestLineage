@@ -2,6 +2,17 @@
 local QL = dofile("tests/stubs.lua")
 assert(loadfile("Travel.lua"))("QuestLineage", QL)
 local Check, Eq = QL.Check, QL.Eq
+do
+	local tram
+	for _, line in ipairs(QL.TRANSPORTS) do if line.kind == 'tram' then tram = line end end
+	Check(tram and math.abs(tram.a.x - 0.6903) < 1e-6 and math.abs(tram.a.y - 0.3110) < 1e-6, 'Stormwind tram uses the exterior entrance')
+end
+
+-- Diagnostics survive closing the flight map, so /ql travel can explain a failed scan.
+GetTaxiMapID = function() return nil end
+Eq(QL.LearnTaxiNodes(), 0, "no taxi map cannot discover flight nodes")
+Check(QL.taxiScan and QL.taxiScan.reason == "no taxi map", "failed scan records why")
+GetTaxiMapID = nil
 
 local KALIMDOR, EK = 1, 0
 local function at(inst, x, y, extra)

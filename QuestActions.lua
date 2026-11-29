@@ -90,9 +90,14 @@ function QL.QuestTargetRows(id, ctx)
 	if not id or not QL.ObjectiveRows then return out end
 	local function add(npc, row, item)
 		local name = npc and QL.N(npc, "name")
-		if #out < MAX_TARGETS and type(name) == "string" and not seen[name] then
-			seen[name] = true
-			out[#out + 1] = { npc = npc, name = name, have = row.have, need = row.need, item = item }
+		if type(name) ~= "string" then return end
+		-- the database lists some creatures under several ids whose names differ only by spaces or case;
+		-- they look the same in the panel and /targetexact finds either, so one row each
+		name = name:gsub("^%s+", ""):gsub("%s+$", ""):gsub("%s+", " ")
+		local key = name:lower()
+		if name ~= "" and #out < MAX_TARGETS and not seen[key] and not seen[npc] then
+			seen[key], seen[npc] = true, true
+			out[#out + 1] = { npc = npc, name = name, have = row.have, need = row.need, item = item, text = row.text }
 			return true
 		end
 	end
@@ -123,21 +128,38 @@ function QL.QuestActionsDebug()
 	local q = QL.CurrentQuest and QL.CurrentQuest(ctx)
 	chat("setting questActions: " .. tostring(db.questActions ~= false))
 	chat("current quest: " .. tostring(q) .. (q and (" " .. tostring(QL.QuestTitle and QL.QuestTitle(q))) or "") .. " · in log: " .. tostring(q and ctx and ctx.log and ctx.log[q] or false))
+	local served = QL.QuestActionsQuest(ctx)
+	if served ~= q then chat("panel serves: " .. tostring(served) .. (served and (" " .. tostring(QL.QuestTitle(served)) .. " (the route's first logged quest)") or " nothing (no logged quest on the route)")) end
+	q = served or q
 	if q then
 		for i, row in ipairs(QL.ObjectiveRows(q, ctx)) do
 			local t = row.task
 			chat(("  objective %d: %s · done %s · task %s %s"):format(i, tostring(row.text), tostring(row.done), tostring(t and t.kind), tostring(t and t.id)))
 		end
 		chat("  items: " .. table.concat(QL.QuestUseItems(q), ", "))
-		for _, t in ipairs(QL.QuestTargetRows(q, ctx)) do chat("  target: " .. t.name .. (t.item and (" (drops " .. t.item .. ")") or "")) end
+		for _, t in ipairs(QL.QuestTargetRows(q, ctx)) do chat("  target: " .. t.name .. " npc " .. tostring(t.npc) .. (t.item and (" (drops " .. t.item .. ")") or "")) end
 	end
 	local f = rawget(_G, "QuestLineageQuestActions")
 	chat("panel: " .. (f and (f:IsShown() and "shown" or "hidden") or "not built") .. (pending and " · waiting for combat to end" or ""))
+	-- the faces: is there a model, which creature, did a mesh load
+	for i, b in ipairs(f and f.targets or {}) do
+		if b:IsShown() then
+			local m = b.model
+			local file = m and (m.GetModelFileID or m.GetModel) and select(2, pcall(m.GetModelFileID or m.GetModel, m))
+			chat(("  face %d: %s · model %s · creature %s · visible %s · mesh %s · picture %s"):format(i, tostring(b.label),
+				m and "yes" or "NO (client has no PlayerModel)", tostring(m and m.npcId), tostring(m and m:IsVisible()),
+				tostring(file), tostring(b.mark:IsShown() and "quest mark" or "face")))
+		end
+	end
 end
 
 -- The panel --------------------------------------------------------------------------------------
+-- A card in the theme: a kicker and the quest's title over a teal -> violet hairline, then a "USE"
+-- section (one row per item: icon with its count and cooldown, name, what it is for, the key) and a
+-- "TARGET" section (one row per creature: frozen face, name, what it is for (kill / drops an item),
+-- its level and zone, the counter with a thin bar). Rows are the secure buttons themselves.
 
-local ITEM, ROW_H, PAD, PIC = 34, 30, 6, 26
+local W, PAD, ROW_H, PIC, HEAD_H = 236, 8, 40, 30, 38
 
 local function savePoint()
 	local point, _, relPoint, x, y = frame:GetPoint(1)
@@ -161,6 +183,41 @@ local function secureButton(name, w, h)
 	return b
 end
 
+-- the parts every row shares: hover ground, a left edge, name, a second line, counter, bar
+local function rowParts(b, edge)
+	local T, C = QL.Theme, QL.Theme.HUD
+	b.bg = T.Fill(b, { C.card[1], C.card[2], C.card[3], 0.6 })
+	b.hover = T.Fill(b, { 1, 1, 1, 0 }, "BACKGROUND", 2)
+	b.edge = b:CreateTexture(nil, "ARTWORK")
+	b.edge:SetTexture(T.WHITE)
+	b.edge:SetPoint("TOPLEFT"); b.edge:SetPoint("BOTTOMLEFT")
+	b.edge:SetWidth(2)
+	b.edge:SetVertexColor(edge[1], edge[2], edge[3], 0.9)
+	b.name = T.Text(b, 11, C.text, nil, true)
+	b.name:SetPoint("TOPLEFT", PIC + 12, -7)
+	b.name:SetPoint("RIGHT", b, "RIGHT", -44, 0)
+	b.sub = T.Text(b, 10, C.muted)
+	b.sub:SetPoint("TOPLEFT", b.name, "BOTTOMLEFT", 0, -3)
+	b.sub:SetPoint("RIGHT", b, "RIGHT", -8, 0)
+	b.counter = T.Text(b, 11, C.accent, nil, true)
+	b.counter:SetPoint("TOPRIGHT", -8, -7)
+	b.counter:SetJustifyH("RIGHT")
+	b.bar = T.Bar(b, 2)
+	b.bar:SetPoint("BOTTOMLEFT", 2, 0)
+	b.bar:SetPoint("BOTTOMRIGHT", 0, 0)
+	b.bar:Hide()
+end
+
+local function hoverOn(b) b.hover:SetVertexColor(1, 1, 1, 0.06) end
+local function hoverOff(b) b.hover:SetVertexColor(1, 1, 1, 0) end
+
+local function sectionLabel(text)
+	local T, C = QL.Theme, QL.Theme.HUD
+	local s = T.Text(frame, 9, C.dim, nil, true)
+	s.key = text
+	return s
+end
+
 local function build()
 	local T, C = QL.Theme, QL.Theme.HUD
 	frame = CreateFrame("Frame", "QuestLineageQuestActions", UIParent)
@@ -177,80 +234,94 @@ local function build()
 	else
 		frame:SetPoint("RIGHT", UIParent, "RIGHT", -260, -40)
 	end
-	frame.bg = T.Fill(frame, { T.PanelA(0.88) })
+	frame:SetWidth(W)
+	frame.bg = T.Fill(frame, { T.PanelA(0.92) })
 	T.Border(frame, C.line)
-	frame.title = T.Text(frame, 10, C.muted, nil, true)
-	frame.title:SetPoint("TOPLEFT", PAD, -PAD)
+	-- header: a soft accent wash, kicker, the quest's title, a teal -> violet hairline
+	frame.wash = frame:CreateTexture(nil, "BACKGROUND", nil, 1)
+	frame.wash:SetTexture(T.WHITE)
+	frame.wash:SetPoint("TOPLEFT", 1, -1); frame.wash:SetPoint("TOPRIGHT", -1, -1)
+	frame.wash:SetHeight(HEAD_H)
+	T.Gradient(frame.wash, "VERTICAL", { C.accent[1], C.accent[2], C.accent[3], 0 }, { C.accent[1], C.accent[2], C.accent[3], 0.10 })
+	frame.kicker = T.Text(frame, 9, C.accent, nil, true)
+	frame.kicker:SetPoint("TOPLEFT", PAD + 2, -PAD)
+	frame.title = T.Text(frame, 12, C.text, nil, true)
+	frame.title:SetPoint("TOPLEFT", frame.kicker, "BOTTOMLEFT", 0, -3)
 	frame.title:SetPoint("RIGHT", frame, "RIGHT", -PAD, 0)
 	frame.title:SetJustifyH("LEFT")
+	frame.rule = frame:CreateTexture(nil, "ARTWORK")
+	frame.rule:SetTexture(T.WHITE)
+	frame.rule:SetPoint("TOPLEFT", 1, -HEAD_H); frame.rule:SetPoint("TOPRIGHT", -1, -HEAD_H)
+	frame.rule:SetHeight(1)
+	T.Gradient(frame.rule, "HORIZONTAL", C.accent, C.accent2)
+	frame.useLabel = sectionLabel("USE")
+	frame.targetLabel = sectionLabel("TARGET")
 
 	frame.items = {}
 	for i = 1, MAX_ITEMS do
-		local b = secureButton("QuestLineageItemButton" .. i, ITEM, ITEM)
+		local b = secureButton("QuestLineageItemButton" .. i, W - PAD * 2, ROW_H)
 		b:SetAttribute("type", "item")
-		b.icon = b:CreateTexture(nil, "ARTWORK")
+		rowParts(b, C.accent2)
+		b.frameIcon = CreateFrame("Frame", nil, b)
+		b.frameIcon:SetSize(PIC, PIC)
+		b.frameIcon:SetPoint("LEFT", 6, 0)
+		b.icon = b.frameIcon:CreateTexture(nil, "ARTWORK")
 		b.icon:SetAllPoints()
 		b.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-		T.Border(b, C.line)
-		b.count = T.Text(b, 10, C.text, "OVERLAY", true)
-		b.count:SetPoint("BOTTOMRIGHT", -2, 2)
-		b.cd = CreateFrame("Cooldown", nil, b, "CooldownFrameTemplate")
+		T.Border(b.frameIcon, C.line)
+		b.count = T.Text(b.frameIcon, 10, C.text, "OVERLAY", true)
+		b.count:SetPoint("BOTTOMRIGHT", -1, 1)
+		if b.count.SetShadowOffset then b.count:SetShadowOffset(1, -1) end
+		b.cd = CreateFrame("Cooldown", nil, b.frameIcon, "CooldownFrameTemplate")
 		b.cd:SetAllPoints()
-		b.hl = b:CreateTexture(nil, "HIGHLIGHT")
-		b.hl:SetAllPoints()
-		b.hl:SetTexture(T.WHITE)
-		b.hl:SetVertexColor(1, 1, 1, 0.12)
 		-- items are the game's: its own tooltip draws them
 		b:SetScript("OnEnter", function(self)
+			hoverOn(self)
 			if not (self.item and GameTooltip) then return end
 			GameTooltip:SetOwner(self, "ANCHOR_LEFT")
 			pcall(GameTooltip.SetItemByID, GameTooltip, self.item)
 			GameTooltip:AddLine(L("Click: use it · Shift+drag: move"), 0.24, 0.84, 0.78)
 			GameTooltip:Show()
 		end)
-		b:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+		b:SetScript("OnLeave", function(self) hoverOff(self); if GameTooltip then GameTooltip:Hide() end end)
 		b:Hide()
 		frame.items[i] = b
 	end
 
 	frame.targets = {}
 	for i = 1, MAX_TARGETS do
-		local b = secureButton("QuestLineageTargetButton" .. i, 180, ROW_H)
+		local b = secureButton("QuestLineageTargetButton" .. i, W - PAD * 2, ROW_H)
 		b:SetAttribute("type", "macro")
-		b.bg = T.Fill(b, { 1, 1, 1, 0 })
+		rowParts(b, C.accent)
 		-- the creature's face (a frozen 3D portrait), the quest mark when the client has no model
 		b.pic = CreateFrame("Frame", nil, b)
 		b.pic:SetSize(PIC, PIC)
-		b.pic:SetPoint("LEFT", 2, 0)
+		b.pic:SetPoint("LEFT", 6, 0)
 		T.Fill(b.pic, C.canvas)
 		T.Border(b.pic, C.line)
 		b.mark = b.pic:CreateTexture(nil, "ARTWORK")
 		b.mark:SetTexture("Interface\\AddOns\\QuestLineage\\Media\\quest_mark")
-		b.mark:SetSize(14, 14)
+		b.mark:SetSize(16, 16)
 		b.mark:SetPoint("CENTER")
 		b.model = QL.NewCreatureModel and QL.NewCreatureModel(b.pic)
 		if b.model then b.model:SetPoint("TOPLEFT", 1, -1); b.model:SetPoint("BOTTOMRIGHT", -1, 1) end
 		-- an item to collect: its icon in the portrait's corner
 		b.itemIcon = b:CreateTexture(nil, "OVERLAY")
-		b.itemIcon:SetSize(13, 13)
-		b.itemIcon:SetPoint("BOTTOMRIGHT", b.pic, "BOTTOMRIGHT", 3, -3)
+		b.itemIcon:SetSize(14, 14)
+		b.itemIcon:SetPoint("BOTTOMRIGHT", b.pic, "BOTTOMRIGHT", 4, -4)
 		b.itemIcon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-		b.name = T.Text(b, 11, C.text)
-		b.name:SetPoint("LEFT", b.pic, "RIGHT", 6, 0)
-		b.name:SetPoint("RIGHT", b, "RIGHT", -46, 0)
-		b.name:SetJustifyH("LEFT")
-		b.counter = T.Text(b, 10, C.muted)
-		b.counter:SetPoint("RIGHT", -4, 0)
 		b:SetScript("OnEnter", function(self)
-			self.bg:SetVertexColor(1, 1, 1, 0.06)
+			hoverOn(self)
 			local tip = QL.Tip()
 			tip:SetOwner(self, "ANCHOR_LEFT")
 			tip:AddLine(self.label or "?", 1, 1, 1)
+			if self.what then tip:AddLine(self.what, 0.85, 0.85, 0.85, true) end
+			if self.where then tip:AddLine(self.where, 0.6, 0.6, 0.6) end
 			if self.itemName then tip:AddLine(L("Drops: ") .. self.itemName, 0.85, 0.85, 0.85) end
 			tip:AddLine(L("Click: target it (when it is near) · Shift+drag: move"), 0.24, 0.84, 0.78)
 			tip:Show()
 		end)
-		b:SetScript("OnLeave", function(self) self.bg:SetVertexColor(1, 1, 1, 0); QL.Tip():Hide() end)
+		b:SetScript("OnLeave", function(self) hoverOff(self); QL.Tip():Hide() end)
 		b:Hide()
 		frame.targets[i] = b
 	end
@@ -272,59 +343,159 @@ local function updateCounts()
 	end
 end
 
+-- The quest the panel serves: the current quest when it is in your log. While a route leads to a
+-- quest not taken yet (a pickup step of My adventure), the first logged quest of the route, so the
+-- items and creatures of what you are doing stay at hand.
+function QL.QuestActionsQuest(ctx)
+	ctx = ctx or (QL.Context and QL.Context())
+	if not ctx or QL.DB().questActions == false then return nil end
+	local q = QL.CurrentQuest and QL.CurrentQuest(ctx)
+	if q and ctx.log and ctx.log[q] then return q end
+	local info = QL.RouteActive and QL.RouteActive() and QL.RouteInfo and QL.RouteInfo()
+	for _, id in ipairs(info and info.order or {}) do
+		if ctx.log and ctx.log[id] and not (ctx.complete and ctx.complete[id]) then return id end
+	end
+	return nil
+end
+
+-- the key bound to a button ("F", "Shift-2"), nil when none
+local function boundKey(button)
+	local key = call(rawget(_G, "GetBindingKey"), "CLICK " .. button .. ":LeftButton")
+	if type(key) ~= "string" or key == "" then return nil end
+	local short = call(rawget(_G, "GetBindingText"), key, 1)
+	return type(short) == "string" and short ~= "" and short or key
+end
+
+-- a creature's level band and zone: "Lv 5–6 · Durotar"
+local function creatureWhere(npc)
+	local parts = {}
+	local lo, hi = tonumber(QL.N(npc, "minLevel")), tonumber(QL.N(npc, "maxLevel"))
+	if lo and lo > 0 then
+		parts[#parts + 1] = (hi and hi > lo) and (L("Lv") .. " " .. lo .. "–" .. hi) or (L("Lv") .. " " .. lo)
+	end
+	local zone = QL.QuestPlace and QL.QuestPlace("npc", npc)
+	if zone then parts[#parts + 1] = zone end
+	return #parts > 0 and table.concat(parts, " · ") or nil
+end
+
+-- what a target row is for: "Drops Boar Ribs", "Kill", "Talk to them", else the objective's text
+local function targetWhat(t)
+	local itemName = t.item and QL.I(t.item, "name")
+	if type(itemName) == "string" then return L("Drops %s"):format(itemName) end
+	local text = (t.text or ""):gsub("[:%s]*%d+%s*/%s*%d+%s*$", "")
+	local low = text:lower()
+	if low:find("slain", 1, true) or low:find("killed", 1, true) or (t.need or 0) > 1 then return L("Kill") end
+	if text ~= "" and text ~= t.name then return text end
+	return L("Talk to them or use the objective")
+end
+
 local function layout()
 	if not frame then build() end
-	local db = QL.DB()
+	local T, C = QL.Theme, QL.Theme.HUD
+	local g = T.STATUS.done
 	local ctx = QL.Context and QL.Context()
-	local q = db.questActions ~= false and QL.CurrentQuest and QL.CurrentQuest(ctx) or nil
-	q = (q and ctx and ctx.log and ctx.log[q]) and q or nil
+	local q = QL.QuestActionsQuest(ctx)
 	local items = q and QL.QuestUseItems(q) or {}
 	local targets = q and QL.QuestTargetRows(q, ctx) or {}
 	QL.questActionsShown = { items = items, targets = targets, quest = q }
 	if #items == 0 and #targets == 0 then frame:Hide(); return end
 
+	frame.kicker:SetText(L("QUEST TOOLS"))
 	frame.title:SetText(QL.QuestTitle and QL.QuestTitle(q) or ("#" .. q))
-	local y = PAD + 16
+	local y = HEAD_H + 6
+	local rowW = W - PAD * 2
+	frame.useLabel:SetShown(#items > 0)
+	if #items > 0 then
+		frame.useLabel:SetText(L(frame.useLabel.key))
+		frame.useLabel:ClearAllPoints()
+		frame.useLabel:SetPoint("TOPLEFT", frame, "TOPLEFT", PAD + 2, -y)
+		y = y + 14
+	end
 	for i, b in ipairs(frame.items) do
 		local item = items[i]
 		b.item = item
 		if item then
 			b:SetAttribute("item", "item:" .. item)
 			b.icon:SetTexture(QL.ItemIcon and QL.ItemIcon(item) or "Interface\\Icons\\INV_Misc_QuestionMark")
+			local name = QL.I(item, "name")
+			if type(name) ~= "string" then name = call(rawget(_G, "GetItemInfo"), item) end
+			b.name:SetText(type(name) == "string" and name or (L("Item") .. " #" .. item))
+			local n = itemCount(item)
+			local parts = { L("Click to use") }
+			if n > 1 then parts[#parts + 1] = L("%d in your bags"):format(n) end
+			local key = i == 1 and boundKey("QuestLineageItemButton1")
+			b.counter:SetText(key and ("[" .. key .. "]") or "")
+			b.sub:SetText(table.concat(parts, " · "))
 			b:ClearAllPoints()
-			b:SetPoint("TOPLEFT", frame, "TOPLEFT", PAD + (i - 1) * (ITEM + 4), -y)
+			b:SetSize(rowW, ROW_H)
+			b:SetPoint("TOPLEFT", frame, "TOPLEFT", PAD, -y)
 			b:Show()
+			y = y + ROW_H + 3
 		else
 			b:SetAttribute("item", nil)
 			b:Hide()
 		end
 	end
-	if #items > 0 then y = y + ITEM + 6 end
+	if #items > 0 then y = y + 4 end
+	frame.targetLabel:SetShown(#targets > 0)
+	if #targets > 0 then
+		local key = boundKey("QuestLineageTargetButton1")
+		frame.targetLabel:SetText(L(frame.targetLabel.key) .. (key and ("  ·  [" .. key .. "]") or ""))
+		frame.targetLabel:ClearAllPoints()
+		frame.targetLabel:SetPoint("TOPLEFT", frame, "TOPLEFT", PAD + 2, -y)
+		y = y + 14
+	end
 	for i, b in ipairs(frame.targets) do
 		local t = targets[i]
 		if t then
 			b.label = t.name
 			b.itemName = t.item and QL.I(t.item, "name") or nil
+			b.what = targetWhat(t)
+			b.where = t.npc and creatureWhere(t.npc) or nil
 			b:SetAttribute("macrotext", "/targetexact " .. t.name)
 			b.name:SetText(t.name)
-			local face = b.model and t.npc and QL.SetCreatureModel(b.model, t.npc, 1.05, true)
-			if b.model and not face then b.model:Hide(); b.model.npcId = nil end
-			b.mark:SetShown(not face)
+			b.sub:SetText(b.what .. (b.where and ("  ·  " .. b.where) or ""))
+			b.npc = t.npc
 			local icon = t.item and QL.ItemIcon and QL.ItemIcon(t.item)
 			if icon then b.itemIcon:SetTexture(icon); b.itemIcon:Show() else b.itemIcon:Hide() end
-			b.counter:SetText((t.need and t.need > 0) and ("%d/%d"):format(t.have or 0, t.need) or "")
+			local counted = t.need and t.need > 1
+			local full = counted and (t.have or 0) >= t.need
+			b.counter:SetText(counted and ("%d/%d"):format(math.min(t.have or 0, t.need), t.need) or "")
+			local cc = full and g or C.accent
+			b.counter:SetTextColor(cc[1], cc[2], cc[3], 1)
+			if counted then b.bar:Show(); b.bar:SetValue((t.have or 0) / t.need, full and g or nil) else b.bar:Hide() end
 			b:ClearAllPoints()
+			b:SetSize(rowW, ROW_H)
 			b:SetPoint("TOPLEFT", frame, "TOPLEFT", PAD, -y)
 			b:Show()
-			y = y + ROW_H
+			y = y + ROW_H + 3
 		else
 			b:SetAttribute("macrotext", nil)
+			b.npc = nil
 			b:Hide()
 		end
 	end
-	frame:SetSize(180 + PAD * 2, y + PAD)
+	frame:SetSize(W, y + PAD - 3)
 	frame:Show()
 	updateCounts()
+	-- the faces only once their rows are on screen (a model set while hidden stays empty), and once
+	-- more a moment later, when the client has drawn the panel
+	QL.RefreshActionFaces()
+	if C_Timer and C_Timer.After then C_Timer.After(0.1, QL.RefreshActionFaces) end
+end
+
+-- each target row's 3D face; the quest mark only where the client gives no model
+function QL.RefreshActionFaces()
+	if not frame then return end
+	for _, b in ipairs(frame.targets) do
+		if b:IsShown() and b.npc and b.model then
+			local face = QL.SetCreatureModel(b.model, b.npc, 1.05, true)
+			if not face then b.model:Hide(); b.model.npcId = nil end
+			b.mark:SetShown(not face)
+		elseif b.model then
+			b.mark:SetShown(true)
+		end
+	end
 end
 
 function QL.RefreshQuestActions()
@@ -353,6 +524,7 @@ end
 QL.On("LOGIN", function() bindingNames(); QL.RefreshQuestActions() end)
 QL.On("STATE_CHANGED", refreshSoon)
 QL.On("ARROW_CHANGED", refreshSoon)
+QL.On("ROUTE_CHANGED", refreshSoon)
 QL.On("SETTING_CHANGED", function(key)
 	if key == "lang" then bindingNames() end
 	if key == "questActions" or key == "lang" then QL.RefreshQuestActions() end

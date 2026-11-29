@@ -571,7 +571,7 @@ end
 -- Vertical scroll area: the wheel scrolls, a slim thumb shows where you are.
 -- A small confirmation dialog in the theme's look: title, text, a red action and Cancel. One
 -- frame, reused; Escape cancels.
-function T.Confirm(title, text, action, onYes)
+function T.Confirm(title, text, action, onYes, altAction, onAlt)
 	local C = T.C
 	local d = T.confirm
 	if not d then
@@ -603,6 +603,14 @@ function T.Confirm(title, text, action, onYes)
 		d.no = T.Button(d, 100, 30)
 		d.no:SetPoint("RIGHT", d.yes, "LEFT", -8, 0)
 		d.no:SetScript("OnClick", function() d:Hide() end)
+		-- an optional second choice, left of Cancel (plain look: the first choice is the main one)
+		d.alt = T.Button(d, 150, 30)
+		d.alt:SetScript("OnClick", function()
+			local fn = d.onAlt
+			d:Hide()
+			if fn then fn() end
+		end)
+		d.alt:Hide()
 		d.yes:SetScript("OnClick", function()
 			local fn = d.onYes
 			d:Hide()
@@ -611,11 +619,26 @@ function T.Confirm(title, text, action, onYes)
 		if UISpecialFrames then table.insert(UISpecialFrames, "QuestLineageConfirm") end
 		T.confirm = d
 	end
-	d.onYes = onYes
+	d.onYes, d.onAlt = onYes, onAlt
+	local wide = altAction ~= nil
+	d:SetWidth(wide and 470 or 340)
+	d.text:SetWidth(wide and 434 or 304)
+	d.yes:SetWidth(wide and 150 or 120)
 	d.title:SetText(title)
 	d.text:SetText(text)
 	d.yes:SetLabel(action)
 	d.no:SetLabel(QL.L("Cancel"))
+	d.alt:ClearAllPoints()
+	d.no:ClearAllPoints()
+	if wide then
+		d.alt:SetLabel(altAction)
+		d.alt:SetPoint("RIGHT", d.yes, "LEFT", -8, 0)
+		d.no:SetPoint("RIGHT", d.alt, "LEFT", -8, 0)
+		d.alt:Show()
+	else
+		d.no:SetPoint("RIGHT", d.yes, "LEFT", -8, 0)
+		d.alt:Hide()
+	end
 	d:SetHeight(18 + 20 + 10 + (d.text:GetStringHeight() or 30) + 60)
 	d:Show()
 	return d

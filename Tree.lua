@@ -62,6 +62,9 @@ function QL.FillQuestTooltip(tip, id, ctx)
 		if full and full ~= xp then text = text .. "  " .. QL.L("(full: %s)"):format(QL.FormatNumber(full)) end
 		tip:AddLine(text, 0.24, 0.84, 0.78)
 	end
+	if QL.GearUpgradeLines then
+		for _, line in ipairs(QL.GearUpgradeLines(id, ctx, 2)) do tip:AddLine("▲ " .. line, 0.29, 0.87, 0.5, true) end
+	end
 	local obj = QL.QuestObjectives(id)
 	if obj then tip:AddLine(obj, 1, 1, 1, true) end
 	local giver, ender = QL.QuestGiver(id), QL.QuestEnder(id)
@@ -259,7 +262,7 @@ function Tree:Card()
 		if IsShiftKeyDown and IsShiftKeyDown() then QL.InsertQuestLink(card.questId)
 		else
 			-- a card points the arrow at its quest too
-			if QL.SetArrowTarget and not (QL.RouteActive and QL.RouteActive()) then pcall(QL.SetArrowTarget, card.questId) end
+			if QL.SetArrowTarget then pcall(QL.SetArrowTarget, card.questId) end
 			QL.Open(card.questId)
 		end
 	end)

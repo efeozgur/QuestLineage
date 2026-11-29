@@ -372,8 +372,59 @@ def ozgurx():
     save(img, "ozgurx.tga")
 
 
+def gather_ore():
+    """A faceted ore chunk on the maps (Gather.lua): black outline, faces in greys so the kind's tint
+    in game gives light and shade, a white glint."""
+    img, d = canvas()
+    outline = [(10, 40), (18, 16), (36, 8), (54, 20), (58, 42), (42, 58), (20, 56)]
+    d.polygon([(s(x), s(y)) for x, y in outline], fill=(0, 0, 0, 255))
+    d.line([(s(x), s(y)) for x, y in outline + [outline[0]]], fill=(0, 0, 0, 255), width=s(6), joint="curve")
+    face = lambda pts, g: d.polygon([(s(x), s(y)) for x, y in pts], fill=(g, g, g, 255))
+    face([(14, 39), (20, 19), (34, 13), (33, 33)], 255)          # lit top-left face
+    face([(34, 13), (51, 22), (54, 40), (33, 33)], 205)          # right face
+    face([(14, 39), (33, 33), (40, 54), (21, 52)], 170)          # lower-left face
+    face([(33, 33), (54, 40), (40, 54)], 120)                    # shadow face
+    d.polygon([(s(22), s(22)), (s(27), s(19)), (s(25), s(27))], fill=(255, 255, 255, 255))  # glint
+    save(img, "gather_ore.tga")
+
+
+def gather_herb():
+    """A sprig of two leaves on the maps (Gather.lua): black outline, grey veins, tinted in game."""
+    img, d = canvas()
+    leaves = [
+        [(32, 58), (14, 44), (10, 22), (26, 10), (34, 30)],   # left leaf
+        [(32, 58), (40, 30), (52, 12), (58, 32), (48, 50)],   # right leaf
+    ]
+    for pts in leaves:
+        d.polygon([(s(x), s(y)) for x, y in pts], fill=(0, 0, 0, 255))
+        d.line([(s(x), s(y)) for x, y in pts + [pts[0]]], fill=(0, 0, 0, 255), width=s(6), joint="curve")
+    d.polygon([(s(x), s(y)) for x, y in [(31, 54), (16, 42), (13, 23), (25, 14), (32, 31)]], fill=(255, 255, 255, 255))
+    d.polygon([(s(x), s(y)) for x, y in [(33, 54), (42, 31), (51, 16), (55, 32), (46, 48)]], fill=(215, 215, 215, 255))
+    d.line([(s(31), s(52)), (s(22), s(24))], fill=(120, 120, 120, 255), width=s(2))
+    d.line([(s(33), s(52)), (s(50), s(22))], fill=(110, 110, 110, 255), width=s(2))
+    d.line([(s(32), s(58)), (s(32), s(62))], fill=(0, 0, 0, 255), width=s(5))   # stem
+    save(img, "gather_herb.tga")
+
+
+def gather_glow():
+    """A soft round glow behind a gathering mark (white, tinted in game)."""
+    big = SIZE * SS
+    img = Image.new("RGBA", (big, big), (255, 255, 255, 0))
+    px = img.load()
+    c = big / 2
+    for y in range(big):
+        for x in range(big):
+            r = ((x - c) ** 2 + (y - c) ** 2) ** 0.5 / c
+            if r < 1:
+                px[x, y] = (255, 255, 255, int(255 * (1 - r) ** 2))
+    save(img, "gather_glow.tga")
+
+
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
+    gather_ore()
+    gather_herb()
+    gather_glow()
     logo()
     ozgurx()
     quest_mark()

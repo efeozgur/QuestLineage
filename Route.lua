@@ -51,6 +51,76 @@ local function nearestOf(pts, from)
 	return best, bd
 end
 
+-- Recommend compact groups of currently actionable, level-appropriate stops.
+-- Only positions that can be measured on the zone map are used; pickup stops
+-- represent the quest giver, not necessarily the later objectives.
+function QL.SuggestRegions(ctx)
+	ctx = ctx or QL.Context()
+	local level = tonumber(ctx.level)
+	if not level or level <= 0 or not (QL.ZoneOverview and QL.ZoneQuests and QL.AreaUiMap and QL.QuestTarget and QL.QuestLevel and QL.ProjectToMap) then return {} end
+	local result = {}
+	local classQuests = {}
+	if ctx.classFlag and QL.ClassQuests then
+		for _, id in ipairs(QL.ClassQuests(ctx.classFlag) or {}) do classQuests[id] = true end
+	end
+	for _, zone in ipairs(QL.ZoneOverview(ctx)) do
+		local map = QL.AreaUiMap(zone.area)
+		local w, h
+		if map then w, h = mapSize(map) end
+		local candidates, eligible, unplaced = {}, 0, 0
+		if w then
+			for _, id in ipairs(QL.ZoneQuests(zone.area)) do
+				local st, lv = QL.NodeStatus(id, ctx), QL.QuestLevel(id)
+				if (st == 'available' or st == 'active' or st == 'ready') and type(lv) == 'number' and lv >= math.max(1, level - 4) and lv <= level + (tonumber(QL.DB().planLevelAbove) or 3) then
+					eligible = eligible + 1
+					local target = QL.QuestTarget(id, ctx)
+					local pts = target and target.points and stopPoints(target, map, w, h) or {}
+					if #pts > 0 then candidates[#candidates + 1] = { id = id, pts = pts } else unplaced = unplaced + 1 end
+				end
+			end
+		end
+		local best, bestSpan, bestClass = {}, math.huge, 0
+		for _, anchor in ipairs(candidates) do
+			local group = {}
+			for _, other in ipairs(candidates) do
+				local _, dist = nearestOf(other.pts, anchor.pts[1])
+				if dist and dist <= 600 * 600 then group[#group + 1] = { id = other.id, d = dist } end
+			end
+			table.sort(group, function(a,b) if a.d ~= b.d then return a.d < b.d end return a.id < b.id end)
+			local ids, span, classCount = {}, 0, 0
+			for i = 1, math.min(5, #group) do
+				ids[i] = group[i].id; span = span + group[i].d
+				if classQuests[group[i].id] then classCount = classCount + 1 end
+			end
+			if #ids > #best or (#ids == #best and (classCount > bestClass or (classCount == bestClass and span < bestSpan))) then best, bestSpan, bestClass = ids, span, classCount end
+		end
+		if #best > 0 then
+			-- what the suggestion rests on, and what it does not know
+			local xp, xpMissing, lo, hi = 0, 0, nil, nil
+			for _, id in ipairs(best) do
+				local q = QL.QuestXPAt and QL.QuestXPAt(id, level)
+				if type(q) == 'number' and q > 0 then xp = xp + q else xpMissing = xpMissing + 1 end
+				local lv = QL.QuestLevel(id)
+				if type(lv) == 'number' then lo, hi = math.min(lo or lv, lv), math.max(hi or lv, lv) end
+			end
+			local dist, elsewhere
+			if QL.QuestDistance then dist, elsewhere = QL.QuestDistance(best[1], ctx) end
+			result[#result + 1] = { area = zone.area, quests = best, span = bestSpan, classQuests = bestClass,
+				xp = xp, xpMissing = xpMissing, eligible = eligible, unplaced = unplaced, lo = lo, hi = hi,
+				here = QL.PlayerZone and QL.PlayerZone() == zone.area or false,
+				dist = type(dist) == 'number' and dist or nil, elsewhere = elsewhere }
+		end
+	end
+	table.sort(result, function(a,b)
+		if #a.quests ~= #b.quests then return #a.quests > #b.quests end
+		if a.classQuests ~= b.classQuests then return a.classQuests > b.classQuests end
+		if a.span ~= b.span then return a.span < b.span end
+		return a.area < b.area
+	end)
+	while #result > 5 do table.remove(result) end
+	return result
+end
+
 -- 2-opt on an open path that starts at `start`: reverse any segment that makes it shorter.
 local function twoOpt(seq, start)
 	local n = #seq
@@ -81,7 +151,7 @@ local function twoOpt(seq, start)
 	return seq
 end
 
-function QL.PlanRoute(ids, ctx)
+function QL.PlanRoute(ids, ctx, fixedOrder)
 	ctx = ctx or QL.Context()
 	local result = { order = {}, legs = {}, total = 0, unplaced = {}, spots = {} }
 	local map, px, py = QL.PlayerPosition()
@@ -92,6 +162,28 @@ function QL.PlanRoute(ids, ctx)
 		local t = QL.QuestTarget(id, ctx)
 		local pts = (t and map and px and w) and stopPoints(t, map, w, h) or {}
 		if #pts > 0 then stops[#stops + 1] = { id = id, pts = pts } else result.unplaced[#result.unplaced + 1] = id end
+	end
+	if fixedOrder then
+		local byId = {}
+		for _, stop in ipairs(stops) do byId[stop.id] = stop end
+		local cur = (px and py and w and h) and { px * w, py * h } or nil
+		result.unplaced = {}
+		for _, id in ipairs(ids) do
+			local stop = byId[id]
+			local point, dist
+			if stop and cur then point, dist = nearestOf(stop.pts, cur) end
+			result.order[#result.order + 1] = id
+			if point then
+				result.spots[#result.order] = point.src
+				local leg = math.sqrt(dist)
+				result.legs[#result.order] = leg
+				result.total = result.total + leg
+				cur = point
+			else
+				result.unplaced[#result.unplaced + 1] = id
+			end
+		end
+		return result
 	end
 	if #stops > 0 then
 		-- nearest neighbour from the player, each stop at its point nearest to the stop before
@@ -166,10 +258,73 @@ local function store()
 	local db = QL.DB()
 	if type(db.routes) ~= "table" then db.routes = {} end
 	if route then
-		db.routes[charKey()] = { ids = route.ids, startCount = route.startCount }
+		db.routes[charKey()] = { ids = route.ids, startCount = route.startCount, manualOrder = route.manualOrder, completed = route.completed, steps = route.steps, off = route.off, offId = route.offId, name = route.name }
 	else
 		db.routes[charKey()] = nil
 	end
+end
+
+-- Waiting routes ----------------------------------------------------------------------------------
+-- Up to QL.MAX_ROUTES routes per character (the active one included). Starting a route while one
+-- runs never drops it: it waits in QuestLineageDB.savedRoutes[char] (newest first) and can be
+-- continued later where it was left; a quest handed in meanwhile counts as done there too.
+
+QL.MAX_ROUTES = 10
+
+local function savedList(create)
+	local db = QL.DB()
+	if type(db.savedRoutes) ~= "table" then
+		if not create then return {} end
+		db.savedRoutes = {}
+	end
+	local key = charKey()
+	if type(db.savedRoutes[key]) ~= "table" then
+		if not create then return {} end
+		db.savedRoutes[key] = {}
+	end
+	return db.savedRoutes[key]
+end
+
+local function copyList(t)
+	if type(t) ~= "table" then return nil end
+	local out = {}
+	for i, v in ipairs(t) do out[i] = v end
+	return out
+end
+
+local function newRouteName()
+	local db = QL.DB()
+	if type(db.routeCounter) ~= "table" then db.routeCounter = {} end
+	local key = charKey()
+	local n = (tonumber(db.routeCounter[key]) or 0) + 1
+	db.routeCounter[key] = n
+	local area = QL.PlayerZone and QL.PlayerZone()
+	local zone = area and QL.AreaName and QL.AreaName(area)
+	return L("Route") .. " " .. n .. (zone and (" · " .. zone) or "")
+end
+
+-- routes kept now: the waiting ones and the active one
+function QL.RouteCount() return #savedList() + (route and 1 or 0) end
+
+-- room for one more route (a new one beside those kept)
+function QL.RouteRoom() return QL.RouteCount() < QL.MAX_ROUTES end
+
+function QL.RouteName() return route and route.name or nil end
+
+-- The waiting routes: { {index, name, left, total, done, savedAt, next} }, newest first.
+function QL.SavedRoutes()
+	local out = {}
+	for i, r in ipairs(savedList()) do
+		local left = #(r.ids or {})
+		out[#out + 1] = { index = i, name = r.name or (L("Route") .. " " .. i), left = left, total = math.max(tonumber(r.startCount) or left, left),
+			done = #(r.completed or {}), savedAt = r.savedAt, next = r.ids and r.ids[1], ids = copyList(r.ids) }
+	end
+	return out
+end
+
+local function snapshot(r)
+	return { name = r.name, ids = copyList(r.ids) or {}, startCount = r.startCount, manualOrder = copyList(r.plan or r.manualOrder),
+		completed = copyList(r.completed) or {}, steps = r.steps, savedAt = time and time() or 0 }
 end
 
 -- What each route quest needs right now; a change means: plan again.
@@ -190,25 +345,69 @@ local function replan(quiet)
 	local ctx = QL.Context()
 	local keep = {}
 	for _, id in ipairs(route.ids) do
-		if QL.NodeStatus(id, ctx) ~= "done" and not route.gone[id] then keep[#keep + 1] = id end
+		if QL.NodeStatus(id, ctx) ~= "done" and not route.gone[id] then
+			keep[#keep + 1] = id
+		else
+			route.completed = route.completed or {}
+			local seen = false
+			for _, completedId in ipairs(route.completed) do if completedId == id then seen = true; break end end
+			if not seen then route.completed[#route.completed + 1] = id end
+			if QL.NoteRouteChainTurnIn then pcall(QL.NoteRouteChainTurnIn, id, route) end
+		end
 	end
 	route.ids = keep
 	if #keep == 0 then
 		QL.Print(L("Route complete."), "success")
+		local db = QL.DB()
+		db.finishedRoutes = type(db.finishedRoutes) == 'table' and db.finishedRoutes or {}
+		db.finishedRoutes[charKey()] = route.completed
 		route = nil
 		store()
 		if QL.ClearArrow then QL.ClearArrow() end
 		QL.Fire("ROUTE_CHANGED")
 		return
 	end
-	local plan = QL.PlanRoute(keep, ctx)
+	if route.steps and QL.QuestStage then
+		-- a staged plan (Plan.lua): each quest goes where its current stage stands in the plan, so the
+		-- stages of several quests interleave (pick up A, pick up B, do A, ...); a quest whose stage is
+		-- not in the plan (one added later) comes last
+		local at = {}
+		for _, id in ipairs(keep) do
+			local stage = QL.QuestStage(id, ctx)
+			local pos
+			for n, st in ipairs(route.steps) do
+				if st.id == id and st.stage == stage then pos = n; break end
+			end
+			if not pos then
+				for n, st in ipairs(route.steps) do
+					if st.id == id and (QL.PLAN_RANK or {})[st.stage] and QL.PLAN_RANK[st.stage] > (QL.PLAN_RANK[stage] or 0) then pos = n; break end
+				end
+			end
+			at[id] = pos or math.huge
+		end
+		local index = {}
+		for i, id in ipairs(keep) do index[id] = i end
+		table.sort(keep, function(a, b)
+			if at[a] ~= at[b] then return at[a] < at[b] end
+			return index[a] < index[b]
+		end)
+		route.ids, route.manualOrder = keep, keep
+	elseif route.manualOrder then
+		local wanted, ordered = {}, {}
+		for _, id in ipairs(keep) do wanted[id] = true end
+		for _, id in ipairs(route.manualOrder) do if wanted[id] then ordered[#ordered + 1] = id; wanted[id] = nil end end
+		for _, id in ipairs(keep) do if wanted[id] then ordered[#ordered + 1] = id; wanted[id] = nil end end
+		keep, route.ids, route.manualOrder = ordered, ordered, ordered
+	end
+	local plan = QL.PlanRoute(keep, ctx, route.manualOrder ~= nil)
 	route.plan = plan.order
 	route.spots = plan.spots
 	route.total = plan.total
 	route.signature = signature(keep, ctx)
 	local first = plan.order[1]
 	local was = QL.ArrowQuest and QL.ArrowQuest()
-	if QL.SetArrowTarget and first ~= was then
+	-- off the route (the arrow was pointed elsewhere by hand): the plan follows along, the arrow stays
+	if QL.SetArrowTarget and first ~= was and not route.off then
 		route.steering = true
 		QL.SetArrowTarget(first, true)
 		route.steering = nil
@@ -218,11 +417,22 @@ local function replan(quiet)
 	QL.Fire("ROUTE_CHANGED")
 end
 
-function QL.StartRoute(ids, quiet)
+function QL.StartRoute(ids, quiet, manual, steps)
 	local list = {}
 	for _, id in ipairs(ids or QL.RouteSelection()) do list[#list + 1] = id end
 	if #list == 0 then return end
-	route = { ids = list, startCount = #list, gone = {} }
+	-- a running route is never dropped: it waits (and with no room left, nothing starts)
+	if route then
+		if not QL.RouteRoom() then
+			QL.Print(L("%d routes are kept already: continue or delete one under My routes first."):format(QL.MAX_ROUTES), "warn")
+			return false
+		end
+		QL.ParkRoute(true)
+	end
+	local db = QL.DB()
+	if type(db.finishedRoutes) == 'table' then db.finishedRoutes[charKey()] = nil end
+	route = { ids = list, startCount = #list, gone = {}, completed = {}, manualOrder = (manual or steps) and list or nil,
+		steps = type(steps) == "table" and #steps > 0 and steps or nil, name = newRouteName() }
 	replan(true)
 	if route and not quiet then
 		QL.Print(L("Route: %d stops · about %s"):format(#route.plan, QL.DistanceTextYards(route.total)))
@@ -237,8 +447,139 @@ function QL.StopRoute()
 	QL.Fire("ROUTE_CHANGED")
 end
 
+-- The running route goes on the waiting list (where it was left: order, steps, what is done).
+function QL.ParkRoute(quiet)
+	if not route then return false end
+	local list = savedList(true)
+	table.insert(list, 1, snapshot(route))
+	local name = route.name
+	route = nil
+	store()
+	if QL.ClearArrow then QL.ClearArrow() end
+	if not quiet then QL.Print(L("Waiting: %s"):format(name or L("Route")), "info") end
+	QL.Fire("ROUTE_CHANGED")
+	return true
+end
+
+-- Continue a waiting route; the running one (if any) takes its place on the list.
+function QL.ResumeSavedRoute(index)
+	local list = savedList()
+	local r = list[index]
+	if not r then return false end
+	table.remove(list, index)
+	if route then table.insert(list, 1, snapshot(route)) end
+	route = { ids = copyList(r.ids) or {}, startCount = tonumber(r.startCount) or #(r.ids or {}), manualOrder = copyList(r.manualOrder),
+		steps = type(r.steps) == "table" and #r.steps > 0 and r.steps or nil, completed = copyList(r.completed) or {}, gone = {},
+		name = r.name }
+	if #route.ids == 0 then route = nil; store(); QL.Fire("ROUTE_CHANGED"); return false end
+	replan(true)
+	if route then QL.Print(L("Route: %s · %d stops left"):format(route.name or L("Route"), #route.ids), "info") end
+	return true
+end
+
+function QL.DeleteSavedRoute(index)
+	local list = savedList()
+	if not list[index] then return false end
+	table.remove(list, index)
+	QL.Fire("ROUTE_CHANGED")
+	return true
+end
+
+-- Put quests (and a plan's steps) into the running route instead of starting another.
+function QL.MergeIntoRoute(ids, steps)
+	if not route then return false end
+	local have, added = {}, 0
+	for _, id in ipairs(route.ids) do have[id] = true end
+	for _, id in ipairs(ids or {}) do
+		if not have[id] then
+			have[id] = true
+			route.ids[#route.ids + 1] = id
+			if route.manualOrder and route.manualOrder ~= route.ids then route.manualOrder[#route.manualOrder + 1] = id end
+			added = added + 1
+		end
+	end
+	if route.steps and type(steps) == "table" then
+		for _, st in ipairs(steps) do route.steps[#route.steps + 1] = st end
+	end
+	route.startCount = route.startCount + added
+	replan(true)
+	if route then QL.Print(L("%d quests added to %s."):format(added, route.name or L("the route")), "success") end
+	return added
+end
+
+-- Remove a stop without abandoning the quest or treating it as completed.
+function QL.RemoveRouteQuest(id)
+	if not route then return false end
+	local found
+	for i, questId in ipairs(route.ids) do
+		if questId == id then found = i; break end
+	end
+	if not found then return false end
+	table.remove(route.ids, found)
+	route.startCount = math.max(#route.ids, route.startCount - 1)
+	selected[id] = nil
+	for i, questId in ipairs(selOrder) do
+		if questId == id then table.remove(selOrder, i); break end
+	end
+	if #route.ids == 0 then QL.StopRoute() else replan(true) end
+	return true
+end
+
+function QL.MoveRouteQuest(id, offset, makeFirst)
+	if not route or not route.plan then return false end
+	local order, index = {}, nil
+	for i, questId in ipairs(route.plan) do order[i] = questId; if questId == id then index = i end end
+	if not index then return false end
+	local dest = makeFirst and 1 or math.max(1, math.min(#order, index + (tonumber(offset) or 0)))
+	if dest == index then return false end
+	table.remove(order, index)
+	table.insert(order, dest, id)
+	route.manualOrder = order
+	route.steps = nil -- your own order from now on
+	replan(true)
+	return true
+end
+
+-- Back to the route after pointing the arrow elsewhere: the arrow turns to the route's next stop.
+function QL.ResumeRoute()
+	if not route then return false end
+	route.off, route.offId = nil, nil
+	local first = route.plan and route.plan[1]
+	if first and QL.SetArrowTarget then
+		route.steering = true
+		pcall(QL.SetArrowTarget, first, true)
+		route.steering = nil
+	end
+	store()
+	QL.Fire("ROUTE_CHANGED")
+	return true
+end
+
 function QL.RouteActive() return route ~= nil end
+function QL.RouteOff() return route ~= nil and route.off == true end
 function QL.RouteSteering() return route and route.steering or false end
+function QL.RouteToken() return route end
+function QL.RouteCompleted()
+	local db = QL.DB()
+	local completed = route and route.completed or (type(db.finishedRoutes) == 'table' and db.finishedRoutes[charKey()])
+	local out = {}
+	for _, id in ipairs(completed or {}) do out[#out + 1] = id end
+	return out
+end
+
+-- Insert an accepted quest into the existing plan. An explicitly ordered plan
+-- keeps its order and appends the new quest; automatic plans are optimized again.
+function QL.AddRouteQuest(id, expected)
+	if not route or (expected and expected ~= route) then return false end
+	for _, questId in ipairs(route.ids) do if questId == id then return false end end
+	if not id then return false end
+	route.ids[#route.ids + 1] = id
+	if route.manualOrder and route.manualOrder ~= route.ids then route.manualOrder[#route.manualOrder + 1] = id end
+	route.startCount = route.startCount + 1
+	if not selected[id] then selected[id] = true; selOrder[#selOrder + 1] = id end
+	replan(true)
+	return true
+end
 
 -- { index = stop number now, total = stops at the start, next = quest id, order = planned ids }
 function QL.RouteInfo()
@@ -270,21 +611,55 @@ end)
 
 -- Handed in: it leaves the route at once (the log may not say "completed" yet).
 QL.Event("QUEST_TURNED_IN", function(_, id)
+	if id then
+		local list = savedList()
+		for i = #list, 1, -1 do
+			local r = list[i]
+			for j, q in ipairs(r.ids or {}) do
+				if q == id then
+					table.remove(r.ids, j)
+					r.completed = r.completed or {}
+					r.completed[#r.completed + 1] = id
+					break
+				end
+			end
+			if #(r.ids or {}) == 0 then
+				table.remove(list, i)
+				QL.Print(L("Waiting route complete: %s"):format(r.name or L("Route")), "success")
+			end
+		end
+	end
 	if route and id then
 		route.gone[id] = true
+		-- the quest you left the route for is handed in: back to the route
+		if route.off and route.offId == id then route.off, route.offId = nil, nil end
 		local ok, err = pcall(replan)
 		if not ok then QL.Debug("route: " .. tostring(err)) end
 	end
 end)
 
--- Picking another quest by hand ends the route (the arrow follows the player's choice).
+-- Pointing the arrow elsewhere by hand never ends the route: it is kept, marked "off route", and
+-- the arrow follows the player's choice. "Back to route" (QL.ResumeRoute), pointing at the route's
+-- next stop again, or handing in the quest you left for returns to it. Only Stop ends a route.
 QL.On("ARROW_CHANGED", function(id)
-	if route and not route.steering and id and id ~= (route.plan and route.plan[1]) then
-		QL.Print(L("Route stopped: you pointed the arrow elsewhere."), "warn")
-		route = nil
-		store()
-		QL.Fire("ROUTE_CHANGED")
+	-- a cleared arrow (quest handed in or abandoned, right-click) is not a choice: the next re-plan
+	-- points it at the route again
+	if not route or route.steering or id == nil then return end
+	local first = route.plan and route.plan[1]
+	if id == first then
+		if route.off then
+			route.off, route.offId = nil, nil
+			store()
+			QL.Fire("ROUTE_CHANGED")
+		end
+		return
 	end
+	local was = route.off
+	route.off = true
+	route.offId = type(id) == "number" and id or nil
+	store()
+	if not was then QL.Print(L("Off route: the route is kept. \"Back to route\" returns to it."), "info") end
+	QL.Fire("ROUTE_CHANGED")
 end)
 
 QL.Event("PLAYER_LOGIN", function()
@@ -292,7 +667,7 @@ QL.Event("PLAYER_LOGIN", function()
 	local saved = type(db.routes) == "table" and db.routes[charKey()]
 	if saved and type(saved.ids) == "table" and #saved.ids > 0 then
 		QL.WhenIndexed(function()
-			route = { ids = saved.ids, startCount = saved.startCount or #saved.ids, gone = {} }
+			route = { ids = saved.ids, startCount = saved.startCount or #saved.ids, manualOrder = type(saved.manualOrder) == "table" and saved.manualOrder or nil, steps = type(saved.steps) == "table" and saved.steps or nil, completed = type(saved.completed) == 'table' and saved.completed or {}, gone = {}, off = saved.off == true or nil, offId = tonumber(saved.offId), name = saved.name }
 			local ok, err = pcall(replan, true)
 			if not ok then QL.Debug("route restore: " .. tostring(err)) end
 		end)

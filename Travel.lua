@@ -62,8 +62,9 @@ QL.TRANSPORTS = {
 		a = { map = 1439, x = 0.332, y = 0.402, city = "Auberdine", place = "the docks of Auberdine" },
 		b = { map = 1438, x = 0.550, y = 0.940, city = "Rut'theran Village", place = "the docks of Rut'theran Village" } },
 	{ kind = "tram", faction = "A", time = 70,
-		a = { map = 1453, x = 0.636, y = 0.084, city = "Stormwind", place = "the Deeprun Tram in Stormwind" },
-		b = { map = 1455, x = 0.765, y = 0.512, city = "Ironforge", place = "the Deeprun Tram in Ironforge" } },
+		-- Exterior entrances measured by Mapzeroth (MIT; see LICENSE-Mapzeroth.txt).
+		a = { map = 1453, x = 0.6903, y = 0.3110, city = "Stormwind", place = "the Deeprun Tram in Stormwind" },
+		b = { map = 1455, x = 0.7641, y = 0.5123, city = "Ironforge", place = "the Deeprun Tram in Ironforge" } },
 	{ kind = "boat", faction = "AH", time = 240,
 		a = { map = 1434, x = 0.259, y = 0.731, city = "Booty Bay", place = "the docks of Booty Bay" },
 		b = { map = 1413, x = 0.637, y = 0.386, city = "Ratchet", place = "the docks of Ratchet" } },
@@ -367,13 +368,16 @@ QL.On("INDEX_READY", resetCaches)
 QL.Event("PLAYER_ENTERING_WORLD", resetCaches)
 
 -- Flight points this character has: read from the flight map, matched to the nearest flight
--- master. Nothing learned yet: every flight master is "maybe" (a small penalty).
+-- master. Until the taxi map has been opened, no flight points are confirmed.
 function QL.LearnTaxiNodes()
 	local known = charTable("knownTaxi")
 	local spots = {}
 	local map = call(rawget(_G, "GetTaxiMapID"))
+	local scan = { map = map, nodes = 0, eligible = 0, converted = 0, matched = 0, added = 0 }
+	QL.taxiScan = scan
 	local all = C_TaxiMap and C_TaxiMap.GetAllTaxiNodes and map and call(C_TaxiMap.GetAllTaxiNodes, map)
 	if type(all) == "table" and #all > 0 then
+		scan.source, scan.nodes = "modern", #all
 		for _, n in ipairs(all) do
 			-- state: 0 current, 1 reachable, 2 not known
 			if type(n) == "table" and n.state ~= 2 and n.position then
@@ -384,6 +388,7 @@ function QL.LearnTaxiNodes()
 		end
 	else
 		local count = tonumber(call(rawget(_G, "NumTaxiNodes"))) or 0
+		scan.source, scan.nodes = "legacy", count
 		for i = 1, count do
 			local kind = call(rawget(_G, "TaxiNodeGetType"), i)
 			if kind == "CURRENT" or kind == "REACHABLE" or kind == "DISTANT" then
@@ -392,11 +397,13 @@ function QL.LearnTaxiNodes()
 			end
 		end
 	end
-	if not map then return 0 end
+	scan.eligible = #spots
+	if not map then scan.reason = "no taxi map"; return 0 end
 	local added = 0
 	for _, s in ipairs(spots) do
 		local w = type(s[1]) == "number" and type(s[2]) == "number" and world(map, s[1], s[2])
 		if w then
+			scan.converted = scan.converted + 1
 			local best, bestD
 			for _, f in ipairs(flightMasters()) do
 				if f.inst == w.inst then
@@ -404,9 +411,11 @@ function QL.LearnTaxiNodes()
 					if d < 150 and (not bestD or d < bestD) then best, bestD = f, d end
 				end
 			end
+			if best then scan.matched = scan.matched + 1 end
 			if best and not known[best.npcId] then known[best.npcId] = true; added = added + 1 end
 		end
 	end
+	scan.added = added
 	if added > 0 then QL.Fire("TRIP_CHANGED") end
 	return added
 end
@@ -479,14 +488,16 @@ QL.On("TRIP_CHANGED", refreshShown)
 local function now() return call(rawget(_G, "GetTime")) or 0 end
 
 -- the live plan for a quest (kept 3 s: you move)
-function QL.TripFor(id, ctx)
+function QL.TripFor(id, ctx, selectedSpot)
 	if not id or QL.DB().travelHints == false then return nil end
-	local hit = cache[id]
+	local key = selectedSpot and (tostring(id) .. ":" .. tostring(selectedSpot.map) .. ":" .. tostring(selectedSpot.x) .. ":" .. tostring(selectedSpot.y)) or id
+	local hit = cache[key]
 	if hit and now() - hit.at < 3 then return hit.plan or nil end
 	local plan = nil
 	ctx = ctx or QL.Context()
 	local map, px, py = QL.PlayerPosition()
 	local target = map and px and QL.QuestTarget(id, ctx)
+	if target and selectedSpot then target = { points = { selectedSpot }, label = target.label } end
 	local start = target and world(map, px, py)
 	if start and target.points and #target.points > 0 then
 		local here = false
@@ -500,30 +511,30 @@ function QL.TripFor(id, ctx)
 		end
 		if not here and #goals > 0 then
 			local known = charTable("knownTaxi")
-			local anyKnown = next(known) ~= nil
 			local flights = {}
 			for _, f in ipairs(flightMasters()) do
-				flights[#flights + 1] = { inst = f.inst, x = f.x, y = f.y, point = f.point, npc = f.npc, zone = f.zone,
-					known = known[f.npcId] and true or false }
+				if known[f.npcId] then
+					flights[#flights + 1] = { inst = f.inst, x = f.x, y = f.y, point = f.point, npc = f.npc, zone = f.zone, known = true }
+				end
 			end
 			local hearth = QL.DB().travelHearth ~= false and hearthReady() and QL.HearthSpot() or nil
 			plan = QL.PlanTrip(start, goals, {
 				speed = groundSpeed(ctx), flights = flights, transports = transports(), hearth = hearth,
-				unknownPenalty = anyKnown and 300 or 45, near = NEAR,
+				near = NEAR,
 			})
 			-- just down the road (map borders, city maps): the arrow alone is enough
 			if plan and plan.simple and (plan.steps[#plan.steps].dist or 0) <= NEAR then plan = nil end
 		end
 	end
-	cache[id] = { at = now(), plan = plan or false }
+	cache[key] = { at = now(), plan = plan or false }
 	return plan
 end
 
 -- the step the arrow leads to now (nil: straight to the quest is fine)
-function QL.TripNext(id)
+function QL.TripNext(id, selectedSpot)
 	if QL.DB().travelArrow == false then return nil end
 	if call(rawget(_G, "UnitOnTaxi"), "player") then return nil end
-	local plan = QL.TripFor(id)
+	local plan = QL.TripFor(id, nil, selectedSpot)
 	if not plan or plan.simple then return nil end
 	local s = plan.steps[1]
 	if not s then return nil end
@@ -537,6 +548,14 @@ function QL.TripDebug(arg)
 	local id = tonumber(arg) or (QL.ArrowQuest and QL.ArrowQuest()) or (QL.CurrentQuest and QL.CurrentQuest(QL.Context()))
 	QL.Chat("travel: faction " .. tostring(playerFaction()) .. ", flight masters " .. #flightMasters()
 		.. ", known " .. (function() local n = 0; for _ in pairs(charTable("knownTaxi")) do n = n + 1 end; return n end)())
+	local scan = QL.taxiScan
+	if scan then
+		QL.Chat(("taxi scan: map=%s source=%s nodes=%d eligible=%d converted=%d matched=%d added=%d%s"):format(
+			tostring(scan.map), tostring(scan.source), scan.nodes, scan.eligible, scan.converted, scan.matched, scan.added,
+			scan.reason and (" reason=" .. scan.reason) or ""))
+	else
+		QL.Chat("taxi scan: not observed since reload")
+	end
 	local h = QL.HearthSpot()
 	QL.Chat("hearthstone: " .. tostring(call(rawget(_G, "GetBindLocation"))) .. (h and " (spot found)" or " (no spot)") .. ", ready " .. tostring(hearthReady()))
 	for _, t in ipairs(transports()) do

@@ -33,6 +33,7 @@ local lastProgress
 local snapshot = {}
 
 local function L(s) return QL.L(s) end
+local guideLine, guideItem, drawGuide, hideGuide -- defined with the log list below, used by build()
 
 -- Objectives -------------------------------------------------------------------------------------------
 
@@ -70,7 +71,16 @@ function buildRows(id)
 				end
 			end
 			if not task and tasks[i] and not used[i] then task = tasks[i]; used[i] = true end
-			rows[#rows + 1] = { text = o.text, have = o.have, need = o.need, done = o.done, task = task }
+			-- the client sometimes gives an objective without text: name it from the database task
+			local shown = type(o.text) == "string" and o.text:gsub("^%s+", ""):gsub("%s+$", "") or ""
+			if shown == "" or shown:match("^[%d%s/:]*$") then
+				local named = task and (task.text or task.name)
+				shown = named or (QL.L("Objective") .. " " .. i)
+			end
+			if o.need and o.need > 1 and not shown:find("%d+%s*/%s*%d+") then
+				shown = ("%s: %d/%d"):format(shown, o.have or 0, o.need)
+			end
+			rows[#rows + 1] = { text = shown, have = o.have, need = o.need, done = o.done, task = task }
 		end
 	else
 		for _, t in ipairs(tasks) do
@@ -165,6 +175,13 @@ end
 
 local function build()
 	local T, C = QL.Theme, QL.Theme.HUD
+	local db = QL.DB()
+	if not db.compactLogV1 then
+		db.logObjectives = false
+		db.logFolded = {}
+		db.currentLogMax = math.max(1, math.min(8, tonumber(db.currentLogMax) or 6))
+		db.compactLogV1 = true
+	end
 	frame = CreateFrame("Button", "QuestLineageCurrent", UIParent)
 	frame:SetWidth(W)
 	frame:SetHeight(80)
@@ -206,6 +223,7 @@ local function build()
 	frame.meta = T.Text(frame, 11, C.muted)
 	frame.meta:SetPoint("TOPRIGHT", -34, -12) -- room for the minimise button
 	frame.meta:SetJustifyH("RIGHT")
+	frame.label:SetPoint("RIGHT", frame.meta, "LEFT", -6, 0)
 	frame.title = T.Text(frame, 15, C.text, nil, true)
 	frame.title:SetPoint("TOPLEFT", 14, -28)
 	frame.title:SetPoint("RIGHT", frame, "RIGHT", -30, 0) -- room for the abandon cross
@@ -255,8 +273,74 @@ local function build()
 	frame.sep:SetPoint("TOPLEFT", 14, -74); frame.sep:SetPoint("TOPRIGHT", -14, -74)
 	frame.sep:SetHeight(1)
 	T.Color(frame.sep, C.lineSoft)
+	-- the "do now" guide under the objectives: also here, next, postpone, plan
+	local guide = {}
+	guide.together = guideLine(frame)
+	guide.together:SetScript("OnEnter", function(self)
+		self.text:SetTextColor(unpack(C.accent))
+		local steps = frame.guide.steps
+		local tip = QL.Tip()
+		tip:SetOwner(self, "ANCHOR_SIDE", frame)
+		tip:AddLine(L("Also here"), 1, 1, 1)
+		for _, t in ipairs(steps and steps.together or {}) do
+			tip:AddDoubleLine(QL.QuestTitle(t.id), "~" .. QL.FormatDistance(t.dist), 0.85, 0.87, 0.92, 0.6, 0.62, 0.68)
+		end
+		tip:AddLine(L("Their quest spots lie within about 150 yards of this one (straight line)."), 0.6, 0.62, 0.68, true)
+		tip:Show()
+	end)
+	-- one row per quest under the headings, so a long title is not cut off by its heading
+	guide.items = {}
+	for i = 1, 4 do guide.items[i] = guideItem(frame) end
+	guide.after = guideLine(frame)
+	guide.after:SetScript("OnEnter", function(self)
+		self.text:SetTextColor(unpack(C.accent))
+		local a = frame.guide.steps and frame.guide.steps.after
+		if not a then return end
+		local tip = QL.Tip()
+		tip:SetOwner(self, "ANCHOR_SIDE", frame)
+		QL.FillQuestTooltip(tip, a.id)
+		tip:AddLine(L(a.reason == "route" and "The next stop of your route." or "The nearest of your other quests (straight-line estimate)."), 0.6, 0.62, 0.68, true)
+		tip:Show()
+	end)
+	guide.postpone = T.Button(frame, 92, 22)
+	guide.postpone:SetScript("OnClick", function() QL.PostponeCurrent(frame.questId); pcall(QL.RefreshCurrent) end)
+	guide.postpone:HookScript("OnEnter", function(self)
+		local tip = QL.Tip()
+		tip:SetOwner(self, "ANCHOR_SIDE", frame)
+		tip:AddLine(L("Postpone"), 1, 1, 1)
+		local onRoute = QL.RouteActive and QL.RouteActive() and QL.RouteStop and QL.RouteStop(frame.questId)
+		tip:AddLine(L(onRoute and "Moves this quest to the end of your route." or "Turns the arrow to the next quest."), 0.7, 0.7, 0.7, true)
+		tip:AddLine(L("The quest stays in your log."), 0.6, 0.62, 0.68, true)
+		tip:Show()
+	end)
+	guide.postpone:HookScript("OnLeave", function() QL.Tip():Hide() end)
+	guide.plan = T.Button(frame, 92, 22)
+	guide.plan:SetScript("OnClick", function() QL.OpenPlan() end)
+	guide.plan:HookScript("OnEnter", function(self)
+		local tip = QL.Tip()
+		tip:SetOwner(self, "ANCHOR_SIDE", frame)
+		tip:AddLine(L("Open the plan"), 1, 1, 1)
+		tip:AddLine(L("Review, reorder or start a guide in the main window."), 0.7, 0.7, 0.7, true)
+		tip:Show()
+	end)
+	guide.plan:HookScript("OnLeave", function() QL.Tip():Hide() end)
+	-- off the route (the arrow was pointed elsewhere): the route is kept; this turns back to it
+	guide.resume = T.Button(frame, 110, 22)
+	guide.resume:SetScript("OnClick", function() if QL.ResumeRoute then QL.ResumeRoute() end; pcall(QL.RefreshCurrent) end)
+	guide.resume:HookScript("OnEnter", function(self)
+		local tip = QL.Tip()
+		tip:SetOwner(self, "ANCHOR_SIDE", frame)
+		tip:AddLine(L("Back to route"), 1, 1, 1)
+		tip:AddLine(L("You pointed the arrow elsewhere; the route was kept. This turns the arrow to its next stop."), 0.7, 0.7, 0.7, true)
+		tip:Show()
+	end)
+	guide.resume:HookScript("OnLeave", function() QL.Tip():Hide() end)
+	guide.postpone:Hide(); guide.plan:Hide(); guide.resume:Hide()
+	frame.guide = guide
 	frame.rows = {}
 	frame.logRows = {}
+	frame.logScroll = T.Scroll(frame)
+	frame.logScroll:Hide()
 	local head = CreateFrame("Button", nil, frame)
 	head:SetHeight(24)
 	local line = head:CreateTexture(nil, "BORDER")
@@ -343,6 +427,50 @@ local function build()
 	-- (made after the window's own OnEnter/OnLeave, which it hooks)
 	frame.drop = QL.AbandonButton(frame, function() return frame.questId end)
 	frame.drop:SetPoint("TOPRIGHT", -8, -26)
+	-- a chip on the label line while the arrow was pointed here by hand: "× Back to route" (a route
+	-- runs, off route) or "× Release arrow" (no route). Worded, so it is never taken for the
+	-- abandon cross; the same as a right-click on the arrow or the guide's "Back to route".
+	local rel = CreateFrame("Button", nil, frame)
+	-- a solid red pill with white text and a soft halo, so it stands out from the label line
+	-- (a fixed red in every theme: T.keepColor keeps a theme switch from repainting it)
+	local RED = { 0.86, 0.16, 0.16 }
+	rel:SetHeight(18)
+	rel:SetFrameLevel((frame:GetFrameLevel() or 1) + 5)
+	rel.halo = rel:CreateTexture(nil, "BACKGROUND")
+	rel.halo:SetTexture(T.WHITE)
+	rel.halo:SetPoint("TOPLEFT", -2, 2); rel.halo:SetPoint("BOTTOMRIGHT", 2, -2)
+	T.Color(rel.halo, { RED[1], RED[2], RED[3], 0.3 })
+	rel.bg = rel:CreateTexture(nil, "BORDER")
+	rel.bg:SetTexture(T.WHITE)
+	rel.bg:SetAllPoints()
+	T.Color(rel.bg, { RED[1], RED[2], RED[3], 0.95 })
+	if T.keepColor then T.keepColor[rel.bg], T.keepColor[rel.halo] = true, true end
+	rel.text = T.Text(rel, 10, { 1, 1, 1, 1 }, nil, true)
+	rel.text:SetPoint("CENTER", 0, 0)
+	rel:SetScript("OnClick", function(self)
+		if self.mode == "route" then
+			if QL.ResumeRoute then QL.ResumeRoute() end
+		elseif QL.ClearArrow then
+			QL.ClearArrow()
+		end
+		pcall(QL.RefreshCurrent)
+	end)
+	rel:SetScript("OnEnter", function(self)
+		T.Color(self.bg, { 1, 0.28, 0.28, 1 })
+		T.Color(self.halo, { RED[1], RED[2], RED[3], 0.55 })
+		local tip = QL.Tip()
+		tip:SetOwner(self, "ANCHOR_TOP")
+		tip:AddLine(L(self.mode == "route" and "Leave this quest and follow the route again." or "Stop pointing the arrow at this quest."), 1, 1, 1, true)
+		tip:AddLine(L("The quest stays in your log."), 0.6, 0.62, 0.68)
+		tip:Show()
+	end)
+	rel:SetScript("OnLeave", function(self)
+		T.Color(self.bg, { RED[1], RED[2], RED[3], 0.95 })
+		T.Color(self.halo, { RED[1], RED[2], RED[3], 0.3 })
+		QL.Tip():Hide()
+	end)
+	rel:Hide()
+	frame.release = rel
 	-- the minimise button: folds the whole window down to its title and progress line
 	local mini = CreateFrame("Button", nil, frame)
 	mini:SetSize(18, 18)
@@ -467,8 +595,8 @@ end
 -- The log list -----------------------------------------------------------------------------------------
 
 local LOG_ROW_H = 36
--- how many quests the list shows (setting currentLogMax, 1-30); the rest is "+N more"
-local function logMax() return math.max(1, math.min(30, math.floor(tonumber(QL.DB().currentLogMax) or 15))) end
+-- Approximate the list height in compact rows; all rows remain scrollable.
+local function logMax() return math.max(1, math.min(8, math.floor(tonumber(QL.DB().currentLogMax) or 6))) end
 
 -- The other quests in the log, ready ones first, then by level.
 function QL.LogQuests(ctx, exceptId)
@@ -486,25 +614,124 @@ function QL.LogQuests(ctx, exceptId)
 	return out
 end
 
--- A quest's first open objective and its overall progress (0..1, nil without counters).
--- Every objective of a logged quest as lines (open ones first in the list's colours, done ones in
--- green with a tick) and the overall share of its counters.
+-- A logged quest's objectives for a list card: { {text, have, need, full}, ... }, the quest's own
+-- objective sentence when there is nothing to count (talk to someone, bring a letter, explore;
+-- shortened, so a card never stays empty) and the overall share of its counters (nil without any).
 local function summary(id, ctx)
-	local T, C = QL.Theme, QL.Theme.HUD
-	local g = T.STATUS.done
 	local rows = QL.ObjectiveRows(id, ctx)
 	local have, need = 0, 0
-	local lines = {}
+	local objs = {}
 	for _, o in ipairs(rows) do
 		if o.need and o.need > 0 then have = have + math.min(o.have or 0, o.need); need = need + o.need end
-		local full = o.done or (o.need and o.need > 0 and (o.have or 0) >= o.need)
-		if full then
-			lines[#lines + 1] = T.Hex(g) .. "✓ " .. (o.text or "") .. "|r"
-		else
-			lines[#lines + 1] = T.Hex(C.accent) .. "•|r " .. (o.text or "")
+		local full = o.done or (o.need and o.need > 0 and (o.have or 0) >= o.need) or false
+		-- the counter goes to the right of the line, so it leaves the text
+		local text = (o.text or ""):gsub("[:%s]*%d+%s*/%s*%d+%s*$", "")
+		if text == "" then text = o.text or "" end
+		objs[#objs + 1] = { text = text, have = o.have, need = o.need, full = full }
+	end
+	local sentence
+	if #objs == 0 then
+		local say = QL.QuestObjectives(id)
+		if say then
+			say = say:gsub("%s+", " ")
+			if #say > 160 then say = say:sub(1, 157):gsub("[\128-\191]+$", ""):gsub("[\192-\255]$", ""):gsub("%s+%S*$", "") .. "…" end
+			sentence = say
 		end
 	end
-	return lines, need > 0 and (have / need) or nil
+	return objs, sentence, need > 0 and (have / need) or nil
+end
+
+-- Where a list card's quest goes on: who to see (with the zone) or the open objectives' zone, and
+-- the straight-line distance. Plain text, nil when nothing is known.
+local function whereLine(id, ctx, ready)
+	local parts = {}
+	local rows = QL.ObjectiveRows(id, ctx)
+	if ready or rows[1] == nil then
+		local who = QL.QuestFinisher(id)
+		if who then
+			local zone = QL.QuestPlace(who.kind, who.id)
+			parts[#parts + 1] = L("Turn in: ") .. who.name .. (zone and (" (" .. zone .. ")") or "")
+		end
+	else
+		for _, o in ipairs(rows) do
+			local t = not o.done and o.task or nil
+			local kind = t and ((t.npc and "npc") or (t.kind == "object" and "object")) or nil
+			local zone = kind and QL.QuestPlace(kind, t.npc or t.id)
+			if zone then parts[#parts + 1] = zone; break end
+		end
+	end
+	local d = QL.DistanceText and QL.DistanceText(id, ctx)
+	if d then parts[#parts + 1] = d end
+	if #parts == 0 then return nil end
+	return table.concat(parts, "  ·  ")
+end
+
+-- One objective line on a list card: a ring (open) or a filled disc (done), the text, the counter
+-- on the right and a thin bar under a counted objective.
+local function objLine(r, i)
+	local T, C = QL.Theme, QL.Theme.HUD
+	local o = r.objs[i]
+	if o then return o end
+	o = CreateFrame("Frame", nil, r)
+	o.dot = o:CreateTexture(nil, "ARTWORK")
+	o.dot:SetSize(7, 7)
+	o.dot:SetPoint("TOPLEFT", 0, -3)
+	o.text = T.Text(o, 11, C.text)
+	if o.text.SetWordWrap then o.text:SetWordWrap(true) end
+	o.text:SetJustifyV("TOP")
+	o.text:SetPoint("TOPLEFT", 13, 0)
+	o.count = T.Text(o, 11, C.text, nil, true)
+	o.count:SetPoint("TOPRIGHT", 0, 0)
+	o.count:SetJustifyH("RIGHT")
+	o.bar = T.Bar(o, 2)
+	o.bar:SetPoint("BOTTOMLEFT", 13, 1)
+	o.bar:SetPoint("BOTTOMRIGHT", 0, 1)
+	r.objs[i] = o
+	return o
+end
+
+-- Lays out one objective line at y (from the card's top) and returns its height.
+local function drawObj(r, i, data, y, width)
+	local T, C = QL.Theme, QL.Theme.HUD
+	local g = T.STATUS.done
+	local o = objLine(r, i)
+	o:ClearAllPoints()
+	o:SetPoint("TOPLEFT", r, "TOPLEFT", 34, y)
+	o:SetPoint("RIGHT", r, "RIGHT", -18, 0)
+	if data.full then
+		o.dot:SetTexture("Interface\\AddOns\\QuestLineage\\Media\\disc")
+		o.dot:SetVertexColor(g[1], g[2], g[3], 1)
+		o.text:SetTextColor(C.muted[1], C.muted[2], C.muted[3], 1)
+	else
+		o.dot:SetTexture("Interface\\AddOns\\QuestLineage\\Media\\ring")
+		o.dot:SetVertexColor(C.accent[1], C.accent[2], C.accent[3], 1)
+		o.text:SetTextColor(C.text[1], C.text[2], C.text[3], 1)
+	end
+	o.text:SetText(data.text)
+	local counted = data.need and data.need > 0
+	if counted and data.need > 1 then
+		o.count:SetText(("%d/%d"):format(math.min(data.have or 0, data.need), data.need))
+	elseif data.full then
+		o.count:SetText("✓")
+	else
+		o.count:SetText("")
+	end
+	local cc = data.full and g or C.accent
+	o.count:SetTextColor(cc[1], cc[2], cc[3], 1)
+	local cw = (o.count:GetText() or "") ~= "" and 40 or 0
+	o.text:SetWidth(math.max(40, width - 13 - cw))
+	local th = math.max(12, o.text:GetStringHeight() or 12)
+	local h = th + 3
+	if counted and data.need > 1 and not data.full then
+		o.bar:Show()
+		o.bar:SetValue((data.have or 0) / data.need)
+		h = h + 4
+	else
+		o.bar:Hide()
+	end
+	o:SetHeight(h)
+	o:Show()
+	return h
 end
 
 -- Whether a list row shows its objectives: each quest can be folded on its own (logFolded[id]),
@@ -549,44 +776,121 @@ local function logRow(i)
 	local T, C = QL.Theme, QL.Theme.HUD
 	local r = frame.logRows[i]
 	if r then return r end
-	r = CreateFrame("Button", nil, frame)
+	r = CreateFrame("Button", nil, frame.logScroll.child)
 	r:SetHeight(LOG_ROW_H)
-	r.bg = T.Fill(r, { 0, 0, 0, 0 })
-	r.title = T.Text(r, 12, C.text)
-	r.title:SetPoint("TOPLEFT", 30, -4) -- the abandon cross sits before it
+	-- a card: soft ground, a hairline on top, the quest's colour as an edge on the left
+	r.card = T.Fill(r, { C.card[1], C.card[2], C.card[3], 0.55 })
+	r.card:ClearAllPoints(); r.card:SetPoint("TOPLEFT", 6, -2); r.card:SetPoint("BOTTOMRIGHT", -6, 2)
+	r.shine = r:CreateTexture(nil, "BACKGROUND", nil, 1)
+	r.shine:SetTexture(T.WHITE)
+	r.shine:SetPoint("TOPLEFT", r.card, "TOPLEFT"); r.shine:SetPoint("TOPRIGHT", r.card, "TOPRIGHT")
+	r.shine:SetHeight(18)
+	T.Gradient(r.shine, "VERTICAL", { 1, 1, 1, 0 }, { 1, 1, 1, 0.035 })
+	r.edge = r:CreateTexture(nil, "ARTWORK")
+	r.edge:SetTexture(T.WHITE)
+	r.edge:SetPoint("TOPLEFT", r.card, "TOPLEFT"); r.edge:SetPoint("BOTTOMLEFT", r.card, "BOTTOMLEFT")
+	r.edge:SetWidth(2)
+	r.bg = T.Fill(r, { 0, 0, 0, 0 }, "BACKGROUND", 2)
+	r.bg:ClearAllPoints(); r.bg:SetAllPoints(r.card)
+	r.objs = {}
+	-- where to go next: a pin and one line
+	r.pin = r:CreateTexture(nil, "ARTWORK")
+	r.pin:SetTexture("Interface\\AddOns\\QuestLineage\\Media\\nav_zones")
+	r.pin:SetSize(11, 11)
+	r.where = T.Text(r, 10, C.dim)
+	r.where:SetPoint("LEFT", r.pin, "RIGHT", 4, 0)
+	r.where:SetPoint("RIGHT", r, "RIGHT", -18, 0)
+	r.title = T.Text(r, 12, C.text, nil, true)
+	r.title:SetPoint("TOPLEFT", 30, -8) -- the abandon cross sits before it
 	r.title:SetPoint("RIGHT", r, "RIGHT", -80, 0)
 	r.right = T.Text(r, 11, C.muted, nil, true)
-	r.right:SetPoint("TOPRIGHT", -30, -5) -- the minimise button sits to its right
+	r.right:SetPoint("TOPRIGHT", -30, -9) -- the minimise button sits to its right
 	r.right:SetJustifyH("RIGHT")
 	r.sub = T.Text(r, 10, C.muted)
 	if r.sub.SetWordWrap then r.sub:SetWordWrap(true) end
 	r.sub:SetJustifyV("TOP")
 	r.sub:SetPoint("TOPLEFT", r.title, "BOTTOMLEFT", 0, -2)
-	r.sub:SetPoint("RIGHT", r, "RIGHT", -14, 0)
+	r.sub:SetPoint("RIGHT", r, "RIGHT", -18, 0)
 	r.bar = T.Bar(r, 2)
-	r.bar:SetPoint("BOTTOMLEFT", 30, 3)
-	r.bar:SetPoint("BOTTOMRIGHT", -14, 3)
+	r.bar:SetPoint("BOTTOMLEFT", r.card, "BOTTOMLEFT", 2, 0)
+	r.bar:SetPoint("BOTTOMRIGHT", r.card, "BOTTOMRIGHT", 0, 0)
 	r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 	r:SetScript("OnClick", function(self, button)
 		if button == "RightButton" then QL.Open(self.questId); return end
-		if QL.RouteActive and QL.RouteActive() then QL.Open(self.questId); return end
-		if QL.SetArrowTarget then pcall(QL.SetArrowTarget, self.questId) end
+		if self.routeCompleted then return end
+		if IsShiftKeyDown and IsShiftKeyDown() then
+			-- on the Route filter: make it the route's next stop, and the arrow follows it either way
+			-- (pointing at the next stop also brings an off-route arrow back to the route)
+			-- the id first: the move redraws the list and this row may then hold another quest
+			local id = self.questId
+			if self.routeEditing and QL.MoveRouteQuest then QL.MoveRouteQuest(id, 0, true) end
+			if QL.SetArrowTarget then pcall(QL.SetArrowTarget, id) end
+		else
+			QL.ToggleLogObjectives(self.questId)
+		end
 	end)
 	r:SetScript("OnEnter", function(self)
 		T.Color(self.bg, C.rowHover)
 		local tip = QL.Tip()
 		tip:SetOwner(self, "ANCHOR_SIDE", frame)
 		QL.FillQuestTooltip(tip, self.questId)
-		tip:AddLine(L("Click: make it current · Right-click: open"), 0.5, 0.5, 0.5)
+		if self.routeCompleted then
+			tip:AddLine(L('Completed'), 0.6, 0.6, 0.6)
+		elseif QL.RouteActive and QL.RouteActive() then
+			local stop = QL.RouteStop and QL.RouteStop(self.questId)
+			tip:AddLine(L(stop and "In the route" or "Off route"), 0.7, 0.7, 0.7)
+			tip:AddLine(L(self.routeEditing and "Shift-click: make next and point the arrow · Right-click: open" or "Click: toggle objectives · Shift-click: point arrow"), 0.5, 0.5, 0.5)
+		else
+			tip:AddLine(L("Click: toggle objectives · Shift-click: point arrow"), 0.5, 0.5, 0.5)
+		end
 		tip:Show()
 	end)
 	r:SetScript("OnLeave", function(self) T.Color(self.bg, { 0, 0, 0, 0 }); QL.Tip():Hide() end)
 	-- abandon this quest: a cross that shows while the cursor is on the row (after its scripts)
-	r.drop = QL.AbandonButton(r, function() return r.questId end)
-	r.drop:SetPoint("LEFT", 7, 0)
+	r.drop = QL.AbandonButton(r, function() return not r.routeEditing and not r.routeCompleted and r.questId or nil end)
+	r.drop:SetPoint("TOPLEFT", 10, -5)
+	-- This control edits the route only; the quest remains in the quest log.
+	r.removeRoute = CreateFrame("Button", nil, r)
+	r.removeRoute:SetSize(20, 20)
+	r.removeRoute:SetPoint("TOPLEFT", 8, -4)
+	r.removeRoute:SetFrameLevel((r:GetFrameLevel() or 1) + 2)
+	r.removeRoute.text = T.Text(r.removeRoute, 14, C.accent, nil, true)
+	r.removeRoute.text:SetPoint("CENTER")
+	r.removeRoute.text:SetText("×")
+	r.removeRoute:SetScript("OnClick", function() if QL.RemoveRouteQuest then QL.RemoveRouteQuest(r.questId) end end)
+	r.removeRoute:SetScript("OnEnter", function(self)
+		self.text:SetTextColor(unpack(C.text))
+		local tip = QL.Tip()
+		tip:SetOwner(self, "ANCHOR_SIDE", frame)
+		tip:AddLine(L("Remove from route"), 1, 1, 1)
+		tip:AddLine(L("The quest stays in your log."), 0.7, 0.7, 0.7, true)
+		tip:Show()
+	end)
+	r.removeRoute:SetScript("OnLeave", function(self) self.text:SetTextColor(unpack(C.accent)); QL.Tip():Hide() end)
+	r.removeRoute:Hide()
+	local function moveButton(label, offset, description)
+		local b = CreateFrame("Button", nil, r)
+		b:SetSize(18, 18)
+		b:SetFrameLevel((r:GetFrameLevel() or 1) + 4)
+		b.text = T.Text(b, 12, C.accent, nil, true)
+		b.text:SetPoint("CENTER")
+		b.text:SetText(label)
+		b:SetScript("OnClick", function() if QL.MoveRouteQuest then QL.MoveRouteQuest(r.questId, offset) end end)
+		b:SetScript("OnEnter", function(self)
+			self.text:SetTextColor(unpack(C.text))
+			local tip = QL.Tip(); tip:SetOwner(self, "ANCHOR_SIDE", frame); tip:AddLine(L(description), 1, 1, 1); tip:Show()
+		end)
+		b:SetScript("OnLeave", function(self) self.text:SetTextColor(unpack(C.accent)); QL.Tip():Hide() end)
+		b:Hide()
+		return b
+	end
+	r.moveUp = moveButton("↑", -1, "Move earlier in route")
+	r.moveUp:SetPoint("TOPRIGHT", -53, -6)
+	r.moveDown = moveButton("↓", 1, "Move later in route")
+	r.moveDown:SetPoint("TOPRIGHT", -33, -6)
 	-- minimise: hide or show this quest's objectives
 	r.fold = foldButton(r, function() if r.questId then QL.ToggleLogObjectives(r.questId) end end)
-	r.fold:SetPoint("TOPRIGHT", -8, -3)
+	r.fold:SetPoint("TOPRIGHT", -10, -6)
 	-- dragging a row moves the window
 	r:RegisterForDrag("LeftButton")
 	r:SetScript("OnDragStart", function() startMove() end)
@@ -599,6 +903,7 @@ end
 -- in (their own zone or their givers'), your class's quests, chain quests.
 local LOG_FILTERS = {
 	{ id = "all", label = "All" },
+	{ id = "route", label = "Route" },
 	{ id = "zone", label = "Zone" },
 	{ id = "class", label = "Class" },
 	{ id = "chain", label = "Chain" },
@@ -639,7 +944,7 @@ local function chip(i)
 	b.under:SetPoint("BOTTOMLEFT", 4, 0); b.under:SetPoint("BOTTOMRIGHT", -4, 0)
 	b.under:SetHeight(2)
 	T.Color(b.under, C.accent)
-	b:SetScript("OnClick", function(self) QL.Set("currentLogFilter", self.filter) end)
+	b:SetScript("OnClick", function(self) frame.logScroll:SetVerticalScroll(0); QL.Set("currentLogFilter", self.filter) end)
 	b:SetScript("OnEnter", function(self) if not self.active then T.Color(self.bg, C.rowHover) end end)
 	b:SetScript("OnLeave", function(self) T.Color(self.bg, { 0, 0, 0, 0 }) end)
 	b:RegisterForDrag("LeftButton")
@@ -653,6 +958,7 @@ local function drawChips(y, groups, filter)
 	local T, C = QL.Theme, QL.Theme.HUD
 	local x = 10
 	for i, f in ipairs(LOG_FILTERS) do
+		if i == 4 then x, y = 10, y - 24 end
 		local b = chip(i)
 		b.filter = f.id
 		b.active = f.id == filter
@@ -661,6 +967,9 @@ local function drawChips(y, groups, filter)
 		b.text:SetTextColor(unpack(b.active and C.accent or (n > 0 and C.muted or C.dim)))
 		b.under:SetShown(b.active)
 		b:SetWidth(math.max(44, (b.text:GetStringWidth() or 40) + 16))
+		if x > 10 and x + b:GetWidth() > (frame:GetWidth() or W) - 10 then
+			x, y = 10, y - 24
+		end
 		b:ClearAllPoints()
 		b:SetPoint("TOPLEFT", x, y)
 		b:Show()
@@ -686,14 +995,308 @@ function QL.RefreshLangPill()
 	end
 end
 
+local function routeLabels()
+	local info = QL.RouteActive and QL.RouteActive() and QL.RouteInfo and QL.RouteInfo()
+	if not info or type(info.order) ~= "table" or #info.order == 0 then return nil end
+	local positions = {}
+	local start = tonumber(info.index) or 1
+	for i, id in ipairs(info.order) do positions[id] = start + i - 1 end
+	return positions, tonumber(info.total) or #info.order, info.order
+end
+
+local function routeText(positions, total, id)
+	if not positions then return nil end
+	local pos = positions[id]
+	return pos and L("Route %d/%d"):format(pos, total) or L("Off route")
+end
+
+-- "Do now" guide: which other logged quests can be done at the same place as the current one, and
+-- what comes after it. Distances are straight-line world yards between known quest spots (pickup,
+-- objective or turn-in, as QL.QuestTarget gives them); nothing here claims a walkable path.
+local TOGETHER_YD = 150
+local guideCache = setmetatable({}, { __mode = "k" })
+
+local function worldPoints(target, limit)
+	local out = {}
+	if not (target and target.points and QL.WorldPoint) then return out end
+	for i = 1, math.min(#target.points, limit or 40) do
+		local p = target.points[i]
+		local inst, x, y = QL.WorldPoint(p.map, p.x, p.y)
+		if inst then out[#out + 1] = { inst, x, y } end
+	end
+	return out
+end
+
+-- QL.GuideSteps(id, ctx) -> { together = { {id, dist}, ... } (max 3), after = {id, reason = "route"|"near", dist}, near = true when after is the nearest by straight line }
+function QL.GuideSteps(id, ctx)
+	ctx = ctx or QL.Context()
+	local now = GetTime and GetTime() or 0
+	local byCtx = guideCache[ctx]
+	if not byCtx then byCtx = {}; guideCache[ctx] = byCtx end
+	local hit = byCtx[id]
+	if hit and now - hit.at < 3 then return hit.steps end
+	local steps = { together = {} }
+	if id and QL.QuestTarget then
+		-- the current quest's spot: the one nearest to the player when it can be measured
+		local target = QL.QuestTarget(id, ctx)
+		local here = {}
+		local loc = target and QL.Locate and QL.Locate(target)
+		if loc and loc.point then
+			here = worldPoints({ points = { loc.point } })
+		end
+		if #here == 0 then here = worldPoints(target, 10) end
+		local taken = {}
+		if #here > 0 then
+			for _, other in ipairs(QL.LogQuests(ctx, id)) do
+				local st = QL.NodeStatus(other, ctx)
+				if st ~= "done" then
+					local best
+					for _, p in ipairs(worldPoints(QL.QuestTarget(other, ctx))) do
+						for _, h in ipairs(here) do
+							if p[1] == h[1] then
+								local d = math.sqrt((p[2] - h[2]) ^ 2 + (p[3] - h[3]) ^ 2)
+								if not best or d < best then best = d end
+							end
+						end
+					end
+					if best and best <= TOGETHER_YD then steps.together[#steps.together + 1] = { id = other, dist = best } end
+				end
+			end
+			table.sort(steps.together, function(a, b) if a.dist ~= b.dist then return a.dist < b.dist end return a.id < b.id end)
+			while #steps.together > 3 do table.remove(steps.together) end
+			for _, t in ipairs(steps.together) do taken[t.id] = true end
+		end
+		-- after: the route's next stop when this quest is on the route, else the nearest other logged quest
+		local info = QL.RouteActive and QL.RouteActive() and QL.RouteInfo and QL.RouteInfo()
+		if info and type(info.order) == "table" then
+			for i, stop in ipairs(info.order) do
+				if stop == id and info.order[i + 1] then steps.after = { id = info.order[i + 1], reason = "route" }; break end
+			end
+			if not steps.after and info.order[1] and info.order[1] ~= id then steps.after = { id = info.order[1], reason = "route" } end
+		end
+		if not steps.after and QL.QuestDistance then
+			local best, bestD
+			for _, other in ipairs(QL.LogQuests(ctx, id)) do
+				if not taken[other] and QL.NodeStatus(other, ctx) ~= "done" then
+					local d = QL.QuestDistance(other, ctx)
+					if type(d) == "number" and (not bestD or d < bestD) then best, bestD = other, d end
+				end
+			end
+			if best then steps.after = { id = best, reason = "near", dist = bestD } end
+		end
+	end
+	byCtx[id] = { at = now, steps = steps }
+	return steps
+end
+
+-- Put a step aside: on a route the current stop moves to the end of the plan; without one the arrow
+-- turns to the quest that comes after. The quest stays in the log either way.
+function QL.PostponeCurrent(id)
+	id = id or (frame and frame.questId)
+	if not id then return false end
+	local info = QL.RouteActive and QL.RouteActive() and QL.RouteInfo and QL.RouteInfo()
+	if info and QL.RouteStop and QL.RouteStop(id) and #info.order > 1 then
+		local ok = QL.MoveRouteQuest(id, #info.order)
+		if ok then QL.Print(L("Moved to the end of the route: %s"):format(QL.QuestTitle(id)), "info") end
+		return ok
+	end
+	local steps = QL.GuideSteps(id, QL.Context())
+	local nextId = steps.after and steps.after.id
+	if not nextId or not QL.SetArrowTarget then return false end
+	pcall(QL.SetArrowTarget, nextId)
+	QL.Print(L("Later: %s"):format(QL.QuestTitle(id)), "info")
+	return true
+end
+
+-- Open the main window on the plan (the Adventure page).
+function QL.OpenPlan()
+	QL.DB().page = "adventure"
+	if QL.ToggleWindow and not (QuestLineageFrame and QuestLineageFrame.IsShown and QuestLineageFrame:IsShown()) then
+		QL.ToggleWindow()
+	elseif QL.RenderWindow then
+		QL.RenderWindow(false)
+	end
+end
+
+function guideLine(parent)
+	local T, C = QL.Theme, QL.Theme.HUD
+	local b = CreateFrame("Button", nil, parent)
+	b:SetHeight(17)
+	b.head = T.Text(b, 10, C.accent, nil, true)
+	b.head:SetPoint("LEFT", 0, 0)
+	b.text = T.Text(b, 11, C.text)
+	b.text:SetPoint("LEFT", b.head, "RIGHT", 6, 0)
+	b.text:SetPoint("RIGHT", b, "RIGHT", 0, 0)
+	b:SetScript("OnLeave", function(self) self.text:SetTextColor(unpack(C.text)); QL.Tip():Hide() end)
+	b:Hide()
+	return b
+end
+
+-- a quest under a guide heading: its full title (cut only at the window's edge), a distance or route
+-- stop on the right; click = make it current (the arrow), right-click = open it
+function guideItem(parent)
+	local T, C = QL.Theme, QL.Theme.HUD
+	local b = CreateFrame("Button", nil, parent)
+	b:SetHeight(16)
+	b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+	b.side = T.Text(b, 10, C.dim)
+	b.side:SetPoint("RIGHT", 0, 0)
+	b.side:SetJustifyH("RIGHT")
+	b.text = T.Text(b, 11, C.text)
+	b.text:SetPoint("LEFT", 10, 0)
+	b.text:SetPoint("RIGHT", b.side, "LEFT", -6, 0)
+	b.text:SetJustifyH("LEFT")
+	if b.text.SetWordWrap then b.text:SetWordWrap(false) end
+	b:SetScript("OnClick", function(self, button)
+		if not self.questId then return end
+		if button == "RightButton" then QL.Open(self.questId); return end
+		if QL.SetArrowTarget then pcall(QL.SetArrowTarget, self.questId) end
+	end)
+	b:SetScript("OnEnter", function(self)
+		self.text:SetTextColor(unpack(C.accent))
+		if not self.questId then return end
+		local tip = QL.Tip()
+		tip:SetOwner(self, "ANCHOR_SIDE", frame)
+		QL.FillQuestTooltip(tip, self.questId)
+		if self.note then tip:AddLine(self.note, 0.6, 0.62, 0.68, true) end
+		tip:AddLine(L("Click: make current · Right-click: open"), 0.5, 0.5, 0.5)
+		tip:Show()
+	end)
+	b:SetScript("OnLeave", function(self) self.text:SetTextColor(unpack(C.text)); QL.Tip():Hide() end)
+	b:Hide()
+	return b
+end
+
+function drawGuide(y, ctx, id)
+	local T, C = QL.Theme, QL.Theme.HUD
+	local g = frame.guide
+	local steps = QL.GuideSteps(id, ctx)
+	g.steps = steps
+	local x0 = 14
+	local used = 0
+	local function item(qid, side, note)
+		used = used + 1
+		local r = g.items[used]
+		if not r then return end
+		r.questId, r.note = qid, note
+		r.text:SetText(QL.QuestTitle(qid))
+		r.side:SetText(side or "")
+		r:ClearAllPoints()
+		r:SetPoint("TOPLEFT", x0, y); r:SetPoint("RIGHT", frame, "RIGHT", -14, 0)
+		r:Show()
+		y = y - 16
+	end
+	g.together:ClearAllPoints()
+	if #steps.together > 0 then
+		g.together.head:SetText(L("ALSO HERE"))
+		g.together.text:SetText("")
+		g.together:SetPoint("TOPLEFT", x0, y); g.together:SetPoint("RIGHT", frame, "RIGHT", -14, 0)
+		g.together:Show()
+		y = y - 16
+		for _, t in ipairs(steps.together) do
+			item(t.id, "~" .. QL.FormatDistance(t.dist), L("Their quest spots lie within about 150 yards of this one (straight line)."))
+		end
+		y = y - 2
+	else
+		g.together:Hide()
+	end
+	g.after:ClearAllPoints()
+	if steps.after then
+		local a = steps.after
+		local side
+		if a.reason == "route" then
+			local stop = QL.RouteStop and QL.RouteStop(a.id)
+			local info = QL.RouteInfo and QL.RouteInfo()
+			if stop and info then side = L("Route %d/%d"):format((info.index or 1) + stop - 1, info.total or 0) end
+		elseif a.dist then
+			side = "~" .. QL.FormatDistance(a.dist)
+		end
+		g.after.head:SetText(L("NEXT"))
+		g.after.text:SetText("")
+		g.after:SetPoint("TOPLEFT", x0, y); g.after:SetPoint("RIGHT", frame, "RIGHT", -14, 0)
+		g.after:Show()
+		y = y - 16
+		item(a.id, side, L(a.reason == "route" and "The next stop of your route." or "The nearest of your other quests (straight-line estimate)."))
+		y = y - 2
+	else
+		g.after:Hide()
+	end
+	for i = used + 1, #g.items do g.items[i]:Hide(); g.items[i].questId = nil end
+	-- actions: put this step aside, open the plan
+	g.postpone:SetLabel(L("Postpone"))
+	g.plan:SetLabel(L("Plan"))
+	local canPostpone = steps.after ~= nil
+	g.postpone:SetEnabled(canPostpone)
+	g.postpone:SetAlpha(canPostpone and 1 or 0.45)
+	g.postpone:ClearAllPoints()
+	g.postpone:SetPoint("TOPLEFT", x0, y - 3)
+	g.plan:ClearAllPoints()
+	g.plan:SetPoint("LEFT", g.postpone, "RIGHT", 6, 0)
+	g.postpone:Show(); g.plan:Show()
+	g.resume:ClearAllPoints()
+	if QL.RouteOff and QL.RouteOff() then
+		-- three buttons share the row inside the window (W - 2 x 14 margin - 2 x 6 gap)
+		local bw = math.floor((W - 28 - 12) / 3)
+		g.postpone:SetWidth(bw); g.plan:SetWidth(bw); g.resume:SetWidth(bw)
+		g.resume:SetLabel(L("Back to route"))
+		if g.resume.SetActive then g.resume:SetActive(true) end -- lit, so it is seen
+		g.resume:SetPoint("LEFT", g.plan, "RIGHT", 6, 0)
+		g.resume:Show()
+	else
+		g.postpone:SetWidth(92); g.plan:SetWidth(92)
+		g.resume:Hide()
+	end
+	y = y - 3 - 22 - 6
+	-- where the route leaves you: level and XP when its quests are done (an estimate)
+	local info = QL.DB().routeForecast ~= false and QL.RouteActive and QL.RouteActive() and QL.RouteInfo and QL.RouteInfo()
+	if info and info.order and #info.order > 0 then
+		g.forecast = g.forecast or QL.ForecastCard(frame, true)
+		local f = QL.QuestsForecast(info.order, ctx)
+		local earned, extra = 0, nil
+		for _, done in ipairs(QL.RouteCompleted and QL.RouteCompleted() or {}) do earned = earned + (QL.QuestXP(done) or 0) end
+		if earned > 0 then extra = L("Earned on this route so far: about %s XP."):format(QL.FormatNumber(earned)) end
+		g.forecast:ClearAllPoints()
+		g.forecast:SetPoint("TOPLEFT", x0, y); g.forecast:SetPoint("RIGHT", frame, "RIGHT", -14, 0)
+		g.forecast:Set(f, L("ROUTE END") .. "  ·  " .. L("%d quests"):format(f.count), extra)
+		if g.forecast:IsShown() then y = y - 46 - 6 end
+	elseif g.forecast then
+		g.forecast:Hide()
+	end
+	return y
+end
+
+function hideGuide()
+	local g = frame and frame.guide
+	if not g then return end
+	for _, r in ipairs(g.items or {}) do r:Hide() end
+	g.together:Hide(); g.after:Hide(); g.postpone:Hide(); g.plan:Hide(); g.resume:Hide()
+	if g.forecast then g.forecast:Hide() end
+end
+
 local function drawLog(y, ctx, currentId)
 	local T, C = QL.Theme, QL.Theme.HUD
 	local ids = QL.LogQuests(ctx, currentId)
+	local positions, total, routeOrder = routeLabels()
+	local completed = QL.RouteCompleted and QL.RouteCompleted() or {}
+	local completedSet = {}
+	for _, id in ipairs(completed) do completedSet[id] = true end
+	if positions then
+		local original = {}
+		for i, id in ipairs(ids) do original[id] = i end
+		table.sort(ids, function(a, b)
+			local pa, pb = positions[a], positions[b]
+			if pa and pb then return pa < pb end
+			if pa or pb then return pa ~= nil end
+			return original[a] < original[b]
+		end)
+	end
 	local head = frame.logHead
 	for _, r in ipairs(frame.logRows) do r:Hide() end
 	for _, b in ipairs(frame.logChips) do b:Hide() end
 	frame.logMore:Hide()
-	if #ids == 0 then head:Hide(); return y end
+	frame.logScroll:Hide()
+	if frame.routesBtn then frame.routesBtn:Hide() end
+	if #ids == 0 and not routeOrder and #completed == 0 then head:Hide(); return y end
 	head:ClearAllPoints()
 	head:SetPoint("TOPLEFT", 0, y)
 	head:SetPoint("RIGHT", frame, "RIGHT", 0, 0)
@@ -708,69 +1311,159 @@ local function drawLog(y, ctx, currentId)
 	if folded then return y end
 	local filter = QL.DB().currentLogFilter or "all"
 	local groups = QL.FilterLogQuests(ids, ctx)
+	groups.route = {}
+	for _, id in ipairs(routeOrder or {}) do groups.route[#groups.route + 1] = id end
+	for _, id in ipairs(completed) do if not (positions and positions[id]) then groups.route[#groups.route + 1] = id end end
+	local activeRouteCount = #(routeOrder or {})
 	if not groups[filter] then filter = "all" end
 	y = drawChips(y, groups, filter)
+	-- on the Route filter: "My routes (n)", the running and the waiting routes
+	local rb = frame.routesBtn
+	if not rb then
+		rb = CreateFrame("Button", nil, frame)
+		rb:SetHeight(18)
+		rb.text = T.Text(rb, 10, C.accent, nil, true)
+		rb.text:SetPoint("RIGHT", rb, "RIGHT", 0, 0)
+		rb.text:SetJustifyH("RIGHT")
+		rb:SetScript("OnClick", function() if QL.ShowRoutesWindow then QL.ShowRoutesWindow() end end)
+		rb:SetScript("OnEnter", function(self)
+			local tip = QL.Tip()
+			tip:SetOwner(self, "ANCHOR_TOP")
+			tip:AddLine(L("Your routes: the running one and those waiting. Continue, keep waiting, stop or delete."), 1, 1, 1, true)
+			tip:Show()
+		end)
+		rb:SetScript("OnLeave", function() QL.Tip():Hide() end)
+		frame.routesBtn = rb
+	end
+	if filter == "route" then
+		rb.text:SetText(L("My routes (%d)"):format(QL.RouteCount and QL.RouteCount() or 0) .. " ›")
+		rb:SetWidth((rb.text:GetStringWidth() or 80) + 4)
+		rb:ClearAllPoints()
+		rb:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -12, y + 2)
+		rb:Show()
+		y = y - 18
+	else
+		rb:Hide()
+	end
 	ids = groups[filter]
 	if #ids == 0 then
 		frame.logMore:ClearAllPoints()
 		frame.logMore:SetPoint("TOPLEFT", 14, y - 2)
-		frame.logMore:SetText(L("No quests under this filter"))
+		frame.logMore:SetText(L(filter == "route" and not positions and "No active route" or "No quests under this filter"))
 		frame.logMore:Show()
 		return y - 20
 	end
 	local ready = T.STATUS.done
+	local rowY = 0
+	frame.logScroll:ClearAllPoints()
+	frame.logScroll:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, y)
+	frame.logScroll:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, y)
 	for i, id in ipairs(ids) do
-		if i > logMax() then
-			frame.logMore:ClearAllPoints()
-			frame.logMore:SetPoint("TOPLEFT", 14, y - 2)
-			frame.logMore:SetText(L("+%d more"):format(#ids - logMax()))
-			frame.logMore:Show()
-			y = y - 18
-			break
-		end
 		local r = logRow(i)
 		r.questId = id
+		r.routeCompleted = filter == 'route' and completedSet[id] and not (positions and positions[id]) or false
+		r.routeEditing = filter == "route" and positions and positions[id] ~= nil
+		r.removeRoute:SetShown(r.routeEditing and true or false)
+		r.moveUp:SetShown(r.routeEditing and i > 1)
+		r.moveDown:SetShown(r.routeEditing and i < activeRouteCount)
+		r.title:ClearAllPoints(); r.title:SetPoint("TOPLEFT", 32, -8); r.title:SetPoint("RIGHT", r, "RIGHT", r.routeEditing and -125 or -80, 0)
+		r.right:ClearAllPoints(); r.right:SetPoint("TOPRIGHT", r.routeEditing and -78 or -32, -9)
+		if r.routeEditing or r.routeCompleted then r.drop:Hide() end
 		r:ClearAllPoints()
-		r:SetPoint("TOPLEFT", 0, y)
-		r:SetPoint("RIGHT", frame, "RIGHT", 0, 0)
-		r.title:SetText(QL.QuestTitle(id))
+		r:SetPoint("TOPLEFT", 0, rowY)
+		r:SetPoint("RIGHT", frame.logScroll.child, "RIGHT", 0, 0)
+		local marker = r.routeCompleted and '✓ ' or (positions and positions[id] and (filter == "route" and (positions[id] .. ". ") or "◆ ") or "")
+		r.title:SetText((marker ~= "" and (T.Hex(r.routeCompleted and C.dim or C.accent) .. marker .. "|r") or "") .. ((not r.routeCompleted and QL.GearMark) and QL.GearMark(id, ctx) or "") .. QL.QuestTitle(id))
 		local isReady = ctx.complete[id]
-		r.title:SetTextColor(unpack(isReady and { ready[1], ready[2], ready[3] } or (QL.TitleColor(id, ctx) or C.text)))
-		local lines, frac = summary(id, ctx)
-		if isReady then
+		r.title:SetTextColor(unpack(r.routeCompleted and C.dim or isReady and { ready[1], ready[2], ready[3] } or (QL.TitleColor(id, ctx) or C.text)))
+		-- the card's edge: green when ready, the accent for a route stop, else the quest's difficulty
+		local edge
+		if r.routeCompleted then edge = C.dim
+		elseif isReady then edge = ready
+		elseif positions and positions[id] then edge = C.accent
+		else
+			local _, dc = QL.QuestDifficulty(QL.QuestLevel(id), ctx.level)
+			edge = type(dc) == "table" and dc or C.muted
+		end
+		r.edge:SetVertexColor(edge[1], edge[2], edge[3], r.routeCompleted and 0.5 or 0.9)
+		r.card:SetVertexColor(C.card[1], C.card[2], C.card[3], r.routeCompleted and 0.3 or 0.55)
+		local objs, sentence, frac = summary(id, ctx)
+		local width = math.max(80, (frame:GetWidth() or 300) - 34 - 18)
+		local open = QL.LogObjectivesOpen(id)
+		local y = -8 - 16
+		local shown = 0
+		r.sub:SetText("")
+		r.sub:Hide()
+		local where
+		if r.routeCompleted then
+			r.right:SetText('')
+			r.sub:SetText(L('Completed'))
+		elseif isReady then
 			r.right:SetText(L("Ready"))
 			r.right:SetTextColor(ready[1], ready[2], ready[3], 1)
-			local who = QL.QuestFinisher(id)
-			r.sub:SetText(who and (L("Turn in: ") .. who.name) or "")
+			where = whereLine(id, ctx, true)
 		else
 			local level = QL.QuestLevel(id)
 			r.right:SetText(level and QL.LevelMarkup(id, ctx) or "")
 			r.right:SetTextColor(C.muted[1], C.muted[2], C.muted[3], 1)
-			if QL.LogObjectivesOpen(id) or #lines == 0 then
-				r.sub:SetText(table.concat(lines, "\n"))
-			else
+			where = whereLine(id, ctx, false)
+			if #objs > 0 and open then
+				for k, data in ipairs(objs) do
+					shown = k
+					y = y - drawObj(r, k, data, y, width) - 1
+				end
+			elseif #objs > 0 then
 				-- minimised: one line with how far it is
 				local p = QL.QuestCompletion(id, ctx)
-				r.sub:SetText(p and (T.Hex(C.dim) .. L("%d/%d objectives · %d%%"):format(p.done, p.total, p.percent) .. "|r") or "")
+				r.sub:SetText(p and L("%d/%d objectives · %d%%"):format(p.done, p.total, p.percent) or objs[1].text)
+				r.sub:SetTextColor(C.dim[1], C.dim[2], C.dim[3], 1)
+			elseif sentence then
+				r.sub:SetText(sentence)
+				r.sub:SetTextColor(C.muted[1], C.muted[2], C.muted[3], 1)
 			end
 		end
-		r.fold:SetShown(not isReady and #lines > 0)
-		r.fold.text:SetText(QL.LogObjectivesOpen(id) and "–" or "+")
-		if frac and not isReady then
+		for k = shown + 1, #r.objs do r.objs[k]:Hide() end
+		if (r.sub:GetText() or "") ~= "" then
+			r.sub:ClearAllPoints()
+			r.sub:SetPoint("TOPLEFT", r, "TOPLEFT", 34, y)
+			r.sub:SetWidth(width)
+			r.sub:Show()
+			y = y - (r.sub:GetStringHeight() or 12) - 3
+		end
+		if where then
+			y = y - 2
+			local pc = isReady and ready or C.dim
+			r.pin:ClearAllPoints()
+			r.pin:SetPoint("TOPLEFT", r, "TOPLEFT", 33, y)
+			r.pin:SetVertexColor(pc[1], pc[2], pc[3], 1)
+			r.where:SetText(where)
+			r.where:SetTextColor(unpack(isReady and { ready[1], ready[2], ready[3] } or C.dim))
+			r.pin:Show(); r.where:Show()
+			y = y - 13
+		else
+			r.pin:Hide(); r.where:Hide()
+		end
+		r.fold:SetShown(not r.routeCompleted and not isReady and #objs > 0)
+		r.fold.text:SetText(open and "–" or "+")
+		if frac and not isReady and not r.routeCompleted then
 			r.bar:Show()
-			r.bar:SetValue(frac)
+			r.bar:SetValue(frac, frac >= 1 and ready or nil)
 		else
 			r.bar:Hide()
 		end
-		-- the row grows with its objective lines
-		r.sub:SetWidth(math.max(60, (frame:GetWidth() or 300) - 30 - 14))
-		local subH = ((r.sub:GetText() or "") ~= "") and (r.sub:GetStringHeight() or 12) or 0
-		local h = math.max(LOG_ROW_H, 4 + 15 + 2 + subH + 10)
+		-- the card grows with what it holds, with a small gap under it
+		local h = math.max(LOG_ROW_H, -y + 10)
 		r:SetHeight(h)
 		r:Show()
-		y = y - h
+		rowY = rowY - h
 	end
-	return y
+	local content = -rowY
+	local viewport = math.min(content, 320, logMax() * LOG_ROW_H)
+	frame.logScroll.viewportHeight, frame.logScroll.contentHeight = viewport, content
+	frame.logScroll:SetHeight(math.max(1, viewport))
+	frame.logScroll:SetContentHeight(content)
+	frame.logScroll:Show()
+	return y - viewport
 end
 
 local STAGE = {
@@ -808,8 +1501,10 @@ function QL.RefreshCurrent(flashes)
 		-- no current quest: the window shows the log alone (or nothing when the log is empty)
 		frame.questId = nil
 		for _, p in ipairs(currentParts) do p:Hide() end
+		frame.release:Hide()
 		frame.way:Hide(); frame.way.trip = nil
 		frame.sep:Hide()
+		hideGuide()
 		for _, r in ipairs(frame.rows) do r:Hide() end
 		local y = drawLog(-10, ctx, nil)
 		if y == -10 then frame:Hide(); return end
@@ -819,7 +1514,26 @@ function QL.RefreshCurrent(flashes)
 	end
 	for _, p in ipairs(currentParts) do p:Show() end
 	frame.questId = id
-	frame.label:SetText(L("CURRENT QUEST"))
+	local positions, total = routeLabels()
+	local route = routeText(positions, total, id)
+	frame.label:SetText(L("DO NOW") .. (route and ("  ·  " .. route) or ""))
+	-- the release chip: the arrow was pointed here by hand
+	local rel = frame.release
+	rel.mode = nil
+	if QL.RouteActive and QL.RouteActive() then
+		if QL.RouteOff and QL.RouteOff() then rel.mode = "route" end
+	elseif QL.ArrowQuest and QL.ArrowQuest() == id then
+		rel.mode = "arrow"
+	end
+	if rel.mode and not QL.DB().currentMinimized then
+		rel.text:SetText("× " .. L(rel.mode == "route" and "Back to route" or "Release arrow"))
+		rel:SetWidth((rel.text:GetStringWidth() or 60) + 16)
+		rel:ClearAllPoints()
+		rel:SetPoint("LEFT", frame, "TOPLEFT", 14 + (frame.label:GetStringWidth() or 60) + 8, -16)
+		rel:Show()
+	else
+		rel:Hide()
+	end
 	local xp = QL.QuestXPAt(id, ctx.level)
 	local meta = QL.LevelMarkup(id, ctx)
 	if xp then meta = meta .. "  ·  " .. T.Hex(C.accent) .. QL.XPText(xp) .. "|r" end
@@ -867,7 +1581,9 @@ function QL.RefreshCurrent(flashes)
 	if mini then
 		for _, q in ipairs({ frame.stateDot, frame.state, frame.progress, frame.sep, frame.foldHint, frame.logHead, frame.logMore, frame.way }) do q:Hide() end
 		for _, r in ipairs(frame.rows) do r:Hide() end
+		hideGuide()
 		for _, r in ipairs(frame.logRows) do r:Hide() end
+		frame.logScroll:Hide()
 		for _, b in ipairs(frame.logChips) do b:Hide() end
 		if p then
 			frame.meta:SetText(T.Hex(p.fraction >= 1 and T.STATUS.done or C.accent) .. ("%d%%"):format(p.percent) .. "|r")
@@ -936,6 +1652,8 @@ function QL.RefreshCurrent(flashes)
 	end
 	frame.sep:SetShown(#rows > 0)
 	y = y + (#rows > 0 and -4 or (folded and -6 or 10))
+	if #rows == 0 and not folded then y = y - 14 end
+	y = drawGuide(y, ctx, id)
 	y = drawLog(y, ctx, id)
 	frame:SetHeight(-y + 8)
 	frame:Show()
@@ -1181,6 +1899,7 @@ end)
 QL.Event("QUEST_ACCEPTED", function(_, a, b)
 	local id = type(b) == "number" and b or a
 	if type(id) ~= "number" or id <= 0 then return end
+	if QL.PendingRouteChain and QL.PendingRouteChain(id) then return end
 	lastProgress = id
 	if QL.DB().acceptedCurrent == false then return end
 	if QL.RouteActive and QL.RouteActive() then return end
@@ -1198,3 +1917,234 @@ end)
 for _, m in ipairs({ "ARROW_CHANGED", "SETTING_CHANGED", "ROUTE_CHANGED", "INDEX_READY" }) do
 	QL.On(m, function() pcall(QL.RefreshCurrent) end)
 end
+
+-- The forecast card: where a list of quests leaves you (QL.QuestsForecast). Used by the current quest
+-- window while a route runs ("ROUTE END") and by the My adventure page ("AFTER THIS PLAN").
+--   local card = QL.ForecastCard(parent, compact); card:Set(forecast, kicker, extra)
+function QL.ForecastCard(parent, compact)
+	local T = QL.Theme
+	local C = compact and T.HUD or T.C
+	local c = CreateFrame("Button", nil, parent)
+	c:SetHeight(compact and 46 or 92)
+	c.bg = T.Fill(c, compact and { 1, 1, 1, 0.035 } or C.card)
+	T.Border(c, C.lineSoft)
+	c.edge = c:CreateTexture(nil, "ARTWORK")
+	c.edge:SetTexture(T.WHITE)
+	c.edge:SetPoint("TOPLEFT"); c.edge:SetPoint("BOTTOMLEFT")
+	c.edge:SetWidth(2)
+	T.Gradient(c.edge, "VERTICAL", C.accent2, C.accent)
+	local pad = compact and 10 or 14
+	c.kicker = T.Text(c, compact and 9 or 10, C.dim, nil, true)
+	c.kicker:SetPoint("TOPLEFT", pad, compact and -6 or -12)
+	c.levels = T.Text(c, compact and 13 or 20, C.text, nil, true)
+	c.levels:SetPoint("TOPLEFT", c.kicker, "BOTTOMLEFT", 0, compact and -2 or -6)
+	c.xp = T.Text(c, compact and 12 or 16, C.accent2, nil, true)
+	c.xp:SetPoint("RIGHT", c, "RIGHT", -pad, 0)
+	c.xp:SetPoint("TOP", c.levels, "TOP", 0, compact and 0 or -2)
+	c.xp:SetJustifyH("RIGHT")
+	c.bar = T.LevelBar(c, compact and 4 or 6)
+	c.bar:SetPoint("BOTTOMLEFT", pad, compact and 6 or 26)
+	c.bar:SetPoint("BOTTOMRIGHT", -pad, compact and 6 or 26)
+	if not compact then
+		c.note = T.Text(c, 10, C.dim)
+		c.note:SetPoint("BOTTOMLEFT", pad, 9)
+		c.note:SetPoint("RIGHT", c, "RIGHT", -pad, 0)
+	end
+	function c:Set(f, kicker, extra)
+		self.forecast, self.extra = f, extra
+		local L = QL.L
+		local g = f and f.gain
+		self.kicker:SetText(kicker or "")
+		if not g then self:Hide(); return end
+		local approx = (g.approx or f.unknown > 0) and "~" or ""
+		local from = T.Hex(C.muted) .. L("Lv %d"):format(g.startLevel) .. "|r"
+		local to
+		if g.capped and g.levels <= 0 then
+			to = T.Hex(C.accent) .. L("max level") .. "|r"
+			self.levels:SetText(to)
+		else
+			to = T.Hex(C.accent) .. approx .. L("Lv %d"):format(g.level) .. "|r"
+			local pct = T.Hex(C.dim) .. "  " .. ("%d%%"):format(math.floor((g.frac or 0) * 100)) .. "|r"
+			self.levels:SetText(from .. T.Hex(C.dim) .. "  →  |r" .. to .. pct)
+		end
+		self.xp:SetText("+" .. QL.FormatNumber(f.xp) .. (f.unknown > 0 and "+?" or "") .. " XP")
+		self.bar:Set(g)
+		if self.note then
+			local bits = { L("%d quests"):format(f.count) }
+			if f.unknown > 0 then bits[#bits + 1] = L("%d without XP data"):format(f.unknown) end
+			bits[#bits + 1] = L("quest XP only, an estimate")
+			self.note:SetText(table.concat(bits, "  ·  "))
+		end
+		self:Show()
+	end
+	c:SetScript("OnEnter", function(self)
+		local f = self.forecast
+		if not f then return end
+		local L = QL.L
+		T.Color(self.bg, compact and { 1, 1, 1, 0.07 } or C.cardHover)
+		local tip = QL.Tip()
+		tip:SetOwner(self, "ANCHOR_RIGHT")
+		tip:AddLine(self.kicker:GetText() or "", 1, 1, 1)
+		tip:AddLine(QL.GainText(f.gain), 0.24, 0.84, 0.78)
+		for i, q in ipairs(f.quests) do
+			if i > 12 then tip:AddLine(L("and %d more"):format(#f.quests - 12), 0.6, 0.62, 0.68); break end
+			local xp = q.xp and ("+" .. QL.FormatNumber(q.xp)) or "?"
+			tip:AddLine(("%s  |cff8b7cf6%s|r"):format(QL.QuestTitle(q.id), xp), 0.85, 0.87, 0.92)
+		end
+		if self.extra then tip:AddLine(self.extra, 0.6, 0.62, 0.68, true) end
+		tip:AddLine(L("Each quest's XP at the level you will have by then (less for quests far below you). Kill XP is not counted; levels past your current one use the game's XP table, so they are approximate."), 0.6, 0.62, 0.68, true)
+		if f.unknown > 0 then tip:AddLine(L("%d quests have no XP data: the real gain is higher."):format(f.unknown), 0.98, 0.57, 0.24, true) end
+		tip:Show()
+	end)
+	c:SetScript("OnLeave", function(self)
+		T.Color(self.bg, compact and { 1, 1, 1, 0.035 } or C.card)
+		QL.Tip():Hide()
+	end)
+	c:Hide()
+	return c
+end
+
+-- My routes ---------------------------------------------------------------------------------------------
+-- The running route and the waiting ones (Route.lua, up to QL.MAX_ROUTES): continue, keep waiting,
+-- stop, delete. Opened from the current window's Route filter, My adventure and /ql routes.
+
+local routesWin
+local RW_W, RW_ROW = 400, 58
+
+local function routesRow(parent)
+	local T, C = QL.Theme, QL.Theme.C
+	local r = CreateFrame("Frame", nil, parent)
+	r:SetHeight(RW_ROW)
+	r.bg = T.Fill(r, C.row)
+	r.edge = r:CreateTexture(nil, "ARTWORK")
+	r.edge:SetTexture(T.WHITE)
+	r.edge:SetWidth(3)
+	r.edge:SetPoint("TOPLEFT"); r.edge:SetPoint("BOTTOMLEFT")
+	r.name = T.Text(r, 12, C.text, nil, true)
+	r.name:SetPoint("TOPLEFT", r, "TOPLEFT", 12, -8)
+	r.name:SetPoint("TOPRIGHT", r, "TOPRIGHT", -190, -8)
+	r.sub = T.Text(r, 10, C.muted)
+	r.sub:SetPoint("TOPLEFT", r, "TOPLEFT", 12, -25)
+	r.sub:SetPoint("TOPRIGHT", r, "TOPRIGHT", -190, -25)
+	r.sub2 = T.Text(r, 10, C.dim)
+	r.sub2:SetPoint("TOPLEFT", r, "TOPLEFT", 12, -39)
+	r.sub2:SetPoint("TOPRIGHT", r, "TOPRIGHT", -190, -39)
+	r.main = T.Button(r, 96, 24)
+	r.main:SetPoint("RIGHT", r, "RIGHT", -92, 0)
+	r.second = T.Button(r, 78, 24)
+	r.second:SetPoint("RIGHT", r, "RIGHT", -8, 0)
+	return r
+end
+
+local function buildRoutesWindow()
+	local T, C = QL.Theme, QL.Theme.C
+	local f = CreateFrame("Frame", "QuestLineageRoutes", UIParent)
+	f:SetSize(RW_W, 200)
+	f:SetPoint("CENTER", 0, 60)
+	f:SetFrameStrata("DIALOG")
+	f:SetToplevel(true)
+	f:EnableMouse(true)
+	f:SetMovable(true)
+	if f.SetClampedToScreen then f:SetClampedToScreen(true) end
+	f:RegisterForDrag("LeftButton")
+	f:SetScript("OnDragStart", function(self) self:StartMoving() end)
+	f:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
+	T.Fill(f, C.bg)
+	T.Border(f, C.line)
+	local stripe = f:CreateTexture(nil, "ARTWORK")
+	stripe:SetTexture(T.WHITE)
+	stripe:SetPoint("TOPLEFT", 1, -1); stripe:SetPoint("TOPRIGHT", -1, -1)
+	stripe:SetHeight(3)
+	T.Gradient(stripe, "HORIZONTAL", C.accent, C.accent2)
+	f.title = T.Text(f, 16, C.text, nil, true)
+	f.title:SetPoint("TOPLEFT", f, "TOPLEFT", 16, -16)
+	f.sub = T.Text(f, 10, C.dim)
+	f.sub:SetPoint("TOPLEFT", f, "TOPLEFT", 16, -38)
+	f.sub:SetPoint("TOPRIGHT", f, "TOPRIGHT", -40, -38)
+	f.close = T.CloseButton(f)
+	f.close:SetPoint("TOPRIGHT", -6, -8)
+	f.rows = {}
+	f.empty = T.Text(f, 11, C.muted)
+	f.empty:SetPoint("TOPLEFT", f, "TOPLEFT", 16, -64)
+	f.empty:SetPoint("TOPRIGHT", f, "TOPRIGHT", -16, -64)
+	if f.empty.SetWordWrap then f.empty:SetWordWrap(true) end
+	f.empty:SetJustifyH("LEFT")
+	if UISpecialFrames then table.insert(UISpecialFrames, "QuestLineageRoutes") end
+	return f
+end
+
+function QL.RefreshRoutesWindow()
+	local f = routesWin
+	if not f or not f:IsShown() then return end
+	local T, C = QL.Theme, QL.Theme.C
+	local ctx = QL.Context()
+	f.title:SetText(L("My routes"))
+	f.sub:SetText(L("%d of %d kept · a new route never drops the running one: it waits here"):format(QL.RouteCount and QL.RouteCount() or 0, QL.MAX_ROUTES or 10))
+	for _, r in ipairs(f.rows) do r:Hide() end
+	local entries = {}
+	local info = QL.RouteInfo and QL.RouteInfo()
+	if info then
+		entries[#entries + 1] = { active = true, name = QL.RouteName() or L("Route"), left = #info.order, total = info.total,
+			next = info.next, off = QL.RouteOff and QL.RouteOff() }
+	end
+	for _, s in ipairs(QL.SavedRoutes and QL.SavedRoutes() or {}) do entries[#entries + 1] = s end
+	local y = -60
+	for i, e in ipairs(entries) do
+		local r = f.rows[i]
+		if not r then r = routesRow(f); f.rows[i] = r end
+		r:ClearAllPoints()
+		r:SetPoint("TOPLEFT", f, "TOPLEFT", 12, y)
+		r:SetPoint("TOPRIGHT", f, "TOPRIGHT", -12, y)
+		local c = e.active and C.accent or C.dim
+		T.Color(r.edge, c)
+		r.name:SetText((e.active and (T.Hex(C.accent) .. L("RUNNING") .. "|r  ") or "") .. e.name)
+		r.sub:SetText(L("%d of %d stops left"):format(e.left, math.max(e.total or e.left, e.left))
+			.. (e.next and ("  ·  " .. L("next: %s"):format(QL.QuestTitle(e.next))) or ""))
+		local when = (not e.active and e.savedAt and QL.AgoText) and L("waiting since %s"):format(QL.AgoText((time and time() or 0) - e.savedAt)) or nil
+		r.sub2:SetText(e.active and (e.off and L("Off route: the arrow points elsewhere") or L("The arrow follows it")) or (when or ""))
+		if e.active then
+			r.main:SetLabel(L("Keep waiting"))
+			r.main:SetScript("OnClick", function() QL.ParkRoute(); QL.RefreshRoutesWindow() end)
+			r.second:SetLabel(L("Stop"))
+			r.second:SetScript("OnClick", function()
+				QL.Theme.Confirm(L("STOP THE ROUTE"), L("%s ends; its quests stay in your log."):format(e.name), L("Stop"), function()
+					QL.StopRoute(); QL.RefreshRoutesWindow()
+				end)
+			end)
+		else
+			r.main:SetLabel(L("Continue"))
+			r.main:SetActive(true)
+			r.main:SetScript("OnClick", function()
+				QL.Set("currentQuest", true)
+				QL.Set("currentLogFilter", "route")
+				QL.ResumeSavedRoute(e.index)
+				QL.RefreshRoutesWindow()
+			end)
+			r.second:SetLabel(L("Delete"))
+			r.second:SetScript("OnClick", function()
+				QL.Theme.Confirm(L("DELETE THE ROUTE"), L("%s is deleted; its quests stay in your log."):format(e.name), L("Delete"), function()
+					QL.DeleteSavedRoute(e.index); QL.RefreshRoutesWindow()
+				end)
+			end)
+		end
+		if e.active then r.main:SetActive(false) end
+		r:Show()
+		y = y - RW_ROW - 6
+	end
+	f.empty:SetShown(#entries == 0)
+	f.empty:SetText(L("No routes yet. Start one from My adventure or tick quests on the Quests tab."))
+	f:SetHeight(math.max(130, -y + 12 + (#entries == 0 and 40 or 0)))
+	QL.routesShown = entries
+end
+
+function QL.ShowRoutesWindow()
+	if not CreateFrame then return nil end
+	if not routesWin then routesWin = buildRoutesWindow() end
+	routesWin:Show()
+	local ok, err = pcall(QL.RefreshRoutesWindow)
+	if not ok then QL.Debug("routes window: " .. tostring(err)) end
+	QL.routesWindow = routesWin
+	return routesWin
+end
+
+QL.On("ROUTE_CHANGED", function() if routesWin and routesWin:IsShown() then pcall(QL.RefreshRoutesWindow) end end)

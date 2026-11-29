@@ -1,0 +1,304 @@
+-- The adventure plan: quests split into their stages (pick up, do the objectives, turn in) and ordered
+-- so that every stage comes after the one before it, nearest first from where you stand. Stages that
+-- happen at one place (two quests from one giver, turn-ins to one person, objectives in one area)
+-- become one stop. Pure logic, no frames: Window.lua draws it, Route.lua follows it.
+--
+-- Distances are straight-line world yards between known spots (QuestieDB spawns): an estimate, never a
+-- walkable path. A stage without a known spot is listed apart (unplaced), never guessed.
+local ADDON, QL = ...
+
+local RADIUS = 1500       -- yards from you: quests farther away are not suggested
+local LIMIT = 6           -- quests per plan
+local MERGE = 40          -- yards: a pickup or turn-in this close to the stop joins it
+local MERGE_AREA = 120    -- yards: objectives this close to an objective stop join it
+local AVAILABLE_COST = 1.5 -- an unaccepted quest counts as this much farther when choosing quests
+
+QL.PLAN_STAGES = { "pickup", "objective", "turnin" }
+local ORDER = { pickup = 1, objective = 2, turnin = 3 }
+QL.PLAN_RANK = ORDER
+
+-- The stage a quest is in now: "pickup" (not taken), "objective", "turnin" (ready, or no objective
+-- spots in the database), nil when done.
+function QL.QuestStage(id, ctx)
+	local st = QL.NodeStatus(id, ctx)
+	if st == "done" then return nil end
+	if st == "ready" or (ctx.complete and ctx.complete[id]) then return "turnin" end
+	if st == "active" or (ctx.log and ctx.log[id]) then
+		local t = QL.QuestTarget and QL.QuestTarget(id, ctx)
+		return (t and t.kind == "objective") and "objective" or "turnin"
+	end
+	return "pickup"
+end
+
+-- The stages still ahead of a quest, from the one it is in now.
+local function stagesAhead(id, ctx)
+	local now = QL.QuestStage(id, ctx)
+	if not now then return {} end
+	local out = {}
+	for _, s in ipairs(QL.PLAN_STAGES) do
+		if ORDER[s] >= ORDER[now] then out[#out + 1] = s end
+	end
+	return out
+end
+
+local function worldOf(points, inst)
+	local out = {}
+	for i = 1, math.min(#points, 60) do
+		local p = points[i]
+		local ci, x, y = QL.WorldPoint(p.map, p.x, p.y)
+		if ci ~= nil and ci == inst then out[#out + 1] = { x = x, y = y, src = p } end
+	end
+	return out
+end
+
+local function nearestOf(pts, from)
+	local best, bd
+	for _, p in ipairs(pts) do
+		local d = math.sqrt((p.x - from.x) ^ 2 + (p.y - from.y) ^ 2)
+		if not bd or d < bd then best, bd = p, d end
+	end
+	return best, bd
+end
+
+-- Why a quest is in the plan, and what is not known about it: { logged, level, levelKnown, xp, class, chain }.
+local function reasonsFor(id, ctx, classSet)
+	local lv = QL.QuestLevel and QL.QuestLevel(id)
+	local known = type(lv) == "number" and lv > 0
+	local xp = QL.QuestXPAt and QL.QuestXPAt(id, ctx.level)
+	local chain = QL.ChainSummary and QL.ChainSummary(id, ctx)
+	return {
+		logged = ctx.log and ctx.log[id] and true or false,
+		level = known and lv or nil,
+		xp = (type(xp) == "number" and xp > 0) and xp or nil,
+		class = classSet[id] or false,
+		chain = chain and { index = chain.index, total = chain.total } or nil,
+	}
+end
+
+-- QL.BuildGuidePlan(ctx, opts) -> plan
+--   opts.limit (quests, 6), opts.radius (yards, 1500), opts.available (take unaccepted quests of your
+--   zone too; default: setting adventureAvailable), opts.exclude = { [id] = true }, opts.area (zone).
+--   plan = { stops = { { steps = { {id, stage, label} }, point = {map,x,y}, dist } }, unplaced = {
+--   {id, stage, why} }, quests = { ids, first stop first }, info = { [id] = reasons }, total = yards,
+--   reason = nil | "no position" | "no level" | "no quests" }
+function QL.BuildGuidePlan(ctx, opts)
+	ctx = ctx or QL.Context()
+	opts = opts or {}
+	local plan = { stops = {}, unplaced = {}, quests = {}, info = {}, total = 0 }
+	local level = tonumber(ctx.level)
+	if not level or level <= 0 then plan.reason = "no level"; return plan end
+	local map, px, py = QL.PlayerPosition()
+	local inst, wx, wy
+	if map and px then inst, wx, wy = QL.WorldPoint(map, px, py) end
+	if inst == nil then plan.reason = "no position"; return plan end
+	local here = { x = wx, y = wy }
+	local db = QL.DB()
+	local radius = opts.radius or tonumber(db.planRadius) or RADIUS
+	local limit = opts.limit or tonumber(db.planQuests) or LIMIT
+	local above = opts.above or tonumber(db.planLevelAbove) or 3
+	local withGrey = opts.grey
+	if withGrey == nil then withGrey = db.planGrey == true end
+	local exclude = opts.exclude or {}
+	local takeAvailable = opts.available
+	if takeAvailable == nil then takeAvailable = QL.DB().adventureAvailable ~= false end
+	local classSet = {}
+	if ctx.classFlag and QL.ClassQuests then
+		for _, id in ipairs(QL.ClassQuests(ctx.classFlag) or {}) do classSet[id] = true end
+	end
+	local grey = QL.GreyLevel and QL.GreyLevel(level) or (level - 6)
+
+	-- candidates: logged quests, then (when asked) what your zone offers now
+	local seen, candidates = {}, {}
+	local function consider(id, logged)
+		if seen[id] or exclude[id] then return end
+		seen[id] = true
+		local lv = QL.QuestLevel and QL.QuestLevel(id)
+		local known = type(lv) == "number" and lv > 0
+		if known and lv > level + above then return end -- setting planLevelAbove (3)
+		-- an unaccepted quest needs a known level, and a useful one unless grey quests are asked for
+		if not logged and (not known or (lv < grey and not withGrey)) then return end
+		local ahead = stagesAhead(id, ctx)
+		if #ahead == 0 then return end
+		-- how far its first stage is: the nearest known spot
+		local first, d
+		for _, s in ipairs(ahead) do
+			local t = QL.QuestStageTarget(id, s)
+			if t and t.points and #t.points > 0 then
+				local pts = worldOf(t.points, inst)
+				if #pts > 0 then first, d = s, select(2, nearestOf(pts, here)) end
+				break
+			end
+			-- a quest not taken yet starts at its giver: without a known giver it is not suggested
+			if not logged then break end
+		end
+		if d and d <= radius then
+			candidates[#candidates + 1] = { id = id, d = d * (logged and 1 or AVAILABLE_COST), logged = logged, ahead = ahead }
+		end
+	end
+	for id in pairs(ctx.log or {}) do
+		local st = QL.NodeStatus(id, ctx)
+		if (st == "active" or st == "ready") and (not QL.QuestExists or QL.QuestExists(id)) then consider(id, true) end
+	end
+	if takeAvailable and QL.ZoneQuestList then
+		local area = opts.area or QL.PlayerZone()
+		if area then
+			for _, q in ipairs(QL.ZoneQuestList(area, ctx, { noChains = false })) do
+				if q.status == "available" then consider(q.id, false) end
+			end
+		end
+	end
+	table.sort(candidates, function(a, b) if a.d ~= b.d then return a.d < b.d end return a.id < b.id end)
+	if #candidates == 0 then plan.reason = "no quests"; return plan end
+
+	-- the stages to visit, with their spots
+	local pending = {} -- { id, stage, pts, label, prev = stage that must come first }
+	for i = 1, math.min(limit, #candidates) do
+		local c = candidates[i]
+		plan.info[c.id] = reasonsFor(c.id, ctx, classSet)
+		local prev, blocked
+		for _, s in ipairs(c.ahead) do
+			local t = QL.QuestStageTarget(c.id, s)
+			local pts = (t and t.points) and worldOf(t.points, inst) or {}
+			if blocked then
+				-- comes after a stage we cannot place: not ordered either
+				plan.unplaced[#plan.unplaced + 1] = { id = c.id, stage = s, why = "after" }
+			elseif t and #pts > 0 then
+				pending[#pending + 1] = { id = c.id, stage = s, pts = pts, label = t.label, prev = prev }
+				prev = s
+			elseif s ~= "objective" or t then
+				-- no spot we can measure here: listed apart, never guessed
+				plan.unplaced[#plan.unplaced + 1] = { id = c.id, stage = s,
+					why = (t and t.points and #t.points > 0) and "elsewhere" or "unknown" }
+				blocked = true
+			end
+			-- an objective stage without database spots is skipped: its objectives are in the quest log
+		end
+	end
+
+	-- nearest first, a stage only once the one before it is planned; same-place stages join the stop
+	local done = {} -- "id:stage" planned
+	local function ready(p) return not p.prev or done[p.id .. ":" .. p.prev] end
+	local cur = here
+	while true do
+		local best, bestPt, bestD, bestI
+		for i, p in ipairs(pending) do
+			if not p.taken and ready(p) then
+				local pt, d = nearestOf(p.pts, cur)
+				if pt and (not bestD or d < bestD) then best, bestPt, bestD, bestI = p, pt, d, i end
+			end
+		end
+		if not best then break end
+		local stop = { steps = {}, point = bestPt.src, dist = bestD, world = { x = bestPt.x, y = bestPt.y } }
+		local function take(p)
+			p.taken = true
+			done[p.id .. ":" .. p.stage] = true
+			stop.steps[#stop.steps + 1] = { id = p.id, stage = p.stage, label = p.label }
+		end
+		take(best)
+		-- everything else that happens here (repeat: a pickup here can make its objective ready here too)
+		local grew = true
+		while grew do
+			grew = false
+			for _, p in ipairs(pending) do
+				if not p.taken and ready(p) then
+					local _, d = nearestOf(p.pts, bestPt)
+					local r = (p.stage == "objective" and best.stage == "objective") and MERGE_AREA or MERGE
+					if d and d <= r then take(p); grew = true end
+				end
+			end
+		end
+		plan.stops[#plan.stops + 1] = stop
+		plan.total = plan.total + bestD
+		cur = bestPt
+	end
+	-- quests in the order they first appear
+	local listed = {}
+	for _, stop in ipairs(plan.stops) do
+		for _, s in ipairs(stop.steps) do
+			if not listed[s.id] then listed[s.id] = true; plan.quests[#plan.quests + 1] = s.id end
+		end
+	end
+	for _, u in ipairs(plan.unplaced) do
+		if not listed[u.id] then listed[u.id] = true; plan.quests[#plan.quests + 1] = u.id end
+	end
+	return plan
+end
+
+-- The steps of a plan in order, as Route.lua follows them: { {id, stage, stop = n}, ... }.
+function QL.GuidePlanSteps(plan)
+	local out = {}
+	for n, stop in ipairs(plan.stops or {}) do
+		for _, s in ipairs(stop.steps) do out[#out + 1] = { id = s.id, stage = s.stage, stop = n } end
+	end
+	return out
+end
+
+-- Straight-line legs again after the stops were reordered or removed.
+function QL.GuidePlanDistances(plan)
+	local map, px, py = QL.PlayerPosition()
+	local cur
+	if map and px then
+		local _, x, y = QL.WorldPoint(map, px, py)
+		if x then cur = { x = x, y = y } end
+	end
+	plan.total = 0
+	for _, stop in ipairs(plan.stops) do
+		if cur and stop.world then
+			stop.dist = math.sqrt((stop.world.x - cur.x) ^ 2 + (stop.world.y - cur.y) ^ 2)
+			plan.total = plan.total + stop.dist
+		else
+			stop.dist = nil
+		end
+		cur = stop.world or cur
+	end
+	return plan
+end
+
+-- May stop i move to position j? Not before a stop holding an earlier stage of one of its quests,
+-- not after one holding a later stage.
+function QL.GuidePlanCanMove(plan, i, j)
+	local stops = plan.stops
+	if not stops[i] or not stops[j] or i == j then return false end
+	local lo, hi = math.min(i, j), math.max(i, j)
+	for _, s in ipairs(stops[i].steps) do
+		for k = lo, hi do
+			if k ~= i then
+				for _, o in ipairs(stops[k].steps) do
+					if o.id == s.id then
+						if j < i and ORDER[o.stage] < ORDER[s.stage] then return false end
+						if j > i and ORDER[o.stage] > ORDER[s.stage] then return false end
+					end
+				end
+			end
+		end
+	end
+	return true
+end
+
+function QL.GuidePlanMove(plan, i, j)
+	if not QL.GuidePlanCanMove(plan, i, j) then return false end
+	local stop = table.remove(plan.stops, i)
+	table.insert(plan.stops, j, stop)
+	QL.GuidePlanDistances(plan)
+	return true
+end
+
+-- Take a quest out of the plan (every stage of it). The quest stays in your log.
+function QL.GuidePlanRemove(plan, id)
+	local kept = {}
+	for _, stop in ipairs(plan.stops) do
+		local steps = {}
+		for _, s in ipairs(stop.steps) do if s.id ~= id then steps[#steps + 1] = s end end
+		if #steps > 0 then stop.steps = steps; kept[#kept + 1] = stop end
+	end
+	plan.stops = kept
+	local un = {}
+	for _, u in ipairs(plan.unplaced) do if u.id ~= id then un[#un + 1] = u end end
+	plan.unplaced = un
+	local qs = {}
+	for _, q in ipairs(plan.quests) do if q ~= id then qs[#qs + 1] = q end end
+	plan.quests = qs
+	plan.info[id] = nil
+	QL.GuidePlanDistances(plan)
+	return true
+end

@@ -233,7 +233,7 @@ local function showOffer()
 	local summary = QL.SummaryText(questId, ctx)
 	if summary then lines[#lines + 1] = summary end
 	for _, w in ipairs(QL.OfferWarnings(questId, ctx)) do
-		lines[#lines + 1] = (w.danger and hex(1, 0.4, 0.4) or hex(0.75, 0.75, 0.75)) .. w.text .. "|r"
+		lines[#lines + 1] = (w.danger and hex(1, 0.4, 0.4) or w.good and hex(0.29, 0.87, 0.5) or hex(0.75, 0.75, 0.75)) .. w.text .. "|r"
 	end
 	if #lines == 0 and not hasChain(questId) then
 		strip:Hide()

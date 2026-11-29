@@ -3,6 +3,40 @@
 ## 0.1.1 (not released yet)
 
 ### New
+- **Nearby ore veins and herbs on the maps.** With Mining or Herbalism, the spots around you where veins
+  and herbs can appear (from the database) show on the world map and the minimap: each kind in its own
+  colour, ringed in the game's skill colour (orange, yellow, green, grey). A click points the arrow there.
+  The spots are possible places, not live nodes, and say so. A new "Gathering" settings page (radius,
+  kinds, grey and too-high ones); `/ql maden` and `/ql ot` show what the database knows.
+- **Where a route leaves you.** While a route runs, the current quest window shows a "Route end" card:
+  the level you reach and the XP its quests bring (each at the level you will have by then), with a level
+  bar; My adventure shows the same for the plan. Quest XP only, an estimate (said so); a setting on the
+  Route page turns it off.
+- **Class trainer after a level up.** Open your class trainer once and QuestLineage remembers the skills
+  you have not learned; at each level up a card names the new ones, what still waits and the cost, and a
+  click points the arrow at the nearest class trainer. Before the first visit it only reminds you at even
+  levels (an estimate). A new "Level up" settings page; `/ql trainer` opens a window with every skill:
+  open now, at later levels, cost and your money.
+- **Route settings page.** Settings > Route gathers every route setting: how many levels above yours a
+  suggested quest may be (0-10, was fixed at 3), grey quests not taken yet, quests per plan, how far to look,
+  quests not taken yet, the route on the world map and minimap, getting there, and your own routes.
+- **Pointing the arrow elsewhere no longer ends your route.** The route is kept and marked "off route";
+  "Back to route" in the current quest window returns to it (so does handing in the quest you left for,
+  or pointing at the route's next stop). Only Stop ends a route.
+- **My adventure plans in steps.** Quests are split into pick up, do and turn in, nearest first, each step
+  after the one before it; steps at one place share a stop (two quests from one giver, turn-ins to one
+  person). Quests of your zone not taken yet can be included (a switch). Move stops within those rules,
+  remove quests from the plan (they stay in your log), see the steps without a known spot apart. The route
+  then follows the steps. Region suggestions say what they rest on and what is not known (XP of some
+  quests, quests without a spot, travel time; no XP per hour). The Quests tab's "Suggest nearby quests"
+  uses the same planner.
+- **"Do now" in the current quest window.** Under the objectives: the other quests you can do at the same
+  place ("Also here", within about 150 yards, straight line), what comes next (your route's next stop, or
+  the nearest other quest), a **Postpone** button (moves the quest to the end of your route, or turns the
+  arrow to the next quest; the quest stays in your log) and **Plan** (opens My adventure).
+- **Roads and a flight timer from Mapzeroth.** The arrow and the map lines follow roads (Mapzeroth's road
+  data, MIT); a countdown while you fly, from recorded leg times (Mapzeroth and InFlight, both MIT), replaced
+  by your own time once you have flown a leg. Times are estimates until then.
 - **Quest item buttons and creatures to target.** A small panel for the current quest: a button for
   each item the quest has you use (click, or bind a key), and the creatures it still needs with
   your count (for an item to collect, the creatures that drop it); a click targets one when it is near. Both can be bound to keys (Key Bindings >
@@ -10,9 +44,67 @@
 - **Quest items in tooltips and bags.** An item's tooltip names the quests in your log that need
   it, with your count, and bag slots holding a quest item get a small quest mark (amber while
   needed, green when that objective is done), so nothing gets sold by mistake.
+- **Your gear against your level.** `/ql gear` opens a window with every slot: the item, the level it is
+  made for, how many levels behind yours it is (fine / getting old / old; "old" from 10 levels, a slider)
+  and empty slots, weapons first. Below it, the quests in your log and your zone whose reward beats what
+  you wear ("Main hand: Lv 6 → Lv 14"); a click opens the quest and points the arrow. Those quests also
+  get a green ▲ in the Quests list and the current quest window, and a line in their tooltip and offer
+  window. It compares item level and quality, not stats, and knows which armour and weapons your class
+  uses: an estimate, said so. (Settings: the new "Gear" page, with a button that opens the gear window.)
+- **Several routes.** Up to 10 routes per character. Starting a route while one runs no longer
+  refuses: My adventure asks whether to add the plan's quests to the running route or to keep it
+  waiting and start the plan as a new route. Nothing is dropped: a waiting route continues later
+  where it was left, and quests handed in meanwhile count as done in it too. "My routes" (the
+  current quest window's Route filter, My adventure, `/ql routes`) lists them: continue, keep
+  waiting, stop, delete. Each route is named by its number and zone ("Route 3 · Durotar").
+- **Gear for you at the auction house.** With the auction house open, a "For you" panel beside it
+  scans usable weapons and armour around your level (a few seconds, page by page) and lists those
+  that beat what you wear: the item, "Main hand: Lv 6 → Lv 14", the price, red when you cannot pay it
+  and grey over your budget (50% of your money, a slider). Items whose main stats are all of no use to
+  your class (intellect for a warrior ...) are left out, and a quest that rewards as good an item for
+  that slot is named. QuestLineage never buys: a click finds the item in the auction house and you buy
+  it. The last scan shows in the gear window with its age. The panel can be dragged (right-click or the "Gear" settings page puts it back). `/ql ah test` says what the client offers.
+- **A warning for quests above your route level.** While a quest's offer window is open (QuestLineage's
+  card or the game's window), a red line warns when the quest is more levels above yours than the
+  Route page's "Quests up to n levels above yours" allows, e.g. "Level 14: 5 levels above yours (your
+  route setting allows 3)". You can still take it; a switch on the Route page turns it off.
 - `/ql here` prints where you stand (map and coordinates); `/ql actions` explains the quest item and target panel.
 
 ### Fixes
+- **No more empty rows in the quest list.** An objective the game sends without text is named from
+  the database, with its counter. A quest with nothing to count shows its objective sentence. Every
+  row also gets a line with where to go next (who to turn in to, or the objectives' zone) and the
+  straight-line distance.
+- **A clearer quest item and target panel.** A "QUEST TOOLS" header holds the quest's title.
+  - Item rows show the icon with its count and cooldown, the item's name, "Click to use", how many
+    are in your bags, and the bound key.
+  - Creature rows show the face, the name, what it is for ("Kill", "Drops Boar Ribs" …), its level
+    and zone, and the counter with a thin bar. No row is left without text any more.
+  - A creature the database lists under two ids (names differing only by spaces or case) gets one
+    row, not two identical ones.
+- **The quest list as cards.** Each quest is a soft card with an edge in its colour: green when
+  ready, the accent for a route stop, otherwise its difficulty. Each objective is its own line with a
+  ring or a filled disc, its counter on the right and a thin bar. A pin marks the where-to-go line,
+  and the quest's overall progress runs along the card's bottom edge.
+- **A way back when you clicked a quest by mistake.** A click on a quest points the arrow at it;
+  the current quest window now shows a chip on its top line for that: "× Back to route" while a route
+  runs (you are off route), "× Release arrow" without one. It does what a right-click on the arrow
+  does, and is worded so it is never taken for the abandon cross.
+- **The Quests tab's tick boxes while a route runs.** A box ticked during a route looked like a route
+  stop but did nothing, and could not be undone there. Now the boxes show the route itself: a click
+  takes a stop out of the route (the quest stays in your log) or adds a quest to it, and the tooltip
+  says which.
+- **The route's level limit holds for chain follow-ups too.** "The chain continues" judged a
+  follow-up quest with a fixed +3 and offered it for the plan at any level; it now uses the Route
+  page's "Quests up to n levels above yours" and does not offer a quest above it (a note says so).
+- **No more road loops to a nearby stop.** When the nearest road ran away from a stop close by and
+  looped back (open land like the Barrens), the minimap line and the arrow went the long way round.
+  A road more than 1.8 times longer than the straight line (the planner's own cost of walking off the
+  road; stops within 1000 yards) is now skipped and the way goes straight. Without terrain data a
+  straight line is an estimate.
+- **Shift-click on a route quest points the arrow again.** On the current quest window's Route
+  filter, Shift-click made the quest the next stop but left the arrow alone while you were off
+  route; now it also points the arrow at it and returns you to the route.
 - **Boats as they run on WoW Forever.** The Menethil boat runs a one-way loop: Menethil Harbor ->
   Southshore -> Auberdine -> Menethil Harbor. Directions no longer send you back the wrong way.
 - **The arrow points at nearby quests again.** Travel directions took over even for quests down

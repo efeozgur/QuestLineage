@@ -79,6 +79,7 @@ LibQuestieDB = {
 	Object = entity({
 		[300] = { name = "Mailbox", spawns = { [14] = { { 53, 40 } } } },
 		[301] = { name = "Crate", spawns = { [14] = { { 50, 40 } } } },
+		[302] = { name = "Copper Vein", spawns = { [14] = { { 40, 30 }, { 45, 35 } }, [215] = { { 50, 50 } } } },
 	}),
 	Item = entity({
 		[500] = { name = "Rusty Sword", questRewards = { 3 } },

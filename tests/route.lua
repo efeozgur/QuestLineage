@@ -43,6 +43,11 @@ SPOTS = { [1] = { { 0.6, 0.5 } }, [2] = { { 0.7, 0.5 } } }
 plan = QL.PlanRoute({ 9, 2, 1 }, QL.TestContext())
 Eq(table.concat(plan.order, ","), "1,2,9", "no location: last")
 Eq(plan.unplaced[1], 9, "listed as unplaced")
+local manual = QL.PlanRoute({ 9, 2, 1 }, QL.TestContext(), true)
+Eq(table.concat(manual.order, ","), "9,2,1", "manual order preserves unplaced stops and does not optimize")
+Eq(manual.unplaced[1], 9, "manual route reports unknown positions")
+Check(manual.spots[2] and manual.spots[3], "known positions match their manual order indices")
+Check(manual.total > 0, "manual order still measures known legs")
 
 -- quality: against the best order found by trying them all (6 stops, 720 orders)
 local function pathLength(order, pts)
