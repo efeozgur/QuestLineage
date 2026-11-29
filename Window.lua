@@ -87,16 +87,23 @@ local function newRow(list, height)
 		local id = r.questId
 		if not id then return end
 		if QL.RouteActive and QL.RouteActive() then
+			QL.Tip():Hide()
 			if QL.RouteStop and QL.RouteStop(id) then
 				QL.RemoveRouteQuest(id)
 			elseif QL.AddRouteQuest then
-				QL.AddRouteQuest(id, QL.RouteToken and QL.RouteToken())
+				-- a dungeon quest: asked first
+				local token = QL.RouteToken and QL.RouteToken()
+				QL.AskDungeonQuests({ id }, function(ids)
+					if ids[1] then QL.AddRouteQuest(id, token) end
+					if QL.RenderWindow then QL.RenderWindow(false) end
+				end)
+				return
 			end
-			QL.Tip():Hide()
 			if QL.RenderWindow then QL.RenderWindow(false) end
 			return
 		end
-		QL.RouteSelect(id, not QL.RouteSelected(id))
+		if QL.RouteSelected(id) then QL.RouteSelect(id, false); return end
+		QL.AskDungeonQuests({ id }, function(ids) if ids[1] then QL.RouteSelect(id, true) end end)
 	end)
 	ck:SetScript("OnEnter", function(self)
 		local id = r.questId
@@ -1776,11 +1783,15 @@ local function createWindow()
 				QL.Print(L("No nearby quests with known locations."), "info")
 				return
 			end
-			if qp.filter:GetText() ~= "" then qp.filter:SetText("") end
-			QL.ClearRouteSelection()
-			for _, id in ipairs(ids) do QL.RouteSelect(id, true) end
-			foot.suggestionOrder, foot.suggestionSteps = ids, steps
-			QL.RenderWindow(false)
+			-- dungeon quests in it: asked first
+			QL.AskDungeonQuests(ids, function(kept, skip)
+				if #kept == 0 then return end
+				if qp.filter:GetText() ~= "" then qp.filter:SetText("") end
+				QL.ClearRouteSelection()
+				for _, id in ipairs(kept) do QL.RouteSelect(id, true) end
+				foot.suggestionOrder, foot.suggestionSteps = kept, QL.StepsWithout(steps, skip)
+				QL.RenderWindow(false)
+			end)
 		end)
 		foot.go:SetScript("OnClick", function()
 			-- the suggestion still ticked as it was: follow its steps; otherwise nearest first
@@ -2129,6 +2140,14 @@ local function createWindow()
 		local steps = QL.GuidePlanSteps(plan)
 		local ids, seen = {}, {}
 		for _, s in ipairs(steps) do if not seen[s.id] then seen[s.id] = true; ids[#ids + 1] = s.id end end
+		-- dungeon quests in the plan: asked first, then the plan goes on with what was kept
+		QL.AskDungeonQuests(ids, function(kept, skip)
+			if #kept == 0 then return end
+			adventure.startWith(kept, QL.StepsWithout(steps, skip))
+		end)
+	end)
+	function adventure.startWith(ids, steps)
+		local ctx = QL.Context()
 		local function begin()
 			QL.Set('currentQuest', true)
 			QL.Set('currentLogFilter', 'route')
@@ -2153,7 +2172,7 @@ local function createWindow()
 			adventure.plan = nil
 			f:Hide()
 		end, room and L('Start as a new route') or nil, room and begin or nil)
-	end)
+	end
 	adventure.routes = T.Button(adventure, 150, 26)
 	adventure.routes:SetPoint('LEFT', adventure.start, 'RIGHT', 12, 0)
 	adventure.routes:SetScript('OnClick', function() if QL.ShowRoutesWindow then QL.ShowRoutesWindow() end end)

@@ -561,7 +561,41 @@ local function refreshTarget()
 	end
 	local new = QL.QuestTarget(questId, ctx)
 	if not new then QL.ClearArrow(); return end
+	local oldKind = target and target.kind
 	if not target or new.kind ~= target.kind or new.label ~= target.label then target = new end
+	-- the quest just became ready to hand in and no route leads: a turn-in waits while other work is
+	-- nearer (the route's rule, QL.NextAfterReady); a running route decides on its own
+	if new.kind == "turnin" and oldKind and oldKind ~= "turnin" and QL.DB().turninWaitArrow ~= false
+		and not (QL.RouteActive and QL.RouteActive() and not (QL.RouteOff and QL.RouteOff()))
+		and QL.NextAfterReady then
+		local ok, other, why, d, own = pcall(QL.NextAfterReady, questId, ctx)
+		if ok and other then
+			local waiting = questId
+			QL.lastTurninWait = { from = waiting, to = other, why = why }
+			QL.SetArrowTarget(other, true)
+			-- "while you are here": a card naming the quest to do first; a click goes back to the
+			-- turn-in instead
+			local dist = QL.FormatDistance and QL.FormatDistance(d) or tostring(math.floor(d))
+			local T, C = QL.Theme, QL.Theme.C
+			local text
+			if why == "work" then
+				text = L("Do %s too while you are here (%s away); %s can be handed in after."):format(
+					T.Hex(C.text) .. QL.QuestTitle(other) .. "|r", dist, QL.QuestTitle(waiting))
+			else
+				text = L("%s is handed in nearer (%s): hand it in first."):format(
+					T.Hex(C.text) .. QL.QuestTitle(other) .. "|r", dist)
+			end
+			text = text .. "\n" .. T.Hex(C.dim) .. L("Click: go to the turn-in instead") .. "|r"
+			if QL.DB().toasts ~= false and QL.Toast then
+				pcall(QL.Toast, text, "quest", {
+					head = why == "work" and L("WHILE YOU ARE HERE") or L("NEARER TURN-IN"),
+					onClick = function() QL.lastTurninWait = nil; QL.SetArrowTarget(waiting) end,
+				})
+			else
+				QL.Chat(text)
+			end
+		end
+	end
 end
 
 function QL.SetArrowTarget(id, quiet)

@@ -105,6 +105,46 @@ function QL.RouteStopCost(id, stage, d, ctx)
 	return d * w
 end
 
+-- The arrow without a route: the arrow's quest `id` just became ready to hand in. Where should it go
+-- now? Other logged quests' work counts at its distance, a turn-in that waits (QL.RouteStopCost) at
+-- x the setting while some work is left; with no work left the nearest turn-in. Returns the quest to
+-- go to when it is not `id` (and why: "work" | "turnin", its distance, the turn-in's distance), else
+-- nil. `distOf(qid, ctx)` -> yards or nil (default: straight line from here to the quest's target).
+function QL.NextAfterReady(id, ctx, distOf)
+	ctx = ctx or QL.Context()
+	distOf = distOf or function(q, c)
+		local t = QL.QuestTarget(q, c)
+		local loc = t and QL.Locate and QL.Locate(t)
+		if not loc or loc.otherMap then return nil end
+		return loc.dist
+	end
+	if QL.TurninWait() <= 1 then return nil end
+	local own = distOf(id, ctx)
+	if not own then return nil end
+	local work, workD, turnin, turninD
+	for q in pairs(ctx.log or {}) do
+		if q ~= id then
+			local stage = QL.QuestStage and QL.QuestStage(q, ctx)
+			local d = (stage == "objective" or stage == "turnin") and distOf(q, ctx)
+			if d then
+				if stage == "objective" then
+					if not workD or d < workD then work, workD = q, d end
+				elseif not turninD or d < turninD then
+					turnin, turninD = q, d
+				end
+			end
+		end
+	end
+	-- some work is left: it comes first when it is nearer than this turn-in counts
+	if work then
+		if workD < QL.RouteStopCost(id, "turnin", own, ctx) then return work, "work", workD, own end
+		return nil
+	end
+	-- only turn-ins left: the nearest first
+	if turnin and turninD < own then return turnin, "turnin", turninD, own end
+	return nil
+end
+
 -- Why a quest is in the plan, and what is not known about it: { logged, level, levelKnown, xp, class, chain }.
 local function reasonsFor(id, ctx, classSet)
 	local lv = QL.QuestLevel and QL.QuestLevel(id)
@@ -229,6 +269,10 @@ function QL.BuildGuidePlan(ctx, opts)
 	local chainCache = {}
 	local function cost(p, d)
 		if p.stage ~= "turnin" then return d end
+		-- a turn-in waits only while other work (a stage that is not a turn-in) is left in the plan
+		local work = false
+		for _, q in ipairs(pending) do if not q.taken and q.stage ~= "turnin" then work = true; break end end
+		if not work then return d end
 		local key = p.id
 		if chainCache[key] == nil then chainCache[key] = QL.RouteStopCost(p.id, "turnin", 1, ctx) end
 		return d * chainCache[key]

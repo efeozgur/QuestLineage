@@ -151,13 +151,23 @@ local function twoOpt(seq, start)
 	return seq
 end
 
--- 2-opt when some stops weigh more (turn-ins waiting, QL.RouteStopCost): a leg costs its length times
--- the weight of the stop it leads to, so reversing a stretch changes the legs inside it too; the
--- whole path's cost is compared (routes are short: a dozen stops).
+-- 2-opt when some stops weigh more (turn-ins waiting, QL.RouteStopCost): the leg into a waiting
+-- turn-in costs its length times its weight only while other work (a stop that does not wait) still
+-- comes after it; once nothing else is left it is a plain leg. So handing in last is worth it, and
+-- going back early is not. (Weighting every turn-in leg the same wherever it stood let this pass undo
+-- the nearest-first choice and send you back to hand in first.) The whole path's cost is compared
+-- (routes are short: a dozen stops).
 local function weightedCost(seq, start)
+	local workAfter = {}
+	local work = false
+	for i = #seq, 1, -1 do
+		workAfter[i] = work
+		if (seq[i].weight or 1) == 1 then work = true end
+	end
 	local total, prev = 0, start
-	for _, s in ipairs(seq) do
-		total = total + math.sqrt(d2(prev, s.at)) * (s.weight or 1)
+	for i, s in ipairs(seq) do
+		local w = workAfter[i] and (s.weight or 1) or 1
+		total = total + math.sqrt(d2(prev, s.at)) * w
 		prev = s.at
 	end
 	return total
@@ -242,9 +252,12 @@ function QL.PlanRoute(ids, ctx, fixedOrder)
 		end
 		while #left > 0 do
 			local bi, bp, bc
+			-- a turn-in waits only while other work is left
+			local work = false
+			for _, s in ipairs(left) do if (s.weight or 1) == 1 then work = true; break end end
 			for i, s in ipairs(left) do
 				local p, d = nearestOf(s.pts, cur)
-				local c = math.sqrt(d) * (s.weight or 1)
+				local c = math.sqrt(d) * (work and (s.weight or 1) or 1)
 				if not bc or c < bc then bi, bp, bc = i, p, c end
 			end
 			local s = table.remove(left, bi)
@@ -767,3 +780,56 @@ QL.On("SETTING_CHANGED", function(key)
 	local ok, err = pcall(replan, true, true)
 	if not ok then QL.Debug("route: " .. tostring(err)) end
 end)
+
+-- Dungeon quests going into a route: ask first. QL.RouteDungeonQuests(ids, ctx) lists the ones that
+-- need the dungeon itself (QL.QuestDungeon; a quest ready to hand in is turned in outside, already in
+-- the running route or said yes to this session: not asked again). QL.AskDungeonQuests(ids, onDone)
+-- calls onDone(ids) at once when there are none; else it asks "Add them too" (onDone(ids)) / "Leave
+-- them out" (onDone(ids without them)) / Cancel (nothing).
+local dungeonYes = {}
+function QL.RouteDungeonQuests(ids, ctx)
+	ctx = ctx or QL.Context()
+	local out = {}
+	for _, id in ipairs(ids or {}) do
+		local d = QL.QuestDungeon and QL.QuestDungeon(id)
+		local stage = QL.QuestStage and QL.QuestStage(id, ctx)
+		local inRoute = QL.RouteStop and QL.RouteStop(id)
+		if d and stage and stage ~= "turnin" and not inRoute and not dungeonYes[id] then
+			out[#out + 1] = { id = id, dungeon = d }
+		end
+	end
+	return out
+end
+
+function QL.AskDungeonQuests(ids, onDone)
+	local found = QL.RouteDungeonQuests(ids)
+	if #found == 0 or not (QL.Theme and QL.Theme.Confirm) then onDone(ids); return false end
+	local L = QL.L
+	local lines = {}
+	for i, f in ipairs(found) do
+		if i > 5 then lines[#lines + 1] = L("... and %d more"):format(#found - 5); break end
+		local kind = f.dungeon.kind == "raid" and L("Raid") or (f.dungeon.kind == "battleground" and L("Battleground") or L("Dungeon"))
+		lines[#lines + 1] = "• " .. (QL.QuestTitle(f.id) or ("#" .. f.id)) .. "  |cff9aa3b5(" .. kind .. ": " .. (f.dungeon.name or "?") .. ")|r"
+	end
+	local text = (#found == 1 and L("This quest is done inside a dungeon:") or L("These quests are done inside a dungeon:"))
+		.. "\n" .. table.concat(lines, "\n") .. "\n\n"
+		.. L("A dungeon usually needs a group, and the arrow cannot lead you inside. Add it to the route too?")
+	QL.Theme.Confirm(L("DUNGEON QUEST"), text, L("Add them too"), function()
+		for _, f in ipairs(found) do dungeonYes[f.id] = true end
+		onDone(ids)
+	end, L("Leave them out"), function()
+		local skip, kept = {}, {}
+		for _, f in ipairs(found) do skip[f.id] = true end
+		for _, id in ipairs(ids) do if not skip[id] then kept[#kept + 1] = id end end
+		onDone(kept, skip)
+	end)
+	return true
+end
+
+-- the plan's steps without the quests left out
+function QL.StepsWithout(steps, skip)
+	if not steps or not skip then return steps end
+	local out = {}
+	for _, st in ipairs(steps) do if not skip[st.id] then out[#out + 1] = st end end
+	return out
+end

@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.2.2 (2026-11-29)
+
+### New
+- **Search in the settings.** A box at the top of the settings menu: as you type, every setting,
+  heading and note with your words is listed with its page and group (English or Turkish, capitals
+  and Turkish letters do not matter). A click opens the page, scrolls to the setting and lights it
+  for a moment; Enter goes to the first result, Escape clears the box.
+- **"While you are here": the arrow leaves a turn-in for nearer work too.** Without a route, when the
+  arrow's quest is ready to hand in but another quest's work is nearer (by the turn-in setting), the
+  arrow goes to that work first and a card says so ("Do X too while you are here"); a click on it goes
+  to the turn-in instead. With only turn-ins left it goes to the nearest one. Quests that open the
+  next quest of a chain are handed in on the way, as in routes. (Setting: Route > Planning > The arrow
+  waits with turn-ins too.)
+- **Dungeon quests are asked about before they go into a route.** Ticking one on the Quests tab,
+  adding one to a running route, "Suggest" and My adventure's "Start guide" now say which quests are
+  done inside a dungeon (and which one) and ask: "Add them too", "Leave them out" (the rest goes on)
+  or Cancel. A quest ready to hand in is not asked about (it is turned in outside), nor one you said
+  yes to already this session.
+
+### Fixes
+- **Turn-ins wait again.** With work ahead and a turn-in behind you, a route could still send you
+  back to hand in first and then out again: the step that shortens the route afterwards counted the
+  way to a turn-in as longer wherever it stood, so leaving it for last never paid off, and it undid
+  the "nearby work first" choice. A turn-in now counts as longer only while other work is left after
+  it; handed in last, it is a plain stop (the same in My adventure's plan).
+
 ## 0.2.1 (2026-11-29)
 
 ### New

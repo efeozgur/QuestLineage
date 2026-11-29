@@ -99,6 +99,7 @@ QL.defaults = {
 	questsHideChains = true, -- the main window's Quests tab leaves chain quests to the Chains tab
 	adventureAvailable = true, -- My adventure also plans quests of your zone not taken yet
 	planLevelAbove = 3,  -- route planning: quests at most this many levels above yours (plan and regions)
+	turninWaitArrow = true, -- the arrow alone (no route) also leaves a turn-in for nearer work
 	routeTurninWait = 250, -- a turn-in's way counts this many per cent when ordering a route (100 = by distance alone)
 	levelWarning = true, -- the quest offer window warns when the quest is above planLevelAbove
 	planGrey = false,    -- route planning: also suggest grey (low-level) quests not taken yet

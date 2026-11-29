@@ -192,4 +192,42 @@ Eq(QL.RouteInfo().order[1], 12, "10's objectives done: 12's work comes before go
 Eq(QL.RouteInfo().order[2], 10, "and 10's turn-in after it")
 QL.StopRoute()
 QL.DB().routeTurninWait = nil
+
+-- the turn-in waits until the work ahead is done, also after the 2-opt pass: 10's turn-in 200 yd
+-- behind you, two objectives ahead (12 at 300 yd, 16 at 450 yd). The way that does the work first
+-- and goes back once (300 + 150 + 650) beats going back first and coming out again (200 + 500 + 150)
+-- once the early turn-in is counted x2.5; the 2-opt pass used to undo that and send you back first.
+SPOTS[16] = { objective = at({ 750, 0 }), turnin = at({ 760, 0 }) }
+status[16], LEVEL[16], ctx.log[16] = "active", 10, true
+ctx.complete[10], status[10] = true, "ready"
+local wait = QL.PlanRoute({ 10, 12, 16 }, ctx)
+Eq(table.concat(wait.order, ","), "12,16,10", "the work ahead first, the turn-in once on the way back")
+QL.DB().routeTurninWait = 100
+Eq(QL.PlanRoute({ 10, 12, 16 }, ctx).order[1], 10, "at 100%: the nearer turn-in first")
+QL.DB().routeTurninWait = nil
+-- with nothing else left, a turn-in is just a stop: two turn-ins go nearest first
+ctx.complete[12], status[12] = true, "ready"
+ctx.complete[16], status[16] = true, "ready"
+Eq(table.concat(QL.PlanRoute({ 10, 12, 16 }, ctx).order, ","), "10,12,16", "only turn-ins left: by distance")
+ctx.complete[12], status[12], ctx.complete[16], status[16], ctx.log[16] = nil, "active", nil, nil, nil
+
+-- the arrow alone (no route): its quest is ready; what comes first?
+local D = {}
+local function distOf(q) return D[q] end
+ctx.log[10], ctx.log[12] = true, true
+ctx.complete[10], status[10] = true, "ready"
+D = { [10] = 200, [12] = 300 }
+Eq(QL.NextAfterReady(10, ctx, distOf), 12, "work at 300 yd before a turn-in at 200 yd (x2.5 = 500)")
+D = { [10] = 100, [12] = 300 }
+Eq(QL.NextAfterReady(10, ctx, distOf), nil, "work farther than the turn-in counts: hand in first")
+QL.DB().routeTurninWait = 100
+D = { [10] = 200, [12] = 300 }
+Eq(QL.NextAfterReady(10, ctx, distOf), nil, "at 100%: nothing waits")
+QL.DB().routeTurninWait = nil
+ctx.complete[12], status[12] = true, "ready"
+D = { [10] = 200, [12] = 150 }
+local nx, why = QL.NextAfterReady(10, ctx, distOf)
+Eq(nx, 12, "only turn-ins left: the nearer one first")
+Eq(why, "turnin", "said so")
+ctx.complete[12], status[12], ctx.log[10] = nil, "active", nil
 print("plan: ok")

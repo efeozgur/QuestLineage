@@ -3227,6 +3227,69 @@ do
 	QL.Locate = realLocate
 end
 
+-- the settings search
+do
+	QL.Set("lang", "en")
+	QL.OpenOptions("general")
+	local box = QuestLineageOptionsSearch
+	Check(box, "a search box in the settings")
+	box:SetText("line style")
+	box.scripts.OnTextChanged(box, true)
+	local first = QuestLineageOptionsResult1
+	Check(first and first.shown, "results listed")
+	Check(first.entry and first.entry.page == "route", "the route line style is found on the Route page")
+	Check(first.where.text:find("Route", 1, true), "with its page: " .. tostring(first.where.text))
+	first.scripts.OnClick(first)
+	Eq(QL.DB().optionsPage, "route", "a click opens its page")
+	Eq(box:GetText(), "", "and clears the search")
+	Eq(QuestLineageSettings.shown, true, "the window stays open")
+	-- a note leads to its setting
+	local hits = QL.OptionsSearch("fades after a few seconds")
+	Check(#hits > 0 and hits[1].entry.kind == "setting", "a word from a note finds its setting")
+	-- nothing found
+	box:SetText("zzqqxx")
+	box.scripts.OnTextChanged(box, true)
+	Check(QuestLineageOptionsResult1.shown ~= true, "no results for nonsense")
+	-- Turkish, letters folded
+	QL.Set("lang", "tr")
+	Check(#QL.OptionsSearch("rota cizgisi") > 0, "Turkish words without Turkish letters still match")
+	Check(#QL.OptionsSearch("ROTA ÇİZGİSİ") > 0, "and in capitals")
+	Check(#QL.OptionsSearch("route line") > 0, "English words while in Turkish too")
+	QL.Set("lang", "en")
+	box:SetText("")
+	box.scripts.OnTextChanged(box, true)
+	QuestLineageSettings:Hide()
+end
+
+-- dungeon quests going into a route: asked first
+do
+	local ctx = QL.Context()
+	local found = QL.RouteDungeonQuests({ 25, 3 }, ctx)
+	Eq(#found, 1, "one dungeon quest among them")
+	Eq(found[1] and found[1].id, 25, "the Deadmines one")
+	local got
+	Eq(QL.AskDungeonQuests({ 3 }, function(ids) got = ids end), false, "no dungeon quest: no question")
+	Eq(got and #got, 1, "and it goes on at once")
+	got = nil
+	QL.AskDungeonQuests({ 25, 3 }, function(ids) got = ids end)
+	local dlg = QuestLineageConfirm
+	Check(dlg.shown, "a dungeon quest: asked")
+	Eq(dlg.title.text, "DUNGEON QUEST", "the question's title")
+	Check(dlg.text.text:find("Deadmines", 1, true), "names the dungeon: " .. dlg.text.text)
+	Eq(got, nil, "nothing added before the answer")
+	dlg.alt.scripts.OnClick(dlg.alt)
+	Eq(got and table.concat(got, ","), "3", "Leave them out: the rest only")
+	QL.AskDungeonQuests({ 25, 3 }, function(ids) got = ids end)
+	dlg.no.scripts.OnClick(dlg.no)
+	Eq(got and table.concat(got, ","), "3", "Cancel: nothing happens")
+	got = nil
+	QL.AskDungeonQuests({ 25, 3 }, function(ids) got = ids end)
+	dlg.yes.scripts.OnClick(dlg.yes)
+	Eq(got and table.concat(got, ","), "25,3", "Add them too: all of them")
+	Eq(#QL.RouteDungeonQuests({ 25 }, ctx), 0, "a quest said yes to is not asked again this session")
+	Eq(#QL.StepsWithout({ { id = 25 }, { id = 3 } }, { [25] = true }), 1, "the plan's steps without the left-out quests")
+end
+
 -- on a taxi the arrow fades away and comes back on landing
 do
 	local a = QuestLineageArrow

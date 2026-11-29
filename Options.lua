@@ -26,12 +26,24 @@ local panel, root, category
 local checks = {}
 local arrowUI, plateUI, fontUI, unitUI, barUI, themeUI = {}, {}, {}, {}, {}, {}
 local buildThemeBlock -- forward: the General page's theme group
+local buildSearch
 local gearUI = {} -- the Gear page's buttons (built by buildGearExtras, labelled by refresh)
 local lineUI = {} -- the route line preview and its colour swatch (Route page)
 local buildLinePreview -- forward: the route line preview row
 local tourUI = {} -- the General page's "Start the tour" button
 local buildUnitBlock -- forward: defined with the page builders, used by build()
 local pages, navButtons = {}, {}
+-- the search index: every text, heading and switch drawn on a page, with its page and group
+-- (filled while the pages are built; entryOf[frame] finds a frame's entry)
+local searchIndex, entryOf = {}, {}
+local buildingPage, buildingGroup
+local function indexEntry(e)
+	if not buildingPage then return nil end
+	e.page, e.group = buildingPage, buildingGroup
+	searchIndex[#searchIndex + 1] = e
+	if e.frame then entryOf[e.frame] = e end
+	return e
+end
 local texts = {} -- { fontString, englishText, size, bold } re-labelled on refresh
 
 -- Plain settings: one check with its description. parent = the setting it depends on.
@@ -226,6 +238,8 @@ local ROWS = {
 		label = "Show a zone's progress on entering it", note = "The first time you enter a zone, and again once you have done one of its quests since: how much of it is done, what is left, its map. It fades after a few seconds. The Zone progress button beside the window and the zone tab open it any time." },
 	{ key = "currentPlannerButton", page = "tracking", group = "Current quest window", parent = "currentQuest",
 		label = "Buttons beside the window (Route planner, Zone progress)", note = "Route planner opens My adventure, the plan for the quests around you; Zone progress shows how much of your zone is done. They sit tucked on the side of the window with room and slide out under the mouse." },
+	{ key = "turninWaitArrow", page = "route", group = "Planning",
+		label = "The arrow waits with turn-ins too", note = "Without a route: when the arrow's quest is ready to hand in but another quest's work is nearer (by the turn-in setting above), the arrow goes to that work first; with only turn-ins left, to the nearest one." },
 }
 
 local PAGES = {
@@ -317,6 +331,7 @@ local function text(y, english, size, color, x, bold)
 	fs:SetPoint("RIGHT", root, "RIGHT", -16, 0)
 	if fs.SetWordWrap then fs:SetWordWrap(true) end
 	texts[#texts + 1] = { fs = fs, en = english, size = size, bold = bold }
+	indexEntry({ frame = fs, en = english, y = y, kind = (size or 12) >= 16 and "page" or "note" })
 	return fs
 end
 
@@ -350,8 +365,10 @@ local function groupHeading(y, english)
 		card.edges[i]:SetTexture(T.WHITE)
 	end
 	y = y - 18
+	buildingGroup = english
 	local fs = text(y, english, 10, C.accent, 20, true)
 	fs:SetPoint("RIGHT", root, "LEFT", 300, 0)
+	if entryOf[fs] then entryOf[fs].kind = "group" end
 	local line = root:CreateTexture(nil, "BORDER")
 	line:SetTexture(T.WHITE)
 	line:SetHeight(1)
@@ -394,6 +411,7 @@ local function check(name, x, y, onClick, kind)
 	local T, C = QL.Theme, QL.Theme.C
 	local c = CreateFrame("CheckButton", name, root)
 	c:SetPoint("TOPLEFT", x, y)
+	indexEntry({ frame = c, y = y, kind = "setting" })
 	c:SetSize(CONTENT_W - x - 20, 24)
 	c:SetScript("OnClick", function(self, ...)
 		onClick(self, ...)
@@ -597,6 +615,7 @@ local function refresh()
 	local T, C = QL.Theme, QL.Theme.C
 	QL.SetFont(panel.title, 15)
 	panel.title:SetText(L("Quest Lineage"))
+	if panel.search then panel.search:SetPlaceholder(L("Search settings")) end
 	panel.version:SetText(QL.version or "")
 	if panel.brand then panel.brand:Refresh() end
 	for _, t in ipairs(texts) do
@@ -745,7 +764,11 @@ local function refresh()
 		p.droppers:SetEnabled(on)
 		if p.previewUpdate then p.previewUpdate() end
 	end
-	showPage(db.optionsPage or "general")
+	if panel.searchText and panel.searchText ~= "" and QL.RenderOptionsSearch then
+		QL.RenderOptionsSearch(panel.searchText)
+	else
+		showPage(db.optionsPage or "general")
+	end
 end
 QL.RefreshOptions = refresh
 
@@ -804,6 +827,9 @@ local function buildRows(pageId, y)
 				end
 				list.note = text(y - 2, row.note, 11, QL.Theme.C.muted, x + 4)
 				checks[i] = list
+				local owner = indexEntry({ frame = lbl, en = row.label, y = y, kind = "setting" })
+				for n = 1, #row.choice do if entryOf[list[n]] then entryOf[list[n]].owner = owner end end
+				if entryOf[list.note] then entryOf[list.note].owner = owner end
 				y = y - 48
 			elseif row.slider then
 				local sl = row.slider
@@ -816,6 +842,8 @@ local function buildRows(pageId, y)
 				s.label = lbl
 				s.note = text(y - 56, row.note, 11, QL.Theme.C.muted, x + 4)
 				checks[i] = s
+				local owner = indexEntry({ frame = lbl, en = row.label, y = y, kind = "setting" })
+				if entryOf[s.note] then entryOf[s.note].owner = owner end
 				y = y - 84
 			else
 			local c = check("QuestLineageOption" .. i, x, y, function(self)
@@ -828,6 +856,8 @@ local function buildRows(pageId, y)
 			end)
 			c.note = text(y - 24, row.note, 11, QL.Theme.C.muted, x + 42)
 			checks[i] = c
+			if entryOf[c] then entryOf[c].en = row.label end
+			if entryOf[c.note] then entryOf[c.note].owner = entryOf[c] end
 			y = y - 52
 			end
 		end
@@ -1211,7 +1241,7 @@ local function navButton(i, def)
 	local T, C = QL.Theme, QL.Theme.C
 	local b = CreateFrame("Button", "QuestLineageOptionsPage" .. i, panel)
 	b:SetSize(NAV_W - 16, 30)
-	b:SetPoint("TOPLEFT", 8, -64 - (i - 1) * 34)
+	b:SetPoint("TOPLEFT", 8, -100 - (i - 1) * 34)
 	b.bg = T.Fill(b, { 0, 0, 0, 0 })
 	b.bar = b:CreateTexture(nil, "OVERLAY")
 	b.bar:SetTexture(T.WHITE)
@@ -1320,6 +1350,201 @@ local function buildLauncher()
 	return l
 end
 
+-- Search ------------------------------------------------------------------------------------------
+-- A box over the menu: as you type, the right side lists every setting, heading and note that has
+-- all the words (English or the chosen language; case and Turkish letters folded), with its page and
+-- group. A click opens that page, scrolls to the setting and lights it for a moment.
+local FOLD = { ["İ"] = "i", ["I"] = "i", ["ı"] = "i", ["Ş"] = "s", ["ş"] = "s", ["Ğ"] = "g", ["ğ"] = "g",
+	["Ü"] = "u", ["ü"] = "u", ["Ö"] = "o", ["ö"] = "o", ["Ç"] = "c", ["ç"] = "c" }
+local function fold(t)
+	t = tostring(t or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+	for k, v in pairs(FOLD) do t = t:gsub(k, v) end
+	return t:lower()
+end
+QL.OptionsFold = fold
+
+local function entryText(e)
+	local shown
+	if e.frame then
+		-- a switch's label is its own font string; anything else is the text itself
+		local fs = e.frame
+		local lf = e.kind == "setting" and labelOf(e.frame)
+		if type(lf) == "table" then fs = lf end
+		if type(fs) == "table" and type(fs.GetText) == "function" then
+			local ok, v = pcall(fs.GetText, fs)
+			if ok and type(v) == "string" and v ~= "" then shown = v end
+		end
+	end
+	return shown or (e.en and L(e.en)) or ""
+end
+
+local RANK = { setting = 1, group = 2, note = 3, page = 4 }
+local function pageTitle(id)
+	for _, def in ipairs(PAGES) do if def.id == id then return L(def.title) end end
+	return id
+end
+
+-- the matching entries: one per setting (a note or a radio counts for its setting), best first
+function QL.OptionsSearch(query)
+	local words = {}
+	for w in fold(query):gmatch("%S+") do words[#words + 1] = w end
+	if #words == 0 then return {} end
+	local hits, seen = {}, {}
+	for _, e in ipairs(searchIndex) do
+		local hay = fold(entryText(e) .. " " .. (e.en or ""))
+		local ok = true
+		for _, w in ipairs(words) do if not hay:find(w, 1, true) then ok = false; break end end
+		if ok then
+			local target = e.owner or e
+			if not seen[target] then
+				seen[target] = true
+				hits[#hits + 1] = { entry = target, via = e ~= target and e or nil, order = #hits }
+			end
+		end
+	end
+	table.sort(hits, function(a, b)
+		local ra, rb = RANK[a.entry.kind] or 5, RANK[b.entry.kind] or 5
+		if ra ~= rb then return ra < rb end
+		return a.order < b.order
+	end)
+	return hits
+end
+
+local highlight
+-- open the entry's page, scroll to it and light it for a moment
+local function goTo(e)
+	local db = QL.DB()
+	panel.searchText = ""
+	if panel.search then panel.search:SetText(""); panel.search:ClearFocus() end
+	db.optionsPage = e.page
+	showPage(e.page)
+	local page, scroll = pages[e.page], panel.scroll
+	local off
+	local ok, pt, ft = pcall(function() return page:GetTop(), e.frame:GetTop() end)
+	if ok and type(pt) == "number" and type(ft) == "number" then off = pt - ft - 30 end
+	off = off or (-(e.y or 0) - 30)
+	pcall(scroll.SetVerticalScroll, scroll, math.max(0, off))
+	if highlight and e.frame then
+		highlight:ClearAllPoints()
+		highlight:SetPoint("TOPLEFT", e.frame, "TOPLEFT", -6, 4)
+		highlight:SetPoint("RIGHT", page, "RIGHT", -12, 0)
+		highlight:SetHeight(e.kind == "note" and 40 or 30)
+		highlight.life = 1.6
+		highlight:SetAlpha(1)
+		highlight:Show()
+	end
+	panel.lastJump = e
+end
+
+function QL.RenderOptionsSearch(query)
+	local sp = pages.search
+	if not sp then return end
+	local T, C = QL.Theme, QL.Theme.C
+	local hits = QL.OptionsSearch(query)
+	for pid, page in pairs(pages) do page:SetShown(pid == "search") end
+	for _, b in ipairs(navButtons) do
+		b.active = false
+		T.Color(b.bg, { 0, 0, 0, 0 }); b.bar:SetShown(false); b.label:SetTextColor(unpack(C.muted))
+	end
+	panel.shownPage = "search"
+	sp.title:SetText(L("Search"))
+	sp.sub:SetText(#hits == 0 and L("Nothing found for \"%s\"."):format(query) or L("%d found · click one to go there"):format(#hits))
+	local y = -66
+	sp.rows = sp.rows or {}
+	for i = 1, math.max(#hits, #sp.rows) do
+		local r = sp.rows[i]
+		local h = hits[i]
+		if h and i <= 40 then
+			if not r then
+				r = CreateFrame("Button", "QuestLineageOptionsResult" .. i, sp)
+				r:SetSize(CONTENT_W - 32, 44)
+				r.bg = T.Fill(r, { 0, 0, 0, 0 })
+				r.name = T.Text(r, 12, C.text, nil, true)
+				r.name:SetPoint("TOPLEFT", 12, -7); r.name:SetPoint("RIGHT", -12, 0)
+				r.name:SetJustifyH("LEFT")
+				if r.name.SetWordWrap then r.name:SetWordWrap(false) end
+				r.where = T.Text(r, 10, C.muted)
+				r.where:SetPoint("TOPLEFT", r.name, "BOTTOMLEFT", 0, -4); r.where:SetPoint("RIGHT", -12, 0)
+				r.where:SetJustifyH("LEFT")
+				if r.where.SetWordWrap then r.where:SetWordWrap(false) end
+				r:SetScript("OnEnter", function(self) T.Color(self.bg, C.rowHover) end)
+				r:SetScript("OnLeave", function(self) T.Color(self.bg, { 0, 0, 0, 0 }) end)
+				r:SetScript("OnClick", function(self) if self.entry then goTo(self.entry) end end)
+				sp.rows[i] = r
+			end
+			local e = h.entry
+			local name = entryText(e)
+			if e.kind == "note" or e.kind == "page" then
+				name = e.group and L(e.group) or pageTitle(e.page)
+			end
+			local where = pageTitle(e.page) .. (e.group and e.kind ~= "group" and ("  ›  " .. L(e.group)) or "")
+			local via = h.via and h.via.kind == "note" and entryText(h.via) or (e.kind == "note" and entryText(e))
+			if via and via ~= "" then where = where .. "  ·  " .. via end
+			r.name:SetText(name)
+			r.where:SetText(where)
+			r.entry = e
+			r:ClearAllPoints()
+			r:SetPoint("TOPLEFT", 16, y)
+			r:Show()
+			y = y - 48
+		elseif r then
+			r:Hide(); r.entry = nil
+		end
+	end
+	sp.hits = hits
+	sp.contentHeight = -y + 20
+	sp:SetHeight(sp.contentHeight)
+	panel.scroll:SetVerticalScroll(0)
+	panel.scroll:SetContentHeight(sp.contentHeight)
+end
+
+buildSearch = function(nav, scroll)
+	local T, C = QL.Theme, QL.Theme.C
+	-- the results page
+	local sp = CreateFrame("Frame", nil, scroll.child)
+	sp:SetPoint("TOPLEFT")
+	sp:SetWidth(CONTENT_W)
+	sp:SetHeight(1)
+	sp.title = T.Text(sp, 16, C.text, nil, true)
+	sp.title:SetPoint("TOPLEFT", 16, -14)
+	sp.sub = T.Text(sp, 11, C.muted)
+	sp.sub:SetPoint("TOPLEFT", 16, -36)
+	sp:Hide()
+	pages.search = sp
+	-- the light over the setting a result leads to
+	highlight = CreateFrame("Frame", nil, scroll.child)
+	highlight:SetFrameLevel((scroll.child:GetFrameLevel() or 1) + 30)
+	highlight.fill = T.Fill(highlight, { C.accent[1], C.accent[2], C.accent[3], 0.16 })
+	T.Border(highlight, { C.accent[1], C.accent[2], C.accent[3], 0.8 })
+	highlight:SetScript("OnUpdate", function(self, elapsed)
+		self.life = (self.life or 0) - (elapsed or 0)
+		if self.life <= 0 then self:Hide(); return end
+		self:SetAlpha(math.min(1, self.life / 0.6))
+	end)
+	highlight:Hide()
+	panel.highlight = highlight
+	-- the box
+	local box = T.Input(nav, NAV_W - 20, 26)
+	box:SetPoint("TOPLEFT", 10, -62)
+	if box.SetMaxLetters then box:SetMaxLetters(40) end
+	box:SetScript("OnTextChanged", function(self)
+		local t = self:GetText() or ""
+		self.hint:SetShown(t == "")
+		panel.searchText = t
+		if t == "" then showPage(QL.DB().optionsPage or "general") else QL.RenderOptionsSearch(t) end
+	end)
+	box:SetScript("OnEscapePressed", function(self)
+		if (self:GetText() or "") ~= "" then self:SetText("") else self:ClearFocus() end
+	end)
+	box:SetScript("OnEnterPressed", function(self)
+		local first = pages.search.hits and pages.search.hits[1]
+		if first then goTo(first.entry) end
+		self:ClearFocus()
+	end)
+	panel.search = box
+	_G.QuestLineageOptionsSearch = box
+end
+
 local function build()
 	local T, C = QL.Theme, QL.Theme.C
 	buildWindow()
@@ -1362,6 +1587,7 @@ local function build()
 		page:SetWidth(CONTENT_W)
 		page:SetHeight(1)
 		root = page
+		buildingPage, buildingGroup = def.id, nil
 		text(-14, def.title, 16, C.text, 16, true)
 		text(-36, def.hint, 11, C.muted, 16)
 		local y = -66
@@ -1398,7 +1624,9 @@ local function build()
 		page:Hide()
 		pages[def.id] = page
 	end
+	buildingPage, buildingGroup = nil, nil
 	scroll.child:SetWidth(CONTENT_W)
+	buildSearch(nav, scroll)
 
 	panel:SetScript("OnShow", function()
 		refresh()
@@ -1406,6 +1634,8 @@ local function build()
 	end)
 	panel:SetScript("OnHide", function()
 		if QL.ArrowPreview then QL.ArrowPreview(false) end
+		if panel.search and (panel.search:GetText() or "") ~= "" then panel.search:SetText("") end
+		panel.searchText = ""
 	end)
 
 	-- the game's options keep only a launcher page
