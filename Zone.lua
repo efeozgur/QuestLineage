@@ -392,6 +392,63 @@ function QL.ZoneOverview(ctx)
 	return list
 end
 
+-- One zone's progress for the zone progress window (ZoneProgress.lua): counted exactly like
+-- QL.ZoneOverview (the same quests, the same statuses), so the window and the Zones tab agree.
+-- { area, name, minLevel, maxLevel, total, done, active, available, later, percent, xp, xpMissing,
+--   remaining = { {id, status, level} } (ready, in the log, available, later; each by level),
+--   finished = { {id, level} } (by level) }. xp: quest XP at your level of what you can do now.
+local progressCache = setmetatable({}, { __mode = "k" })
+local PROGRESS_ORDER = { ready = 1, active = 2, available = 3, toolow = 4, locked = 5 }
+
+function QL.ZoneProgress(area, ctx)
+	if not area or not QL.index or not QL.index.byZone then return nil end
+	ctx = ctx or QL.Context()
+	local byCtx = progressCache[ctx]
+	if not byCtx then byCtx = {}; progressCache[ctx] = byCtx end
+	if byCtx[area] then return byCtx[area] end
+	local z = { area = area, name = zoneName(area), total = 0, done = 0, active = 0, available = 0, later = 0,
+		xp = 0, xpMissing = 0, remaining = {}, finished = {} }
+	local seen = {}
+	for _, id in ipairs(QL.index.byZone[area] or {}) do
+		if not seen[id] then
+			seen[id] = true
+			local s = QL.NodeStatus(id, ctx)
+			if s ~= "other" and s ~= "closed" then
+				z.total = z.total + 1
+				local level = QL.QuestLevel(id)
+				if s == "done" then
+					z.done = z.done + 1
+					z.finished[#z.finished + 1] = { id = id, level = level }
+				else
+					if s == "active" or s == "ready" then z.active = z.active + 1
+					elseif s == "available" then z.available = z.available + 1
+					else z.later = z.later + 1 end
+					z.remaining[#z.remaining + 1] = { id = id, status = s, level = level }
+					if s == "active" or s == "ready" or s == "available" then
+						local xp = QL.QuestXPAt and QL.QuestXPAt(id, ctx.level)
+						if type(xp) == "number" and xp > 0 then z.xp = z.xp + xp else z.xpMissing = z.xpMissing + 1 end
+					end
+				end
+			end
+		end
+	end
+	if z.total == 0 then byCtx[area] = false; return nil end
+	z.percent = math.floor(z.done / z.total * 100 + 0.5)
+	z.minLevel, z.maxLevel = QL.ZoneLevels(area, ctx)
+	table.sort(z.remaining, function(a, b)
+		local oa, ob = PROGRESS_ORDER[a.status] or 9, PROGRESS_ORDER[b.status] or 9
+		if oa ~= ob then return oa < ob end
+		if (a.level or 0) ~= (b.level or 0) then return (a.level or 0) < (b.level or 0) end
+		return a.id < b.id
+	end)
+	table.sort(z.finished, function(a, b)
+		if (a.level or 0) ~= (b.level or 0) then return (a.level or 0) < (b.level or 0) end
+		return a.id < b.id
+	end)
+	byCtx[area] = z
+	return z
+end
+
 local ROW_ORDER = { ready = 1, active = 2, available = 3, toolow = 4, locked = 5, done = 6, closed = 7, other = 8 }
 
 function QL.ZoneQuestRows(area, ctx)

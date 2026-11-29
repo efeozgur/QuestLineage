@@ -222,6 +222,10 @@ local ROWS = {
 		slider = { min = 50, max = 200, step = 10, text = "Line thickness: %d%%" }, note = "Lines, dots and arrows grow or shrink together." },
 	{ key = "routeLinePreview", page = "route", group = "Route line",
 		build = function(y, x, i) return buildLinePreview(y, x, i) end },
+	{ key = "zoneProgressAuto", page = "tracking", group = "Current quest window",
+		label = "Show a zone's progress on entering it", note = "The first time you enter a zone, and again once you have done one of its quests since: how much of it is done, what is left, its map. It fades after a few seconds. The Zone progress button beside the window and the zone tab open it any time." },
+	{ key = "currentPlannerButton", page = "tracking", group = "Current quest window", parent = "currentQuest",
+		label = "Buttons beside the window (Route planner, Zone progress)", note = "Route planner opens My adventure, the plan for the quests around you; Zone progress shows how much of your zone is done. They sit tucked on the side of the window with room and slide out under the mouse." },
 }
 
 local PAGES = {

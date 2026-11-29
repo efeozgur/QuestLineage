@@ -115,9 +115,12 @@ local function call(obj, method, ...)
 	return nil
 end
 
-function QL.ZoneMap.New(parent)
+-- opts.compact: the map alone (no heading, no state switches), filling its parent (the zone progress
+-- window); it does not become QL.zoneMapWidget (that one is the Zones tab's).
+function QL.ZoneMap.New(parent, opts)
 	local T, C = QL.Theme, QL.Theme.C
 	local self = setmetatable({ tiles = {}, pins = {}, legend = {} }, Map)
+	self.compact = opts and opts.compact or nil
 	local f = CreateFrame("Frame", nil, parent)
 	f:SetAllPoints(parent)
 	f:SetFrameLevel((parent:GetFrameLevel() or 1) + 20)
@@ -248,7 +251,12 @@ function QL.ZoneMap.New(parent)
 	self.foot = T.Text(foot, 11, C.dim)
 	self.foot:SetPoint("RIGHT", foot, "RIGHT", -16, 0)
 	self.foot:SetJustifyH("RIGHT")
-	QL.zoneMapWidget = self
+	if self.compact then
+		head:Hide()
+		foot:Hide()
+	else
+		QL.zoneMapWidget = self
+	end
 
 	local clock = 0
 	f:SetScript("OnUpdate", function(_, elapsed)
@@ -563,13 +571,14 @@ function Map:Fit(uiMap)
 	local fw, fh = f:GetWidth() or 0, f:GetHeight() or 0
 	if fw <= 0 then fw = 620 end
 	if fh <= 0 then fh = 680 end
-	local availW, availH = fw - 48, fh - 76 - 34 - 40
+	local top = self.compact and 0 or (76 + 20)
+	local availW, availH = fw - (self.compact and 0 or 48), fh - (self.compact and 0 or (76 + 34 + 40))
 	local w = math.max(120, availW)
 	local h = w / aspect
 	if h > availH then h = math.max(80, availH); w = h * aspect end
 	self.box:SetSize(w, h)
 	self.box:ClearAllPoints()
-	self.box:SetPoint("TOP", f, "TOP", 0, -76 - 20 - math.max(0, (availH - h) / 2))
+	self.box:SetPoint("TOP", f, "TOP", 0, -top - math.max(0, (availH - h) / 2))
 	self.w, self.h = w, h
 	local hasArt = uiMap and self:DrawArt(uiMap, w, h) or false
 	self:Grid(not hasArt, w, h)
@@ -741,13 +750,19 @@ end
 local world = { pins = {}, spots = nil }
 QL.worldPins = world -- for tests
 
--- the zone whose pins go on the world map: the one open on the Zones tab
+-- the zone whose pins go on the world map: the one "Open on the world map" was used for last (the
+-- zone progress window's button too), else the one open on the Zones tab; picking another zone on
+-- the Zones tab hands it back (QL.ClearWorldPinZone)
+local shownZone
+function QL.ClearWorldPinZone() shownZone = nil end
 local function pickedZone()
 	local db = QL.DB()
 	if db.worldMapPins == false then return nil end
+	if shownZone then return shownZone end
 	if type(db.zonesArea) ~= "number" then return nil end
 	return db.zonesArea
 end
+QL.WorldPinZone = pickedZone
 
 function QL.WorldPinSpots(mapID, area)
 	area = area or pickedZone()
@@ -946,6 +961,8 @@ end
 function QL.OpenZoneOnWorldMap(area)
 	local uiMap = QL.AreaUiMap(area)
 	if not uiMap or not WorldMapFrame then return false end
+	-- its pins go on the map with it
+	shownZone = area
 	if InCombatLockdown and InCombatLockdown() and not WorldMapFrame:IsShown() then
 		QL.Print(L("The world map cannot be opened in combat."), "warn")
 		return false

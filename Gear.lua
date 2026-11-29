@@ -766,3 +766,6 @@ end
 function QL.ToggleGearWindow()
 	if win and win:IsShown() then win:Hide() else QL.ShowGearWindow() end
 end
+
+-- the language changed: the open gear window in it
+QL.On("SETTING_CHANGED", function(key) if key == "lang" and QL.RefreshGearWindow then pcall(QL.RefreshGearWindow) end end)

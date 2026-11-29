@@ -579,3 +579,6 @@ function QL.TrainerDebug()
 		QL.Chat(L("Class trainer read at level %d; it listed skills up to level %d; %d not learned."):format(data.readAt or 0, data.maxLevel or 0, #data.list))
 	end
 end
+
+-- the language changed: the open trainer window in it
+QL.On("SETTING_CHANGED", function(key) if key == "lang" and QL.RefreshTrainerWindow then pcall(QL.RefreshTrainerWindow) end end)

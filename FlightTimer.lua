@@ -68,7 +68,8 @@ local function build()
 	if frame or not (CreateFrame and UIParent and QL.Theme) then return end
 	local T, C = QL.Theme, QL.Theme.C
 	frame = CreateFrame('Frame', 'QuestLineageFlightTimer', UIParent)
-	frame:SetSize(240, 74)
+	-- a slim strip: the flight icon, where you are going, the time left; progress as a thin line under it
+	frame:SetSize(230, 30)
 	local p = QL.DB().flightTimerPosition
 	if type(p) == 'table' and p[1] then frame:SetPoint(p[1], UIParent, p[2], p[3], p[4])
 	else frame:SetPoint('TOP', UIParent, 'TOP', 0, -150) end
@@ -80,11 +81,31 @@ local function build()
 		local a, _, b, x, y = self:GetPoint(1)
 		QL.DB().flightTimerPosition = { a, b, x, y }
 	end)
-	T.Fill(frame, C.canvas); T.Border(frame, C.line)
-	frame.title = T.Text(frame, 13, C.text, nil, true); frame.title:SetPoint('TOPLEFT', 12, -10)
-	frame.time = T.Text(frame, 15, C.text, nil, true); frame.time:SetPoint('TOPRIGHT', -12, -9)
-	frame.detail = T.Text(frame, 10, C.muted); frame.detail:SetPoint('TOPLEFT', 12, -32)
-	frame.bar = T.Bar(frame, 5); frame.bar:SetPoint('BOTTOMLEFT', 12, 11); frame.bar:SetPoint('BOTTOMRIGHT', -12, 11)
+	T.Fill(frame, { C.canvas[1], C.canvas[2], C.canvas[3], 0.92 }); T.Border(frame, C.line)
+	frame.icon = frame:CreateTexture(nil, 'ARTWORK')
+	if frame.icon then
+		frame.icon:SetSize(18, 18)
+		frame.icon:SetPoint('LEFT', 7, 1)
+		frame.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+		frame.icon:SetTexture(QL.TripIcon and QL.TripIcon('fly') or 'Interface\\Icons\\Ability_Mount_Wyvern_01')
+	end
+	frame.time = T.Text(frame, 13, C.text, nil, true); frame.time:SetPoint('RIGHT', -9, 1)
+	frame.time:SetJustifyH('RIGHT')
+	frame.title = T.Text(frame, 12, C.text, nil, true)
+	frame.title:SetPoint('LEFT', 32, 1); frame.title:SetPoint('RIGHT', frame.time, 'LEFT', -8, 0)
+	frame.title:SetJustifyH('LEFT'); frame.title:SetWordWrap(false)
+	frame.bar = T.Bar(frame, 2); frame.bar:SetPoint('BOTTOMLEFT', 1, 1); frame.bar:SetPoint('BOTTOMRIGHT', -1, 1)
+	-- what the time rests on, on hover (the strip has no room for it)
+	frame:SetScript('OnEnter', function(self)
+		if not QL.Tip then return end
+		local tip = QL.Tip()
+		tip:SetOwner(self, 'ANCHOR_BOTTOM')
+		tip:AddLine(self.title:GetText() or translate('Flight'), 1, 1, 1)
+		if self.detailText then tip:AddLine(self.detailText, 0.7, 0.7, 0.7, true) end
+		tip:AddLine(translate('Drag to move'), 0.5, 0.5, 0.5)
+		tip:Show()
+	end)
+	frame:SetScript('OnLeave', function() if QL.Tip then QL.Tip():Hide() end end)
 	frame:Hide()
 end
 
@@ -93,12 +114,15 @@ local function showState(s)
 	if not frame then return end
 	frame.title:SetText(s.destination or translate('Flight'))
 	if s.estimate then
-		frame.time:SetText(('%02d:%02d'):format(math.floor(s.remaining / 60), s.remaining % 60))
-		frame.detail:SetText(s.waiting and translate('Awaiting arrival') or translate('Estimated time remaining'))
+		-- "~" while the time comes from the data (an estimate); none once you flew this leg yourself
+		local mark = s.source == 'measured' and '' or '~'
+		frame.time:SetText(('%s%d:%02d'):format(mark, math.floor(s.remaining / 60), s.remaining % 60))
+		frame.detailText = s.waiting and translate('Awaiting arrival')
+			or (s.source == 'measured' and translate('Time you flew this leg in before') or translate('Estimated time remaining'))
 		frame.bar:SetValue(s.progress)
 	else
 		frame.time:SetText('--:--')
-		frame.detail:SetText(translate('Flight time unavailable'))
+		frame.detailText = translate('Flight time unavailable')
 		frame.bar:SetValue(0)
 	end
 	frame:Show()

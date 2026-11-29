@@ -400,8 +400,25 @@ local function spotOfTarget(t, spot)
 	return false
 end
 
+-- On a taxi the arrow steps aside (the flight timer shows the way) and comes back on landing. Faded,
+-- not hidden: its OnUpdate keeps running and notices the landing.
+local function onTaxi()
+	local f = rawget(_G, "UnitOnTaxi")
+	if type(f) ~= "function" then return false end
+	local ok, v = pcall(f, "player")
+	return ok and v == true
+end
+
 function QL.UpdateArrow()
 	if not frame then return end
+	local taxi = onTaxi()
+	if taxi ~= (frame.onTaxi == true) then
+		frame.onTaxi = taxi
+		frame:SetAlpha(taxi and 0 or 1)
+		frame:EnableMouse(not taxi)
+		if taxi then QL.Tip():Hide() end
+	end
+	if taxi then return end
 	if not target then
 		if preview then drawPreview() end
 		return

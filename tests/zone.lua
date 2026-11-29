@@ -98,4 +98,29 @@ Check(n >= 8, "counted from its quests: " .. tostring(n))
 Eq(QL.ZoneLevels(99999, QL.TestContext()), nil, "no band for a zone without quests")
 Eq(QL.ZoneLevels(nil, QL.TestContext()), nil, "no band without a zone")
 
+-- a zone's progress (the zone progress window): the same counts as the Zones tab's
+do
+	local ctx = QL.TestContext({ level = 10, done = { [1] = true, [2] = true }, log = { [3] = true } })
+	local z = QL.ZoneProgress(14, ctx)
+	Check(z and z.total > 0, "the fixture zone has quests")
+	local o
+	for _, e in ipairs(QL.ZoneOverview(ctx)) do if e.area == 14 then o = e end end
+	Check(o, "and is in the overview")
+	Eq(z.total, o.total, "the same total as the Zones tab")
+	Eq(z.done, o.done, "the same done count")
+	Eq(z.active, o.active, "the same in-log count")
+	Eq(z.available, o.available, "the same to-take count")
+	Eq(z.later, o.later, "the same later count")
+	Eq(#z.finished, z.done, "every done quest listed")
+	Eq(#z.remaining, z.total - z.done, "every other one listed as remaining")
+	Eq(z.percent, math.floor(z.done / z.total * 100 + 0.5), "the share in per cent")
+	local order = { ready = 1, active = 2, available = 3, toolow = 4, locked = 5 }
+	for i = 2, #z.remaining do
+		Check((order[z.remaining[i - 1].status] or 9) <= (order[z.remaining[i].status] or 9), "remaining: in the log first, then to take, then later")
+	end
+	Check(z.xp >= 0 and z.xpMissing >= 0, "XP still to take is counted")
+	Eq(QL.ZoneProgress(99999, ctx), nil, "no progress for a zone without quests")
+	Check(QL.ZoneProgress(14, ctx) == z, "cached per quest-log state")
+end
+
 print("zone (classes): ok")

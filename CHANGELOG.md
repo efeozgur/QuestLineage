@@ -1,5 +1,49 @@
 # Changelog
 
+## 0.2.1 (2026-11-29)
+
+### New
+- **Zone progress.** How much of a zone you have done, in a window of its own: a large ring with the
+  share and the count, tiles (done, in your log, to take now, later), the quest XP still to take there
+  (at your level, an estimate), the remaining quests (a click points the arrow) and the done ones
+  (folded), and on the right the zone's map with your quests' pins. It opens by itself the first time
+  you enter a zone, and again once you have done one of its quests since (it fades after a few
+  seconds; the mouse holds it). The Zone progress button beside the current quest window, a click on
+  its zone tab and `/ql zone` (`/ql bolge`) open it any time. (Setting: Quest tracking > Show a zone's
+  progress on entering it.)
+- **Two buttons beside the current quest window: Route planner and Zone progress.** My adventure was
+  only a click away through the minimap button, which many never notice. Two named tabs now wait
+  tucked into the window's side (the side with room: right while the window stands on the left of the
+  screen, left otherwise), one under the other and the same width, only their tips showing ("Route",
+  "Progress"). The mouse slides one out in full ("Route planner", "Zone progress") with its tooltip
+  under it; a click opens My adventure or the zone progress window, a second click closes it. They
+  replace the small zone icon on the QUESTS header. (Setting: Quest tracking > Buttons beside the
+  window.)
+
+### Changes
+- **The arrow steps aside during a flight** (the flight timer shows the way) and comes back on landing.
+- **A slimmer flight timer.** One thin strip: the flight icon, where you are going and the time left
+  ("~0:12"; the "~" means an estimate from the data and goes once you have flown that leg yourself),
+  with the progress as a thin line along its bottom. What the time rests on is in its tooltip.
+- **QuestLineage's windows by default.** On a new install the game's own quest tracker is hidden
+  (as before) and so is the game's quest window at quest givers: QuestLineage's current quest window
+  and quest card take their place. Both can be turned back on in the settings (Quest tracking), and
+  the tour's "On your screen" step asks about them. Settings you changed yourself are kept.
+
+### Fixes
+- **`/ql here` shows where you stand again.** It always answered that your position was not known
+  (a Lua expression kept only the map of the three values it needs).
+- **`/ql line`** tells why the route line shows on the maps, or not: the setting, what each map
+  draws, the line style, whether there is a route or an arrow target and its first stop, what the
+  minimap drew last and the last drawing error.
+- **"Open on the world map" brings the quests along.** From the zone progress window the world map
+  opened at the zone but without its quests' pins (they only followed the zone picked on the Zones
+  tab). The zone the button was used for now gets its pins; picking a zone on the Zones tab takes
+  over again.
+- **Open windows follow a language switch.** The zone progress, gear, My routes and class trainer
+  windows and the auction house panel stayed in the old language until they were opened again; they
+  now change at once.
+
 ## 0.2.0 (2026-11-29)
 
 ### New

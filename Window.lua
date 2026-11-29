@@ -653,6 +653,7 @@ local function renderZones()
 	-- the world map shows the picked zone's pins: redraw them when another zone is picked
 	if win.worldArea ~= area then
 		win.worldArea = area
+		if QL.ClearWorldPinZone then QL.ClearWorldPinZone() end
 		if QL.RefreshWorldPins then pcall(QL.RefreshWorldPins) end
 	end
 end

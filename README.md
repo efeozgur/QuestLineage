@@ -27,7 +27,7 @@ by tr0tsky and is distributed under the MIT license; see `LICENSE-Mapzeroth.txt`
 |---|---|
 | First start | A short tour: a few choices (language, colours, the way on the maps, the parts on your screen), then every window lit and explained beside it. `/ql tour` starts it again. |
 | Main window (`/ql`) | Lists on the left: **My adventure**, **Quests** (what you can do now, most XP first), **Chains** (chains of your zone), **Class** (your class quests), **Zones** (every zone with quests for you, by level band, with the zone's map and quest pins) and **Search** (quests and creatures). Filters and XP · Level · Near sorting. Picking a quest opens its family tree and a detail panel: the quest giver in 3D, objective, **how to get there**, story, tasks with portraits and item icons, rewards and the quests before and after it. |
-| My adventure | A plan for the quests around you in steps: pick up, do, turn in, nearest first, nearby work before going back to hand in (chain turn-ins never wait). Move or remove stops, include quests not taken yet, see the regions that suit your class, and where the plan leaves you (level and XP, an estimate). Start it as a guide and the arrow leads stop by stop. |
+| My adventure | A plan for the quests around you in steps: pick up, do, turn in, nearest first, nearby work before going back to hand in (chain turn-ins never wait). Move or remove stops, include quests not taken yet, see the regions that suit your class, and where the plan leaves you (level and XP, an estimate). Start it as a guide and the arrow leads stop by stop. Opens from the Route planner button beside the current quest window. |
 | Routes | Tick quests and build a route, or start one from My adventure. Up to ten routes: a new one never drops the running one, it waits under **My routes**. Pointing the arrow elsewhere keeps the route ("Back to route"). Draw your own routes and detours on the world map (Shift+click). |
 | On the maps | The way to your quest on the world map and the minimap: line on both maps, on one of them, icons only, or nothing; five line styles (glowing, thin, dashed, dotted, arrows), the theme's colours or your own, any thickness, with a live preview. Objective areas of your quests, a zone's quest pins, the way back to your corpse. Roads from Mapzeroth: the arrow and the line follow them, and walk straight where the road would loop away. |
 | Getting there | When a quest is in another zone or on another continent, the quickest way as a timeline: ride, flight paths you know, zeppelins, boats, the Deeprun Tram and your hearthstone. Click a step and the arrow points there. |
@@ -37,6 +37,7 @@ by tr0tsky and is distributed under the MIT license; see `LICENSE-Mapzeroth.txt`
 | Quest items and targets | A small panel for the current quest: buttons for the items it has you use, and the creatures it still needs with what they drop (pictures, a 3D face in the tooltip); click to target. Both can be bound to keys. Item tooltips name the quests that need an item; bag slots holding quest items get a mark. |
 | Gear | `/ql gear`: every slot against your level, quest rewards that beat what you wear (only what your class uses), and at the auction house a **For you** panel that scans for upgrades with their price against your budget (it never buys). |
 | Level up | After a level up, a card names the skills your class trainer now has, with the cost; `/ql trainer` lists them all. |
+| Zone progress | How much of a zone you have done: a ring with the share, the remaining and the done quests, the XP still to take, the zone's map with your quests. Opens on a first visit (and after progress), or from the Zone progress button beside the current quest window. |
 | Gathering | With Mining or Herbalism, the spots around you where ore veins and herbs can appear, on both maps, coloured by what they do for your skill. |
 | Nameplates | A quest badge and counter beside every creature an unfinished objective needs (droppers included). |
 | "Where?" bar | Repair, inn, flight master, trainers, food, mail and more: one click points the arrow at the nearest and marks it on the world map. |
@@ -57,6 +58,7 @@ by tr0tsky and is distributed under the MIT license; see `LICENSE-Mapzeroth.txt`
 /ql ah [scan|test]  gear upgrades at the auction house (open it first)
 /ql trainer         the skills your class trainer has for you
 /ql maden | ot      ore veins / herbs the database knows
+/ql zone            how much of your zone you have done               (/ql bolge)
 /ql tour            the first-run tour again                          (/ql tur)
 /ql lang en|tr      interface language (tr needs WoWTR)
 /ql here            where you stand (map and coordinates)

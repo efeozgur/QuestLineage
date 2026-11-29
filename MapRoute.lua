@@ -972,3 +972,38 @@ QL.Event("PLAYER_LOGIN", function()
 		QL.DrawMinimapRoute()
 	end)
 end)
+
+-- /ql line: why the way is (not) drawn: the setting, what each map draws, what there is to draw,
+-- what the minimap drew last and the last error the drawing caught.
+function QL.RouteLineDebug()
+	local chat = QL.Chat or print
+	local db = QL.DB()
+	local style, w = QL.RouteLineLook()
+	chat(("setting routeShow = %s · world map: %s · minimap: %s · style %s at %d%% · colour %s"):format(
+		tostring(db.routeShow), tostring(QL.RouteDisplay("world")), tostring(QL.RouteDisplay("minimap")),
+		style, math.floor(w * 100 + 0.5), tostring(db.routeLineColorMode or "theme")))
+	local stops, info = QL.MapRouteStops()
+	chat(("route running: %s · arrow target: %s · stops to draw: %d"):format(
+		tostring(QL.RouteActive and QL.RouteActive() or false), tostring(QL.ArrowTarget and QL.ArrowTarget() ~= nil), #stops))
+	local s1 = stops[1]
+	local map, px, py = QL.PlayerPosition()
+	if s1 and s1.spot then
+		local x, y
+		if map then x, y = QL.ProjectToMap(s1.spot.map, s1.spot.x, s1.spot.y, map) end
+		chat(("first stop: map %s at %.3f, %.3f · on your map (%s): %s"):format(tostring(s1.spot.map), s1.spot.x or 0, s1.spot.y or 0,
+			tostring(map), x and ("%.3f, %.3f"):format(x, y) or "not projected"))
+	end
+	local half = Minimap and Minimap.GetWidth and ((Minimap:GetWidth() or 140) / 2) or 70
+	local mm = QL.MinimapRoutePoints(half)
+	local d = QL.minimapRouteDrawn
+	chat(("minimap: layer %s · points %s · last drawn: %s legs, %s badges"):format(
+		tostring(mmr.frame ~= nil), mm and tostring(#mm) or "none",
+		d and tostring(d.legs) or "-", d and tostring(d.badges) or "-"))
+	chat(("world map: layer %s · open %s"):format(tostring(overlay ~= nil),
+		tostring(WorldMapFrame and WorldMapFrame.IsShown and WorldMapFrame:IsShown() or false)))
+	local last
+	for _, e in ipairs(QL.errors or {}) do
+		if type(e) == "string" and (e:find("route", 1, true) or e:find("MapRoute", 1, true)) then last = e end
+	end
+	chat("last route error: " .. (last or "none"))
+end

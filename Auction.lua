@@ -746,3 +746,6 @@ function QL.AuctionDebug()
 	end
 	if scan then QL.Chat(("scanning (%s): step %d, waiting %s, %d read, no filter %s"):format(scan.mode, scan.page, tostring(scan.waiting), #scan.entries, tostring(scan.noFilter))) end
 end
+
+-- the language changed: the open panel in it
+QL.On("SETTING_CHANGED", function(key) if key == "lang" and QL.RefreshAuctionPanel then pcall(QL.RefreshAuctionPanel) end end)

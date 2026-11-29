@@ -45,7 +45,9 @@ QL.defaults = {
 	quickBarAlpha = 88,   -- its background opacity in percent (20-100)
 	quickBarTips = true,
 	quickBarMap = true,
-	nearbyOffers = true, -- a card when quests for your level (the route's planning rules) are near and not taken yet   -- a "Where?" click marks the place (and the others nearby) on the world map  -- the tip with the nearest places while hovering an icon
+	nearbyOffers = true,
+	zoneProgressAuto = true,
+	currentPlannerButton = true, -- a "Route planner" button beside the current quest window -- the zone progress window opens on a first visit, and once a quest there is done since -- a card when quests for your level (the route's planning rules) are near and not taken yet   -- a "Where?" click marks the place (and the others nearby) on the world map  -- the tip with the nearest places while hovering an icon
 	quickBarTipCount = 3, -- how many places the tip lists (1-5)
 	quickBarCycle = 10,   -- seconds in which a repeated click moves to the next nearest (3-30)
 	quickBar = true,      -- the "Where?" quick bar under the arrow
@@ -111,7 +113,7 @@ QL.defaults = {
 	questActions = true,  -- the current quest's item buttons and creatures to target
 	questCard = true,     -- QuestLineage's quest card when an NPC offers a quest
 	questCardStory = false, -- its story section open
-	hideGameQuestFrame = false, -- the game's quest window kept out of sight while the card shows
+	hideGameQuestFrame = true, -- the game's quest window kept out of sight while the card shows (QuestLineage's windows by default)
 	openOnAccept = false, -- the main window opens on a quest you accept
 	acceptedCurrent = true, -- a quest you accept becomes the current quest (the arrow turns to it)
 	voiceAutoplay = false, -- the quest card starts WoWTR Voices' Turkish reading by itself
@@ -262,6 +264,8 @@ function QL.Command(msg)
 		if QL.PlateDebug then QL.PlateDebug() end
 	elseif cmd == "travel" or cmd == "yol" then
 		if QL.TripDebug then QL.TripDebug(rest) else QL.Chat(L("The arrow is not loaded: quit the game fully and start it again (new files need a restart).")) end
+	elseif cmd == "line" or cmd == "cizgi" or cmd == "çizgi" then
+		if QL.RouteLineDebug then QL.RouteLineDebug() end
 	elseif cmd == "road" then
 		if QL.RoadDebug then QL.RoadDebug() end
 	elseif cmd == "actions" or cmd == "eylem" then
@@ -277,6 +281,8 @@ function QL.Command(msg)
 		elseif rest == "test" then QL.AuctionDebug()
 		elseif rest == "scan" or rest == "tara" then QL.StartAuctionScan()
 		else QL.ShowAuctionPanel(); QL.AuctionDebug() end
+	elseif cmd == "zone" or cmd == "bolge" or cmd == "bölge" then
+		if QL.ToggleZoneProgress then QL.ToggleZoneProgress() else QL.Chat(L("The arrow is not loaded: quit the game fully and start it again (new files need a restart).")) end
 	elseif cmd == "tour" or cmd == "tur" then
 		if QL.StartTour then QL.StartTour() else QL.Chat(L("The arrow is not loaded: quit the game fully and start it again (new files need a restart).")) end
 	elseif cmd == "routes" or cmd == "rotalar" then
@@ -285,7 +291,8 @@ function QL.Command(msg)
 		if rest == "test" and QL.GearWindowTest then QL.GearWindowTest()
 		elseif QL.ShowGearWindow then QL.ShowGearWindow() else QL.Chat(L("The arrow is not loaded: quit the game fully and start it again (new files need a restart).")) end
 	elseif cmd == "here" or cmd == "burasi" then
-		local map, x, y = QL.PlayerPosition and QL.PlayerPosition()
+		local map, x, y
+		if QL.PlayerPosition then map, x, y = QL.PlayerPosition() end
 		if map and x then
 			QL.Chat(("map = %d (%s), x = %.3f, y = %.3f"):format(map, tostring(QL.MapName and QL.MapName(map) or "?"), x, y))
 		else
@@ -308,6 +315,8 @@ function QL.Command(msg)
 		QL.Chat("/ql actions  " .. L("why the quest item and target panel shows what it shows"))
 		QL.Chat("/ql maden | ot  " .. L("check which ore veins / herbs the database knows, and how many in your zone"))
 		QL.Chat("/ql trainer  " .. L("the skills your class trainer has for you, as read at its window"))
+		QL.Chat("/ql line  " .. L("why the route line shows on the maps, or not"))
+		QL.Chat("/ql zone  " .. L("how much of your zone you have done"))
 		QL.Chat("/ql tour  " .. L("a short tour of QuestLineage"))
 		QL.Chat("/ql routes  " .. L("your routes: the running one and up to 9 waiting"))
 		QL.Chat("/ql gear  " .. L("your gear against your level, and quest rewards that replace it"))

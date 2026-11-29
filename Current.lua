@@ -149,6 +149,8 @@ local function savePoint()
 		local point, _, relPoint, x, y = frame:GetPoint(1)
 		QL.DB().currentPoint = { point, relPoint, x, y }
 	end
+	-- the side tabs (Route planner, Zone progress) go to the side with room
+	if QL.PlaceSideTabs then pcall(QL.PlaceSideTabs) end
 end
 
 local function newRow()
@@ -571,6 +573,79 @@ local function build()
 		QL.Tip():Hide()
 	end)
 	frame.gear = gear
+	-- Side tabs: named buttons tucked into the window's outer side (the side with room), one under the
+	-- other. Only a tip shows (icon + short name); the mouse slides one out in full. Each slides inside
+	-- a clipping strip that starts at the window's edge, so the tucked part is cut off, never drawn over
+	-- the window (frame levels alone let its border show on the quest list). QL.PlaceSideTabs picks the
+	-- side; the slide runs in each tab's OnUpdate; tooltips open under the tab.
+	local function sideTab(name, icon, short, full, tipText, onClick)
+		local clip = CreateFrame("Frame", nil, frame)
+		clip:SetSize(160, 30)
+		if clip.SetClipsChildren then pcall(clip.SetClipsChildren, clip, true) end
+		local b = CreateFrame("Button", name, clip)
+		b:SetSize(160, 30)
+		b.clip, b.shortKey, b.fullKey = clip, short, full
+		b.bg = T.Fill(b, { C.card[1], C.card[2], C.card[3], 0.97 })
+		T.Border(b, { C.accent[1], C.accent[2], C.accent[3], 0.7 })
+		b.stripe = b:CreateTexture(nil, "ARTWORK")
+		b.stripe:SetTexture(T.WHITE)
+		b.stripe:SetWidth(3)
+		T.Gradient(b.stripe, "VERTICAL", C.accent2, C.accent)
+		b.icon = b:CreateTexture(nil, "ARTWORK")
+		b.icon:SetTexture("Interface\\AddOns\\QuestLineage\\Media\\" .. icon)
+		b.icon:SetSize(16, 16)
+		b.icon:SetVertexColor(C.accent[1], C.accent[2], C.accent[3], 1)
+		-- the full name (out) and the short one (tucked), cross-faded
+		b.text = T.Text(b, 12, C.text, nil, true)
+		b.short = T.Text(b, 12, C.text, nil, true)
+		b.open = 0      -- 0 tucked .. 1 out
+		b.goal = 0
+		b:SetScript("OnClick", function() QL.Tip():Hide(); onClick() end)
+		b:SetScript("OnEnter", function(self)
+			self.goal = 1
+			T.Color(self.bg, { C.accent[1], C.accent[2], C.accent[3], 0.28 })
+			-- under the tab, so it never covers it
+			local tip = QL.Tip()
+			tip:SetOwner(self, "ANCHOR_BOTTOM")
+			tip:AddLine(L(full), 1, 1, 1)
+			tip:AddLine(L(tipText), 0.7, 0.7, 0.7, true)
+			tip:Show()
+		end)
+		b:SetScript("OnLeave", function(self)
+			self.goal = 0
+			T.Color(self.bg, { C.card[1], C.card[2], C.card[3], 0.97 })
+			QL.Tip():Hide()
+		end)
+		b:SetScript("OnUpdate", function(self, elapsed)
+			if self.open == self.goal then return end
+			local step = (elapsed or 0) / 0.22
+			if self.goal > self.open then self.open = math.min(self.goal, self.open + step) else self.open = math.max(self.goal, self.open - step) end
+			if QL.SlideSideTab then QL.SlideSideTab(self) end
+		end)
+		b:RegisterForDrag("LeftButton")
+		b:SetScript("OnDragStart", function() startMove() end)
+		b:SetScript("OnDragStop", function() frame:StopMovingOrSizing(); savePoint() end)
+		return b
+	end
+	local planner = sideTab("QuestLineagePlannerButton", "nav_chains", "Route", "Route planner",
+		"My adventure: a plan for the quests around you, in steps (pick up, do, turn in). Start it as a guide and the arrow leads stop by stop.",
+		function()
+			local w = rawget(_G, "QuestLineageFrame")
+			if w and w:IsShown() and QL.DB().page == "adventure" then w:Hide(); return end
+			if QL.OpenPlan then QL.OpenPlan() end
+		end)
+	local progress = sideTab("QuestLineageProgressButton", "nav_zones", "Progress", "Zone progress",
+		"How much of this zone you have done: the remaining quests, the done ones, its map.",
+		function() if QL.ToggleZoneProgress then QL.ToggleZoneProgress() end end)
+	frame.sideTabs = { planner, progress }
+	-- they go and come with the window
+	frame:HookScript("OnShow", function() if QL.PlaceSideTabs then pcall(QL.PlaceSideTabs) end end)
+	frame:HookScript("OnHide", function()
+		for _, t in ipairs(frame.sideTabs) do t:Hide(); t.clip:Hide() end
+	end)
+	frame.plannerClip = planner.clip
+	frame.progressTab = progress
+	frame.planner = planner
 	-- the EN | TR tab sits just left of the gear on the same edge
 	if frame.logHead and frame.logHead.lang then
 		frame.logHead.lang:ClearAllPoints()
@@ -1710,8 +1785,13 @@ function QL.BuildZoneTab()
 	tab:SetPoint("BOTTOMLEFT", frame, "TOPLEFT", 0, -1)
 	tab:EnableMouse(true)
 	tab:RegisterForDrag("LeftButton")
-	tab:SetScript("OnDragStart", function() startMove() end)
+	tab:SetScript("OnDragStart", function(self) self.dragged = true; startMove() end)
 	tab:SetScript("OnDragStop", function() frame:StopMovingOrSizing(); savePoint() end)
+	-- a click (not a drag) opens this zone's progress
+	tab:SetScript("OnMouseUp", function(self, button)
+		if self.dragged then self.dragged = nil; return end
+		if button == "LeftButton" and QL.ToggleZoneProgress then QL.ToggleZoneProgress() end
+	end)
 	T.Fill(tab, { QL.Theme.PanelA(0.94) })
 	T.Border(tab, C.line)
 	tab.pin = tab:CreateTexture(nil, "ARTWORK")
@@ -1801,8 +1881,92 @@ end
 local refreshCurrentInner = QL.RefreshCurrent
 function QL.RefreshCurrent(flashes)
 	refreshCurrentInner(flashes)
-	if frame then pcall(QL.RefreshZoneTab) end
+	if frame then pcall(QL.RefreshZoneTab); pcall(QL.PlaceSideTabs) end
 end
+
+-- The side tabs (Route planner, Zone progress): tucked behind the window's right edge while the window
+-- stands on the left half of the screen, behind its left edge otherwise, one under the other from the
+-- window's top (folding keeps them put). Tucked, only a tip shows (icon + short name); out, the whole tab.
+local PEEK_PAD = 10
+local TAB_STEP = 36
+local function easeOut(t) return 1 - (1 - t) ^ 3 end
+
+function QL.SlideSideTab(b)
+	if not b or not b.full then return end
+	local k = easeOut(b.open or 0)
+	-- the part out of the window: from the tip's width to the whole tab
+	local out = b.peek + (b.full - b.peek) * k
+	b:ClearAllPoints()
+	-- the strip starts at the window's edge: what slides past it (into the window) is cut off
+	if b.side == "left" then
+		b:SetPoint("TOPRIGHT", b.clip, "TOPRIGHT", b.full - out, 0)
+	else
+		b:SetPoint("TOPLEFT", b.clip, "TOPLEFT", out - b.full, 0)
+	end
+	b.text:SetAlpha(k)
+	b.short:SetAlpha(1 - k)
+end
+
+function QL.SlidePlannerButton() if frame and frame.planner then QL.SlideSideTab(frame.planner) end end
+
+-- full and peek are shared by every tab (the widest one's), so the tabs line up
+local function placeTab(b, i, left, full, peek)
+	b.side = left and "left" or "right"
+	b.full, b.peek = full, peek
+	b:SetWidth(b.full)
+	local clip = b.clip
+	local y = -8 - (i - 1) * TAB_STEP
+	clip:SetSize(b.full, 30)
+	clip:ClearAllPoints()
+	if left then clip:SetPoint("TOPRIGHT", frame, "TOPLEFT", 0, y) else clip:SetPoint("TOPLEFT", frame, "TOPRIGHT", 0, y) end
+	clip:Show()
+	-- everything sits at the tab's outer edge, so the tip shows the icon and the short name
+	b.icon:ClearAllPoints(); b.text:ClearAllPoints(); b.short:ClearAllPoints(); b.stripe:ClearAllPoints()
+	if left then
+		b.stripe:SetPoint("TOPLEFT"); b.stripe:SetPoint("BOTTOMLEFT")
+		b.icon:SetPoint("LEFT", b, "LEFT", PEEK_PAD, 0)
+		b.text:SetPoint("LEFT", b.icon, "RIGHT", 8, 0)
+		b.short:SetPoint("LEFT", b.icon, "RIGHT", 6, 0)
+	else
+		b.stripe:SetPoint("TOPRIGHT"); b.stripe:SetPoint("BOTTOMRIGHT")
+		b.icon:SetPoint("RIGHT", b, "RIGHT", -PEEK_PAD, 0)
+		b.text:SetPoint("RIGHT", b.icon, "LEFT", -8, 0)
+		b.short:SetPoint("RIGHT", b.icon, "LEFT", -6, 0)
+	end
+	QL.SlideSideTab(b)
+	b:Show()
+end
+
+function QL.PlaceSideTabs()
+	local tabs = frame and frame.sideTabs
+	if not tabs then return end
+	if QL.DB().currentPlannerButton == false or not frame:IsShown() then
+		for _, b in ipairs(tabs) do b:Hide(); b.clip:Hide() end
+		return
+	end
+	local cx = frame.GetCenter and frame:GetCenter()
+	local sw = UIParent and UIParent.GetWidth and UIParent:GetWidth()
+	local left = type(cx) == "number" and type(sw) == "number" and (cx * (frame:GetEffectiveScale() or 1)) > (sw * (UIParent:GetEffectiveScale() or 1)) / 2
+	-- sizes: the whole tab and the tip that shows (icon + short name), the widest of the tabs
+	local fullText, shortText = 0, 0
+	for _, b in ipairs(tabs) do
+		b.text:SetText(L(b.fullKey))
+		b.short:SetText(L(b.shortKey))
+		fullText = math.max(fullText, b.text:GetStringWidth() or 90)
+		shortText = math.max(shortText, b.short:GetStringWidth() or 34)
+	end
+	local full = PEEK_PAD + 16 + 8 + fullText + PEEK_PAD + 4
+	local peek = PEEK_PAD + 16 + 6 + shortText + PEEK_PAD
+	for i, b in ipairs(tabs) do placeTab(b, i, left, full, peek) end
+end
+QL.PlacePlannerButton = QL.PlaceSideTabs
+
+for _, ev in ipairs({ "UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED" }) do
+	QL.Event(ev, function() if QL.PlaceSideTabs then pcall(QL.PlaceSideTabs) end end)
+end
+QL.On("SETTING_CHANGED", function(key)
+	if key == "currentPlannerButton" or key == "lang" then pcall(QL.PlaceSideTabs) end
+end)
 
 -- How far a logged quest is: { done, total (objectives), fraction, percent } from its objective
 -- rows; a counter counts by its units (3 of 5 ribs = 3/5), one without a counter as 0 or 1. A
@@ -2188,3 +2352,6 @@ function QL.ShowRoutesWindow()
 end
 
 QL.On("ROUTE_CHANGED", function() if routesWin and routesWin:IsShown() then pcall(QL.RefreshRoutesWindow) end end)
+
+-- the language changed: My routes in it
+QL.On("SETTING_CHANGED", function(key) if key == "lang" and QL.RefreshRoutesWindow then pcall(QL.RefreshRoutesWindow) end end)

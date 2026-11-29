@@ -147,7 +147,7 @@ Settings = { RegisterCanvasLayoutCategory = function() return { GetID = function
 -- Load ------------------------------------------------------------------------------
 QuestLineageDB = nil
 local QL = {}
-for _, file in ipairs({ "Core.lua", "Locale.lua", "Data.lua", "Zone.lua", "State.lua", "Chain.lua", "Details.lua", "Nav.lua", "Theme.lua", "Brand.lua", "Tree.lua", "Inspector.lua", "ZoneMap.lua", "Window.lua", "Arrow.lua", "Route.lua", "Plan.lua", "MapRoute.lua", "Services.lua", "Travel.lua", "QuickBar.lua", "Toast.lua", "Current.lua", "QuestActions.lua", "Plates.lua", "QuestAreas.lua", "Corpse.lua", "Paths.lua", "Nearby.lua", "Trainer.lua", "Gather.lua", "Gear.lua", "Auction.lua", "QuestCard.lua", "MinimapButton.lua", "Hooks.lua", "Items.lua", "Options.lua", "Tour.lua" }) do
+for _, file in ipairs({ "Core.lua", "Locale.lua", "Data.lua", "Zone.lua", "State.lua", "Chain.lua", "Details.lua", "Nav.lua", "Theme.lua", "Brand.lua", "Tree.lua", "Inspector.lua", "ZoneMap.lua", "Window.lua", "Arrow.lua", "Route.lua", "Plan.lua", "MapRoute.lua", "Services.lua", "Travel.lua", "QuickBar.lua", "Toast.lua", "Current.lua", "ZoneProgress.lua", "QuestActions.lua", "Plates.lua", "QuestAreas.lua", "Corpse.lua", "Paths.lua", "Nearby.lua", "Trainer.lua", "Gather.lua", "Gear.lua", "Auction.lua", "QuestCard.lua", "MinimapButton.lua", "Hooks.lua", "Items.lua", "Options.lua", "Tour.lua" }) do
 	assert(loadfile(file))("QuestLineage", QL)
 end
 for _, fn in ipairs(QL.events.PLAYER_LOGIN) do fn("PLAYER_LOGIN") end
@@ -742,7 +742,7 @@ local shownTiles = 0
 for _, t in ipairs(qc.tiles) do if t.shown then shownTiles = shownTiles + 1 end end
 Eq(shownTiles, 3, "one reward and two choices")
 Check(qc.sections.rewards.body.text:find("Choose one of 2", 1, true), "choices explained: " .. qc.sections.rewards.body.text)
-Eq(QuestFrame.alpha, nil, "the game's window untouched by default")
+Eq(QuestFrame.alpha, 0, "the game's window kept out of sight by default (QuestLineage's card instead)")
 -- the speaker: hidden without WoWTR Voices
 Eq(qc.speaker.shown, false, "no speaker without WoWTR Voices")
 local played = {}
@@ -1528,6 +1528,8 @@ for _, style in ipairs(QL.ROUTE_LINE_STYLES) do
 end
 QL.Set("routeLineStyle", "glow")
 Eq(#QL.errors, 0, "the world map draws every line style without errors: " .. table.concat(QL.errors, " | "))
+QL.Command("line")
+Eq(#QL.errors, 0, "/ql line explains the route line without errors: " .. table.concat(QL.errors, " | "))
 QL.Set("routeShow", "icons")
 QL.RefreshMapRoute()
 local iconBadges = 0
@@ -3223,6 +3225,176 @@ do
 	dist[B] = 60
 	Eq(QL.SteadyLocate(t).point, B, "a clearly nearer spot does")
 	QL.Locate = realLocate
+end
+
+-- on a taxi the arrow fades away and comes back on landing
+do
+	local a = QuestLineageArrow
+	local saved = rawget(_G, "UnitOnTaxi")
+	UnitOnTaxi = function() return true end
+	QL.UpdateArrow()
+	Eq(a.alpha, 0, "the arrow steps aside during a flight")
+	UnitOnTaxi = function() return false end
+	QL.UpdateArrow()
+	Eq(a.alpha, 1, "and is back after landing")
+	UnitOnTaxi = saved
+end
+
+-- the Route planner button beside the current quest window
+do
+	local cur = QuestLineageCurrent
+	local b = QuestLineagePlannerButton
+	Check(b, "a Route planner button")
+	QL.Set("lang", "en")
+	cur:Show()
+	local realCenter, realW = cur.GetCenter, UIParent.GetWidth
+	UIParent.GetWidth = function() return 1600 end
+	cur.GetCenter = function() return 300, 500 end
+	QL.PlacePlannerButton()
+	Eq(b.shown, true, "shown with the window")
+	Eq(b.text.text, "Route planner", "named")
+	Eq(b.side, "right", "the window on the left half: the button on its right")
+	-- tucked behind the window: only its tip shows ("Route"); the mouse slides it out in full
+	Check(b.peek < b.full, "only a tip of it shows while tucked")
+	Eq(b.short.text, "Route", "the tip says Route")
+	Eq(b.open, 0, "tucked at first")
+	Eq(b.text.alpha, 0, "the full name hidden while tucked")
+	b.scripts.OnEnter(b)
+	Eq(QL.Tip().anchor, "ANCHOR_BOTTOM", "its tooltip opens under it, not over it")
+	Eq(b:GetParent(), cur.plannerClip, "it slides inside a clipping strip at the window's edge")
+	b.scripts.OnUpdate(b, 0.1)
+	Check(b.open > 0 and b.open < 1, "sliding out")
+	b.scripts.OnUpdate(b, 0.3)
+	Eq(b.open, 1, "out")
+	Eq(b.text.alpha, 1, "the full name shows")
+	Eq(b.short.alpha, 0, "the tip's word faded")
+	b.scripts.OnLeave(b)
+	b.scripts.OnUpdate(b, 0.5)
+	Eq(b.open, 0, "tucked again when the mouse leaves")
+	cur.GetCenter = function() return 1300, 500 end
+	QL.PlacePlannerButton()
+	Eq(b.side, "left", "on the right half: on its left")
+	cur:Hide()
+	Eq(b.shown, false, "hidden with the window")
+	cur:Show()
+	Eq(b.shown, true, "back with it")
+	-- a click opens My adventure, another closes it
+	local w = QuestLineageFrame
+	if w then w:Hide() end
+	b.scripts.OnClick(b)
+	Eq(QL.DB().page, "adventure", "opens My adventure")
+	Eq(QuestLineageFrame.shown, true, "in the main window")
+	b.scripts.OnClick(b)
+	Eq(QuestLineageFrame.shown, false, "a second click closes it")
+	-- the setting and the language
+	QL.Set("currentPlannerButton", false)
+	Eq(b.shown, false, "the setting hides it")
+	QL.Set("currentPlannerButton", true)
+	QL.Set("lang", "tr")
+	Eq(b.text.text, "Rota planlayıcı", "Turkish after a language switch")
+	QL.Set("lang", "en")
+	cur.GetCenter, UIParent.GetWidth = realCenter, realW
+end
+
+-- the zone progress window: by hand, and by itself on a first visit
+do
+	local before = #QL.errors
+	local realZone = QL.PlayerZone
+	QL.PlayerZone = function() return 14 end
+	QuestLineageDB.zoneSeen = nil
+	QL.Command("zone")
+	local w = QL.zoneProgressWindow
+	Check(w and w.shown, "/ql zone opens the zone progress window")
+	Check(QL.zoneProgressShown and QL.zoneProgressShown.total > 0, "with the zone's counts")
+	Check(w.map and w.map.frame, "and the zone's map")
+	Check((w.pct.text or "") ~= "", "the share in the ring")
+	-- a remaining quest's row points the arrow
+	local row
+	for _, r in ipairs(w.rows) do if r.shown and not r.isDone then row = r; break end end
+	if row then
+		row.scripts.OnClick(row, "LeftButton")
+		Eq(QL.ArrowQuest(), row.questId, "a click points the arrow at a remaining quest")
+	end
+	-- the done list folds and unfolds
+	local doneHead
+	for _, h in ipairs(w.heads) do if h.shown and h.text.text:find("DONE", 1, true) then doneHead = h end end
+	Check(doneHead, "a done section")
+	doneHead.scripts.OnClick(doneHead)
+	QL.Command("zone") -- closes
+	Eq(w.shown, false, "a second /ql zone closes it")
+	-- by itself: the first visit shows it, the same zone again does not
+	QuestLineageDB.zoneSeen = nil
+	Eq(QL.CheckZoneProgress(14), true, "a first visit shows it")
+	Eq(w.auto, true, "as an auto window")
+	w:Hide()
+	Eq(QL.CheckZoneProgress(14), false, "the same zone again: not again")
+	QL.ZoneProgressSeen(14, -1) -- as if fewer were done then
+	Eq(QL.CheckZoneProgress(14), true, "a quest done there since: shown again")
+	-- it fades after a while, the mouse holds it
+	w.scripts.OnUpdate(w, 20)
+	Eq(w.shown, false, "faded out")
+	QL.DB().zoneProgressAuto = false
+	QL.ZoneProgressSeen(14, -1)
+	Eq(QL.CheckZoneProgress(14), false, "the setting turns it off")
+	QL.DB().zoneProgressAuto = nil
+	-- the Zone progress tab beside the current window (no more button on the QUESTS header)
+	do
+	local cur = QuestLineageCurrent
+	Eq(cur.logHead.zone, nil, "the QUESTS header has no zone button any more")
+	local pt = QuestLineageProgressButton
+	Check(pt, "a Zone progress tab")
+	cur:Show()
+	QL.Set("lang", "en")
+	QL.PlaceSideTabs()
+	Eq(pt.short.text, "Progress", "its tip says Progress")
+	Eq(pt.text.text, "Zone progress", "its full name")
+	Eq(pt.side, QuestLineagePlannerButton.side, "on the same side as the Route planner")
+	Eq(QuestLineagePlannerButton.clip.point[5] - pt.clip.point[5], 36, "right under the Route planner")
+	Eq(pt.full, QuestLineagePlannerButton.full, "both tabs as wide out")
+	Eq(pt.peek, QuestLineagePlannerButton.peek, "and as wide tucked")
+	pt.scripts.OnEnter(pt)
+	Eq(QL.Tip().anchor, "ANCHOR_BOTTOM", "its tooltip opens under it")
+	pt.scripts.OnUpdate(pt, 0.5)
+	Eq(pt.open, 1, "slides out on hover")
+	pt.scripts.OnLeave(pt)
+	pt.scripts.OnUpdate(pt, 0.5)
+	Eq(pt.open, 0, "and back")
+	w:Hide()
+	pt.scripts.OnClick(pt)
+	Eq(w.shown, true, "a click opens the zone progress window")
+	pt.scripts.OnClick(pt)
+	Eq(w.shown, false, "a second click closes it")
+	QL.Set("currentPlannerButton", false)
+	Eq(pt.shown, false, "the setting hides it too")
+	QL.Set("currentPlannerButton", true)
+	QL.Set("lang", "tr")
+	Eq(pt.short.text, "İlerleme", "Turkish tip")
+	QL.Set("lang", "en")
+	end
+	-- "Open on the world map": the zone's quests come with it, even with no zone picked on the Zones tab
+	local savedArea = QL.DB().zonesArea
+	QL.DB().zonesArea = nil
+	if QL.ClearWorldPinZone then QL.ClearWorldPinZone() end
+	Eq(QL.WorldPinZone(), nil, "no zone picked: no pins on the world map")
+	QL.ShowZoneProgress(14, false)
+	w.worldBtn.scripts.OnClick(w.worldBtn)
+	Eq(QL.WorldPinZone(), 14, "the zone progress window's button puts its zone's quests on the world map")
+	QL.DB().zonesArea = 5
+	QL.ClearWorldPinZone()
+	Eq(QL.WorldPinZone(), 5, "picking a zone on the Zones tab takes over again")
+	QL.DB().zonesArea = savedArea
+	w:Hide()
+	-- the language switch rewrites the open window
+	QL.Set("lang", "en")
+	QL.ShowZoneProgress(14, false)
+	Eq(w.kicker.text, "ZONE PROGRESS", "in English")
+	QL.Set("lang", "tr")
+	Eq(w.kicker.text, "BÖLGE İLERLEMESİ", "switching to Turkish rewrites it at once")
+	QL.Set("lang", "en")
+	Eq(w.kicker.text, "ZONE PROGRESS", "and back")
+	w:Hide()
+	QL.PlayerZone = realZone
+	Eq(#QL.errors, before, "the zone progress window without errors: " .. table.concat(QL.errors, " | "))
 end
 
 -- the first-run tour: a setup, then every window explained

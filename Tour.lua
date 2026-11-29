@@ -111,7 +111,7 @@ QL.TOUR_STEPS = {
 		text = "It points at the quest you picked, along the roads, and counts the yards. Right-click it to stop it; drag it anywhere.",
 		target = function() return frameNamed("QuestLineageArrow") end },
 	{ id = "current", section = "TRAVELLING", title = "The current quest window",
-		text = "The quest you are on: its objectives, what you can do nearby and what comes next; below it your other quests. The gear tab opens the settings, the lock pins the window.",
+		text = "The quest you are on: its objectives, what you can do nearby and what comes next; below it your other quests. The gear tab opens the settings, the lock pins the window; beside it, Route planner opens My adventure and Zone progress shows how much of your zone is done.",
 		target = function() return frameNamed("QuestLineageCurrent") end },
 	{ id = "adventure", section = "TRAVELLING", title = "My adventure", needs = { "main" }, prepare = page("adventure"),
 		text = "A plan for the quests around you: pick up, do, turn in, nearest first, with nearby work before going back to hand in. Start it as a guide and the arrow leads stop by stop.",
@@ -350,11 +350,16 @@ SETUP.parts = function()
 	local parts = {
 		{ "currentQuest", "The current quest window" }, { "quickBar", "The \"Where?\" bar" },
 		{ "questActions", "Quest items and targets" }, { "hideGameTracker", "Hide the game's quest tracker" },
+		{ "hideGameQuestFrame", "QuestLineage's window at quest givers (the game's hidden)" },
 	}
 	local y = 0
 	for _, p in ipairs(parts) do
 		local on = db[p[1]] ~= false
-		choice(L(p[2]), on, 0, y, CARD_W - 32, function() QL.Set(p[1], not on) end)
+		choice(L(p[2]), on, 0, y, CARD_W - 32, function()
+			QL.Set(p[1], not on)
+			-- QuestLineage's window at quest givers needs its quest card on
+			if p[1] == "hideGameQuestFrame" and not on then QL.Set("questCard", true) end
+		end)
 		y = y + 26
 	end
 	return y
