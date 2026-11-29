@@ -25,20 +25,23 @@ by tr0tsky and is distributed under the MIT license; see `LICENSE-Mapzeroth.txt`
 
 | Place | What you get |
 |---|---|
-| Main window (`/ql`) | Tabs on the left: **Quests** (what you can do now, most XP first), **Chains** (chains of your zone, in progress first), **Class** (your class quests), **Zones** (every zone with quests for you, by continent and level band, with the zone's map and quest pins) and **Search** (quests and creatures, as you type). Filters and XP · Level · Near sorting. Picking a quest opens its family tree and a detail panel: the quest giver in 3D, objective, **how to get there**, story, tasks with portraits and item icons, rewards and the quests before and after it. |
-| My adventure | Review up to five nearby quests already in your log, change their order or remove them, then start a guide using the existing route and tracker. Only quests with known nearby locations are suggested. |
-| Getting there | When a quest is in another zone or on another continent, the quickest way as a timeline: ride, flight paths you know, zeppelins, boats, the Deeprun Tram (by faction) and your hearthstone. Click a step and the arrow points there. |
-| Arrow | Turns toward the quest giver, the nearest creature or object you still need, or where to hand the quest in, with the distance. On a long trip it leads you to the flight master or dock first. Colour, size and glow are settings. |
-| Routes | Tick quests and build a route: nearest first, re-planned as quests move on. Draw your own routes and detours on the world map (Shift+click). |
-| Nearby suggestions | In the Quests tab, **Suggest nearby quests** selects up to five nearby, eligible quests with known locations. Review the numbered order, change the selection if needed, then build the route. |
-| Maps | The route on the world map and minimap, objective areas of your quests, quest pins of a zone, the way back to your corpse. |
-| Current quest window | The quest you are doing with live objective counters and bars, the way there, and every other quest in your log with filters. Can replace the game's quest tracker. |
-| Quest card | QuestLineage's own window when an NPC offers or takes a quest: chain, warnings, objectives, rewards, voice-over (with WoWTR). |
-| Quest actions | A small panel for the current quest: item buttons for what it has you use and the creatures it still needs (click to target); both can be bound to keys. |
-| Quest items | Item tooltips name the quests that need the item, with your count; bag slots holding quest items get a mark. |
+| First start | A short tour: a few choices (language, colours, the way on the maps, the parts on your screen), then every window lit and explained beside it. `/ql tour` starts it again. |
+| Main window (`/ql`) | Lists on the left: **My adventure**, **Quests** (what you can do now, most XP first), **Chains** (chains of your zone), **Class** (your class quests), **Zones** (every zone with quests for you, by level band, with the zone's map and quest pins) and **Search** (quests and creatures). Filters and XP · Level · Near sorting. Picking a quest opens its family tree and a detail panel: the quest giver in 3D, objective, **how to get there**, story, tasks with portraits and item icons, rewards and the quests before and after it. |
+| My adventure | A plan for the quests around you in steps: pick up, do, turn in, nearest first, nearby work before going back to hand in (chain turn-ins never wait). Move or remove stops, include quests not taken yet, see the regions that suit your class, and where the plan leaves you (level and XP, an estimate). Start it as a guide and the arrow leads stop by stop. |
+| Routes | Tick quests and build a route, or start one from My adventure. Up to ten routes: a new one never drops the running one, it waits under **My routes**. Pointing the arrow elsewhere keeps the route ("Back to route"). Draw your own routes and detours on the world map (Shift+click). |
+| On the maps | The way to your quest on the world map and the minimap: line on both maps, on one of them, icons only, or nothing; five line styles (glowing, thin, dashed, dotted, arrows), the theme's colours or your own, any thickness, with a live preview. Objective areas of your quests, a zone's quest pins, the way back to your corpse. Roads from Mapzeroth: the arrow and the line follow them, and walk straight where the road would loop away. |
+| Getting there | When a quest is in another zone or on another continent, the quickest way as a timeline: ride, flight paths you know, zeppelins, boats, the Deeprun Tram and your hearthstone. Click a step and the arrow points there. |
+| Arrow | Turns toward the quest giver, the nearest creature or object you still need, or where to hand the quest in, with the distance; follows roads; on a long trip it leads you to the flight master or dock first. Colour, size and glow are settings. |
+| Current quest window | The quest you are doing with live counters and bars, what you can do nearby and what comes next, every other quest in your log as cards with filters (Route, Zone, Class, Chain). A gear tab opens the settings, a lock pins the window. Can replace the game's quest tracker. |
+| Quest card | QuestLineage's own window when an NPC offers or takes a quest: chain, warnings (too high for your route's level limit, closes another quest), objectives, rewards that beat your gear, voice-over (with WoWTR). |
+| Quest items and targets | A small panel for the current quest: buttons for the items it has you use, and the creatures it still needs with what they drop (pictures, a 3D face in the tooltip); click to target. Both can be bound to keys. Item tooltips name the quests that need an item; bag slots holding quest items get a mark. |
+| Gear | `/ql gear`: every slot against your level, quest rewards that beat what you wear (only what your class uses), and at the auction house a **For you** panel that scans for upgrades with their price against your budget (it never buys). |
+| Level up | After a level up, a card names the skills your class trainer now has, with the cost; `/ql trainer` lists them all. |
+| Gathering | With Mining or Herbalism, the spots around you where ore veins and herbs can appear, on both maps, coloured by what they do for your skill. |
 | Nameplates | A quest badge and counter beside every creature an unfinished objective needs (droppers included). |
-| "Where?" bar | Repair, inn, flight master, trainers, food, mail and more: one click points the arrow at the nearest. |
-| Hints | A note when another quest of yours is right here, and the next quest offered when you hand one in. |
+| "Where?" bar | Repair, inn, flight master, trainers, food, mail and more: one click points the arrow at the nearest and marks it on the world map. |
+| Hints | A card when quests for your level are near and not taken yet, when another quest of yours is right here, and the next quest when you hand one in. |
+| Settings | QuestLineage's own settings window (`/ql options`, the minimap button's right-click, the gear tab), themes and page by page. |
 
 ## Commands
 
@@ -47,10 +50,17 @@ by tr0tsky and is distributed under the MIT license; see `LICENSE-Mapzeroth.txt`
 /ql <id|name>       show the chain of a quest
 /ql find <name>     where a creature stands, on the map
 /ql arrow [id]      arrow status, or point it at a quest
+/ql road            why the arrow follows a road, or not
 /ql travel [id]     how to get to a quest in another zone
+/ql routes          your routes: the running one and those waiting   (/ql rotalar)
+/ql gear            your gear against your level                      (/ql ekipman)
+/ql ah [scan|test]  gear upgrades at the auction house (open it first)
+/ql trainer         the skills your class trainer has for you
+/ql maden | ot      ore veins / herbs the database knows
+/ql tour            the first-run tour again                          (/ql tur)
 /ql lang en|tr      interface language (tr needs WoWTR)
 /ql here            where you stand (map and coordinates)
-/ql options         settings
+/ql options         settings                                          (/ql ayarlar)
 /ql status          database and language status
 /ql errors          errors caught so far
 ```
@@ -63,10 +73,12 @@ and restart the game.
 ## Türkçe
 
 QuestLineage bir görevin tüm zincirini (ön koşullar, yönlendirme görevleri, takip görevleri ve
-alınca kalıcı olarak kapanan görevler) ağaç olarak gösterir; yön oku, rotalar, başka bölgedeki
-görevler için yol tarifi (uçuş, zeplin, gemi, tram, hearthstone) ve güncel görev penceresi
-içerir. Arayüz İngilizcedir; **WoWTR** kuruluysa ayarlardan (`/ql options` veya `/ql lang tr`)
-Türkçe seçilebilir.
+alınca kalıcı olarak kapanan görevler) ağaç olarak gösterir. Yön oku, Maceram planı ve rotalar
+(en fazla 10, bekleyen rotalarla), başka bölgedeki görevler için yol tarifi (uçuş, zeplin, gemi,
+tram, hearthstone), güncel görev penceresi, ekipman ve müzayede önerileri, sınıf eğitmeni kartı,
+toplama noktaları ve "Nerede?" çubuğu içerir. İlk açılışta kısa bir tur her şeyi tanıtır
+(`/ql tur` ile yeniden başlar). Arayüz İngilizcedir; **WoWTR** kuruluysa ayarlardan
+(`/ql ayarlar` veya `/ql lang tr`) Türkçe seçilebilir.
 
 ## Development
 

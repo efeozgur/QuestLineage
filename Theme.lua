@@ -348,6 +348,25 @@ function T.Tooltip()
 		self.owner, self.anchor, self.ref = owner, anchor or "ANCHOR_RIGHT", ref
 		for _, fs in ipairs(self.lines) do fs:Hide() end
 		self.n = 0
+		self.portraitNpc = nil
+		if self.portrait then self.portrait:Hide() end
+	end
+	-- A creature's face on the right of the tip (a frozen 3D portrait, Inspector.lua's helpers);
+	-- set after SetOwner, before Show. Without a model on this client the tip stays as it is.
+	local PORTRAIT = 76
+	function tip:SetPortrait(npcId)
+		self.portraitNpc = tonumber(npcId)
+		if not self.portraitNpc or not QL.NewCreatureModel then self.portraitNpc = nil; return end
+		if not self.portrait then
+			local p = CreateFrame("Frame", nil, self)
+			p:SetSize(PORTRAIT, PORTRAIT)
+			T.Fill(p, C.canvas)
+			T.Border(p, C.line)
+			p.model = QL.NewCreatureModel(p)
+			if p.model then p.model:SetPoint("TOPLEFT", 1, -1); p.model:SetPoint("BOTTOMRIGHT", -1, 1) end
+			self.portrait = p
+		end
+		if not self.portrait.model then self.portraitNpc = nil end
 	end
 	function tip:AddLine(text, r, g, b, wrap)
 		self.n = self.n + 1
@@ -391,6 +410,8 @@ function T.Tooltip()
 			if sw > w then w = sw end
 		end
 		w = math.min(math.max(w, 120), 420)
+		local face = self.portraitNpc and self.portrait
+		if face and w > 300 then w = 300 end -- room for the face on the right
 		local y = -12
 		for i = 1, self.n do
 			local fs = self.lines[i]
@@ -399,7 +420,15 @@ function T.Tooltip()
 			fs:SetPoint("TOPLEFT", self, "TOPLEFT", 12, y)
 			y = y - (fs:GetStringHeight() or 12) - (i == 1 and 6 or 3)
 		end
-		self:SetSize(w + 24, -y + 9)
+		if face then
+			-- the face on the right, the lines beside it
+			self:SetSize(w + 24 + PORTRAIT + 10, math.max(-y + 9, PORTRAIT + 22))
+			face:ClearAllPoints()
+			face:SetPoint("TOPRIGHT", self, "TOPRIGHT", -10, -12)
+			face:Show()
+		else
+			self:SetSize(w + 24, -y + 9)
+		end
 		self:ClearAllPoints()
 		local o, a = self.owner, self.anchor
 		if not o then
@@ -433,6 +462,8 @@ function T.Tooltip()
 			self:SetPoint("TOPLEFT", o, "TOPRIGHT", 8, 0)
 		end
 		frameShow(self)
+		-- the model is set once it is shown (a hidden model drops its mesh)
+		if face and QL.SetCreatureModel then pcall(QL.SetCreatureModel, face.model, self.portraitNpc, 1.05, true) end
 	end
 	return tip
 end

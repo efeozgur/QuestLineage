@@ -203,4 +203,16 @@ assert(QL.SharedCity(0, 1458, 1420, 100, 100, 300, 300) == nil, 'Undercity: a su
 assert(QL.SharedCity(0, 1455, 1426, 100, 100, 5000, 5000) == nil, 'a spot outside the city rectangle is outside')
 C_Map = nil
 assert(QL.RoadNext({ map = 11, x = 0, y = 0 }) == nil, 'missing map APIs fall back')
+
+
+-- one steady road/straight decision per destination (the arrow and the map lines share it)
+QL.ResetRoadDecisions()
+local goal300 = { x = 300, y = 0 } -- 300 yd away: the threshold for the road is 300 x 1.8 + 60 = 600 yd
+assert(QL.RoadDecideDirect(0, 0, goal300, 590) == false, 'a road just within the threshold is followed')
+assert(QL.RoadDecideDirect(0, 0, goal300, 650) == false, 'a little over it: still the road (no flipping)')
+assert(QL.RoadDecideDirect(0, 0, goal300, 700) == true, 'clearly over it: straight')
+assert(QL.RoadDecideDirect(0, 0, goal300, 560) == true, 'a little under it again: still straight')
+assert(QL.RoadDecideDirect(0, 0, goal300, 500) == false, 'clearly under it: back to the road')
+QL.ResetRoadDecisions()
 print('roadnav: ok')
+

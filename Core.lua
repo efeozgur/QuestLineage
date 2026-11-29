@@ -34,8 +34,10 @@ QL.defaults = {
 	arrowScale = 1,       -- the arrow's size
 	arrowGlow = true,     -- the soft glow behind it
 	mapPaths = true,      -- your own routes: the "My route" panel on the world map
-	mapRoute = true,      -- the route (or the arrow's quest) drawn on the world map
-	minimapRoute = true,  -- the route (quest route or your own) drawn on the minimap too
+	routeShow = "both",
+	routeLineStyle = "glow", -- the line's look: glow | thin | dashed | dotted | arrows
+	routeLineColorMode = "theme", -- theme | custom (routeLineColor, always a new table)
+	routeLineWidth = 100, -- per cent: lines, dots and arrows (50-200)   -- the way on the maps: both | minimap | world | icons | none (lines or only icons)
 	worldMapPins = true,  -- the Zones tab's picked zone: its quest pins on the world map too
 	quickBarLocked = false, -- the "Where?" bar pinned where it stands
 	quickBarVertical = false, -- the "Where?" bar laid out as a column
@@ -275,6 +277,8 @@ function QL.Command(msg)
 		elseif rest == "test" then QL.AuctionDebug()
 		elseif rest == "scan" or rest == "tara" then QL.StartAuctionScan()
 		else QL.ShowAuctionPanel(); QL.AuctionDebug() end
+	elseif cmd == "tour" or cmd == "tur" then
+		if QL.StartTour then QL.StartTour() else QL.Chat(L("The arrow is not loaded: quit the game fully and start it again (new files need a restart).")) end
 	elseif cmd == "routes" or cmd == "rotalar" then
 		if QL.ShowRoutesWindow then QL.ShowRoutesWindow() end
 	elseif cmd == "gear" or cmd == "ekipman" then
@@ -304,6 +308,7 @@ function QL.Command(msg)
 		QL.Chat("/ql actions  " .. L("why the quest item and target panel shows what it shows"))
 		QL.Chat("/ql maden | ot  " .. L("check which ore veins / herbs the database knows, and how many in your zone"))
 		QL.Chat("/ql trainer  " .. L("the skills your class trainer has for you, as read at its window"))
+		QL.Chat("/ql tour  " .. L("a short tour of QuestLineage"))
 		QL.Chat("/ql routes  " .. L("your routes: the running one and up to 9 waiting"))
 		QL.Chat("/ql gear  " .. L("your gear against your level, and quest rewards that replace it"))
 		QL.Chat("/ql ah [scan|test]  " .. L("gear upgrades at the auction house (open it first)"))
@@ -330,10 +335,19 @@ if SlashCmdList then
 end
 
 -- Saved keys of removed features (the flight timer, removed in 0.1.1), dropped at login.
-local RETIRED = { "flightTimer", "flightPoint", "flightTimes", "flightRates" }
+local RETIRED = { "flightTimer", "flightPoint", "flightTimes", "flightRates", "mapRoute", "minimapRoute" }
+
+-- The two old route switches (world map, minimap) become one choice, once.
+function QL.MigrateRouteShow(db)
+	if db.routeShow ~= nil then return end
+	local world, mini = db.mapRoute ~= false, db.minimapRoute ~= false
+	if db.mapRoute == nil and db.minimapRoute == nil then return end
+	db.routeShow = (world and mini) and "both" or (world and "world") or (mini and "minimap") or "none"
+end
 
 QL.Event("PLAYER_LOGIN", function()
 	local db = QL.DB()
+	QL.MigrateRouteShow(db)
 	for _, k in ipairs(RETIRED) do db[k] = nil end
 	QL.Fire("LOGIN")
 end)

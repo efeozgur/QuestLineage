@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.1 (not released yet)
+## 0.2.0 (2026-11-29)
 
 ### New
 - **Nearby ore veins and herbs on the maps.** With Mining or Herbalism, the spots around you where veins
@@ -84,10 +84,39 @@
     row, not two identical ones.
   - A creature that drops the item you collect shows the item's picture as a tile on its row
     (framed in the item's quality colour), and its tooltip shows the picture beside the item's name.
+  - The creature row's tooltip shows the creature's face (a 3D portrait) on its right.
 - **The quest list as cards.** Each quest is a soft card with an edge in its colour: green when
   ready, the accent for a route stop, otherwise its difficulty. Each objective is its own line with a
   ring or a filled disc, its counter on the right and a thin bar. A pin marks the where-to-go line,
   and the quest's overall progress runs along the card's bottom edge.
+- **The arrow steadier, and in step with the route on the map.** Three causes of an arrow that
+  swung or disagreed with the map's line:
+  - The road-or-straight choice was made again every frame from where you stood: near its threshold
+    it flipped back and forth, and the map's line and the arrow decided apart (one on the road, the
+    other straight). Now one decision per destination is shared by both and changes only when the
+    other way is clearly better.
+  - With creatures spread over two places about as far away, the nearest flipped between them as you
+    walked. Another place now takes over only when it is clearly nearer.
+  - A route's chosen spot from before a stage change (objectives done, not re-planned yet) could send
+    the arrow back; such a spot is no longer followed.
+- **A tour on the first start.** The first time QuestLineage starts on an account, a short tour
+  opens: a few choices first (language, colours, how the way shows on the maps and its line, which
+  parts stay on the screen), then a walk through the real windows, each lit with a glowing frame
+  and explained on a card beside it (the minimap button, the window and its lists, the chain tree,
+  the detail panel, the arrow, the current quest window, My adventure, My routes, the "Where?" bar,
+  the quest item panel, the gear window, the settings). Back / Next / Skip; it waits during combat;
+  `/ql tour` (`/ql tur`) and a button on the settings' General page start it again.
+- **Route line styles.** The Route page has a "Route line" group: five styles for the line on the
+  world map and the minimap (glowing, the default; thin solid; dashed, the dashes crawling towards
+  the next stop; dotted like breadcrumbs, the dots marching on; arrows pointing the way), the
+  theme's colours or your own (a colour picker; later legs fade), a thickness slider (50-200%) and a
+  live preview that shows the choice moving.
+- **How the way shows on the maps: one choice.** The Route page's two switches (world map, minimap)
+  became one choice with five options: the line on both maps (default), the line on the minimap only,
+  on the world map only (the other map then shows the stops as icons), icons only (the stop you go to
+  large and numbered, the later ones small and faint, no line), or nothing. It covers a route and the
+  arrow's target alike; the way to your corpse keeps its own setting, and editing your own route or a
+  detour always shows its line. Saved switches carry over.
 - **Nearby work before handing in.** A route sent you back to hand in a quest as soon as its
   objectives were done, even with other work right there. Now a turn-in waits while other work
   (objectives, pickups) is near: its way counts 2.5 times longer when the route chooses what comes

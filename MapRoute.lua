@@ -7,7 +7,7 @@
 --
 -- Drawn on a frame over the map canvas (WorldMapFrame:GetCanvas(), the same way ForeverTrail's
 -- map trail works in game), with Line objects; points go through QL.ProjectToMap, so a stop on
--- another map of the same continent still lands in the right place. Setting: mapRoute.
+-- another map of the same continent still lands in the right place. Setting: routeShow (QL.RouteDisplay).
 --
 --   QL.MapRouteStops() -> { {id, spot = {map, x, y}, n}, ... }, routeInfo | nil
 --   QL.MapRoutePoints(mapID, w, h) -> { player = {x, y} | nil, stops = { {x, y, id, n}, ... } }
@@ -20,11 +20,115 @@ local REFRESH = 0.25 -- seconds between re-measures while the map is open
 
 local overlay, caption
 local glows, cores, dots, badges = {}, {}, {}, {}
-local used = { line = 0, dot = 0, badge = 0 }
+local sdots, sarrows = {}, {}            -- dots and arrowheads of the legs drawn once (dotted, arrows)
+local mlines, marrows = {}, {}           -- the moving next leg's pieces, drawn every frame
+local used = { glow = 0, core = 0, dot = 0, badge = 0, sdot = 0, sarrow = 0, mline = 0, marrow = 0 }
 local segments = {} -- { {x1, y1, x2, y2, len, color}, ... } for the flowing lights
 local clock, since = 0, 0
 
 local function L(s) return QL.L(s) end
+
+-- How the way shows (setting routeShow): "line" (the line and the stops), "icons" (the stops only,
+-- the next one large) or nil (nothing) on the world map ("world") or the minimap ("minimap").
+local DISPLAY = {
+	both = { world = "line", minimap = "line" },
+	minimap = { world = "icons", minimap = "line" },
+	world = { world = "line", minimap = "icons" },
+	icons = { world = "icons", minimap = "icons" },
+	none = {},
+}
+function QL.RouteDisplay(where)
+	local mode = DISPLAY[QL.DB().routeShow or "both"] or DISPLAY.both
+	return mode[where]
+end
+
+-- The line's look (settings routeLineStyle, routeLineColorMode + routeLineColor, routeLineWidth) -------
+
+QL.ROUTE_LINE_STYLES = { "glow", "thin", "dashed", "dotted", "arrows" }
+local STYLE_OK = { glow = true, thin = true, dashed = true, dotted = true, arrows = true }
+
+-- style, thickness factor (0.5-2)
+function QL.RouteLineLook()
+	local db = QL.DB()
+	local style = STYLE_OK[db.routeLineStyle] and db.routeLineStyle or "glow"
+	local w = math.max(50, math.min(200, tonumber(db.routeLineWidth) or 100)) / 100
+	return style, w
+end
+
+-- Does this style move along the next leg (dashes crawl, dots march, arrows move)?
+function QL.RouteLineMoves(style)
+	return style == "dashed" or style == "dotted" or style == "arrows"
+end
+
+-- Leg k's colour and alpha: the theme (next leg accent, later legs accent2 fading) or your own
+-- colour (the next leg full, later legs fading).
+function QL.RouteLineColor(k)
+	local db = QL.DB()
+	local fade = k == 1 and 1 or math.max(0.45, 1 - (k - 2) * 0.12)
+	local C = QL.Theme.HUD
+	if db.routeLineColorMode == "custom" then
+		-- your own colour (the accent until one is picked)
+		local c = type(db.routeLineColor) == "table" and db.routeLineColor or C.accent
+		return { tonumber(c[1]) or 1, tonumber(c[2]) or 1, tonumber(c[3]) or 1 }, fade
+	end
+	return k == 1 and C.accent or C.accent2, fade
+end
+
+local atan2 = math.atan2 or function(y, x) return math.atan(y, x) end
+
+-- Pure: the pieces one straight leg is drawn with, in the caller's coordinates (y up).
+-- { kind = "line", x1, y1, x2, y2, thick, alpha, glow } | { kind = "dot", x, y, size, alpha }
+-- | { kind = "arrow", x, y, size, angle, alpha } (angle: SetRotation of an upward arrowhead).
+-- scale: thickness factor (and 1 / zoom on the world map); phase: how far the pattern has moved.
+function QL.RouteStrokePieces(x1, y1, x2, y2, style, scale, phase)
+	local out = {}
+	local dx, dy = x2 - x1, y2 - y1
+	local len = math.sqrt(dx * dx + dy * dy)
+	if len < 0.5 then return out end
+	local ux, uy = dx / len, dy / len
+	scale = scale or 1
+	phase = phase or 0
+	local function at(t) return x1 + ux * t, y1 + uy * t end
+	if style == "thin" then
+		out[1] = { kind = "line", x1 = x1, y1 = y1, x2 = x2, y2 = y2, thick = 2 * scale, alpha = 0.95 }
+	elseif style == "dashed" then
+		local dash, gap = 14 * scale, 9 * scale
+		local period = dash + gap
+		local t = (phase % period) - period
+		while t < len do
+			local a, b = math.max(0, t), math.min(len, t + dash)
+			if b - a > 0.5 then
+				local ax, ay = at(a)
+				local bx, by = at(b)
+				out[#out + 1] = { kind = "line", x1 = ax, y1 = ay, x2 = bx, y2 = by, thick = 3 * scale, alpha = 0.95 }
+			end
+			t = t + period
+		end
+	elseif style == "dotted" then
+		local step = 13 * scale
+		local t = phase % step
+		while t <= len do
+			local x, y = at(t)
+			out[#out + 1] = { kind = "dot", x = x, y = y, size = 6 * scale, alpha = 0.95 }
+			t = t + step
+		end
+	elseif style == "arrows" then
+		out[1] = { kind = "line", x1 = x1, y1 = y1, x2 = x2, y2 = y2, thick = 1.5 * scale, alpha = 0.5 }
+		local step = 34 * scale
+		local angle = atan2(dy, dx) - math.pi / 2
+		local t = (phase % step) + step / 2
+		if t > len then t = len / 2 end
+		while t <= len do
+			local x, y = at(t)
+			out[#out + 1] = { kind = "arrow", x = x, y = y, size = 11 * scale, angle = angle, alpha = 1 }
+			t = t + step
+		end
+	else -- glow
+		out[1] = { kind = "line", x1 = x1, y1 = y1, x2 = x2, y2 = y2, thick = 12 * scale, alpha = 0.16, glow = true }
+		out[2] = { kind = "line", x1 = x1, y1 = y1, x2 = x2, y2 = y2, thick = 3 * scale, alpha = 0.95 }
+	end
+	return out
+end
 
 -- Data -----------------------------------------------------------------------------------------------
 
@@ -157,33 +261,67 @@ local function place(frame, x, y)
 	frame:SetPoint("CENTER", overlay, "TOPLEFT", x / s, y / s)
 end
 
-local function line(kind)
-	local pool = kind == "glow" and glows or cores
-	used.line = used.line + 1
-	local n = used.line
-	local l = pool[n]
-	if not l then
-		l = overlay:CreateLine(nil, kind == "glow" and "BORDER" or "ARTWORK")
-		pool[n] = l
+-- a pooled line or texture: kind = glow | core | mline (lines), sdot | sarrow | marrow (textures)
+local POOLS = { glow = glows, core = cores, mline = mlines, sdot = sdots, sarrow = sarrows, marrow = marrows }
+local function pooled(kind)
+	local pool = POOLS[kind]
+	used[kind] = used[kind] + 1
+	local o = pool[used[kind]]
+	if not o then
+		if kind == "glow" or kind == "core" or kind == "mline" then
+			o = overlay:CreateLine(nil, kind == "glow" and "BORDER" or "ARTWORK")
+		else
+			o = overlay:CreateTexture(nil, "OVERLAY")
+			o:SetTexture(MEDIA .. ((kind == "sdot") and "disc" or "arrow"))
+		end
+		pool[used[kind]] = o
 	end
-	l:Show()
-	return l
+	o:Show()
+	return o
+end
+
+-- Draw a leg's pieces (QL.RouteStrokePieces) on the world map; moving = this frame's pieces.
+local function drawPieces(pieces, c, alpha, moving)
+	for _, p in ipairs(pieces) do
+		if p.kind == "line" then
+			local l = pooled(moving and "mline" or (p.glow and "glow" or "core"))
+			l:SetThickness(p.thick)
+			l:SetColorTexture(c[1], c[2], c[3], p.alpha * alpha)
+			l:SetStartPoint("TOPLEFT", overlay, p.x1, p.y1)
+			l:SetEndPoint("TOPLEFT", overlay, p.x2, p.y2)
+		else
+			local t
+			if p.kind == "dot" then
+				t = moving and (function()
+					used.dot = used.dot + 1
+					local d = dots[used.dot]
+					if not d then d = overlay:CreateTexture(nil, "OVERLAY"); d:SetTexture(MEDIA .. "disc"); dots[used.dot] = d end
+					d:Show()
+					return d
+				end)() or pooled("sdot")
+			else
+				t = pooled(moving and "marrow" or "sarrow")
+				if t.SetRotation then t:SetRotation(p.angle or 0) end
+			end
+			t:SetSize(p.size, p.size)
+			t:SetVertexColor(c[1], c[2], c[3], p.alpha * alpha)
+			t:ClearAllPoints()
+			t:SetPoint("CENTER", overlay, "TOPLEFT", p.x, p.y)
+		end
+	end
 end
 
 local function segment(x1, y1, x2, y2, c, alpha, zoom, animateFlow)
-	local g = line("glow")
-	g:SetThickness(12 / zoom)
-	g:SetColorTexture(c[1], c[2], c[3], 0.16 * alpha)
-	g:SetStartPoint("TOPLEFT", overlay, x1, y1)
-	g:SetEndPoint("TOPLEFT", overlay, x2, y2)
-	used.line = used.line - 1 -- glow and core share an index
-	local k = line("core")
-	k:SetThickness(3 / zoom)
-	k:SetColorTexture(c[1], c[2], c[3], 0.95 * alpha)
-	k:SetStartPoint("TOPLEFT", overlay, x1, y1)
-	k:SetEndPoint("TOPLEFT", overlay, x2, y2)
+	local style, w = QL.RouteLineLook()
 	local len = math.sqrt((x2 - x1) ^ 2 + (y2 - y1) ^ 2)
-	if animateFlow then segments[#segments + 1] = { x1, y1, x2, y2, len, c, alpha } end
+	-- the next leg of a moving style is drawn every frame by animate()
+	if animateFlow and QL.RouteLineMoves(style) then
+		segments[#segments + 1] = { x1, y1, x2, y2, len, c, alpha, moving = true }
+		return
+	end
+	drawPieces(QL.RouteStrokePieces(x1, y1, x2, y2, style, w / zoom, 0), c, alpha, false)
+	-- glowing: lights flow along the next leg (animate)
+	if animateFlow and style == "glow" then segments[#segments + 1] = { x1, y1, x2, y2, len, c, alpha } end
 end
 
 local function dot()
@@ -314,28 +452,26 @@ end
 local function hideAll()
 	for _, b in ipairs(viaBadges) do b:Hide() end
 	for _, h in ipairs(handles) do h:Hide() end
-	for _, l in ipairs(glows) do l:Hide() end
-	for _, l in ipairs(cores) do l:Hide() end
-	for _, d in ipairs(dots) do d:Hide() end
-	for _, b in ipairs(badges) do b:Hide() end
-	used.line, used.dot, used.badge = 0, 0, 0
+	for _, pool in ipairs({ glows, cores, dots, badges, sdots, sarrows, mlines, marrows }) do
+		for _, o in ipairs(pool) do o:Hide() end
+	end
+	for k in pairs(used) do used[k] = 0 end
 	segments = {}
 	if overlay and overlay.player then overlay.player:Hide(); overlay.playerRing:Hide() end
 	if caption then caption:Hide(); caption.bg:Hide() end
 end
 
--- Lerp between the accent (the next leg) and violet (the legs after), fading with distance.
-local function legColor(k)
-	local C = QL.Theme.HUD
-	if k == 1 then return C.accent, 1 end
-	local fade = math.max(0.45, 1 - (k - 2) * 0.12)
-	return C.accent2, fade
-end
+-- The next leg in the accent, the legs after it in violet fading (or your own colour).
+local function legColor(k) return QL.RouteLineColor(k) end
 
 function QL.RefreshMapRoute()
 	if not overlay then return end
 	hideAll()
-	if QL.DB().mapRoute == false then return end
+	local mode = QL.RouteDisplay("world")
+	-- editing your own route or a detour needs its line, whatever the setting
+	local editingRoute = (QL.DetourEditing and QL.DetourEditing()) or (QL.PathStops and select(2, QL.PathStops()) and select(2, QL.PathStops()).editing)
+	if editingRoute then mode = "line" end
+	if not mode then return end
 	local mapID = WorldMapFrame and WorldMapFrame.GetMapID and WorldMapFrame:GetMapID()
 	local w, h = overlay:GetWidth() or 0, overlay:GetHeight() or 0
 	if not mapID or w <= 0 or h <= 0 then return end
@@ -344,11 +480,12 @@ function QL.RefreshMapRoute()
 	local zoom = canvasScale()
 	local C = QL.Theme.HUD
 
-	-- the path: you -> stop 1 -> stop 2 ...
+	-- the path: you -> stop 1 -> stop 2 ... (not drawn with icons only)
 	local prev = pts.player
 	local editingDetour = QL.DetourEditing and QL.DetourEditing()
 	local piece = 0
-	for k, s in ipairs(pts.stops) do
+	local iconsOnly = mode == "icons"
+	for k, s in ipairs(iconsOnly and {} or pts.stops) do
 		if pts.roads and pts.roads[k] and not (k == 1 and pts.vias and #pts.vias > 0) then
 			for _, p in ipairs(pts.roads[k]) do
 				if prev then
@@ -415,6 +552,13 @@ function QL.RefreshMapRoute()
 		b.halo:SetVertexColor(c[1], c[2], c[3], 1)
 		b.halo:SetShown(lead)
 		b.pulse = lead
+		-- icons only: the stop you go to stands out, the later ones small and faint
+		if iconsOnly and not lead then
+			b:SetScale(0.75 / zoom)
+			b:SetAlpha(0.65)
+		else
+			b:SetAlpha(1)
+		end
 	end
 
 	-- you
@@ -462,12 +606,16 @@ end
 -- Flowing lights and the pulse: every frame, from the segments drawn last.
 local function animate(elapsed)
 	clock = clock + (elapsed or 0)
-	used.dot = 0
-	for _, d in ipairs(dots) do d:Hide() end
+	used.dot, used.mline, used.marrow = 0, 0, 0
+	for _, pool in ipairs({ dots, mlines, marrows }) do for _, o in ipairs(pool) do o:Hide() end end
 	local zoom = canvasScale()
+	local style, w = QL.RouteLineLook()
 	for _, s in ipairs(segments) do
 		local x1, y1, x2, y2, len, c, alpha = s[1], s[2], s[3], s[4], s[5], s[6], s[7]
-		if len > 1 then
+		if s.moving then
+			-- dashes crawl, dots march, arrows move: the pattern shifts along the leg
+			drawPieces(QL.RouteStrokePieces(x1, y1, x2, y2, style, w / zoom, clock * 22 * w / zoom), c, alpha, true)
+		elseif len > 1 then
 			local count = math.max(1, math.min(6, math.floor(len / 70)))
 			for j = 0, count - 1 do
 				local f = ((clock * 55 / len) + j / count) % 1
@@ -561,7 +709,7 @@ for _, m in ipairs({ "ROUTE_CHANGED", "ARROW_CHANGED", "SETTING_CHANGED", "PATH_
 end
 
 -- On the minimap --------------------------------------------------------------------------------------
--- The same route on the minimap (setting minimapRoute): while a quest route runs or your own route is
+-- The same route on the minimap (QL.RouteDisplay("minimap"): the line, icons only, or nothing): while a quest route runs or your own route is
 -- followed, edited or looked at (QL.MapRouteStops with route info; the arrow's quest alone is left
 -- to the arrow). From you through the detour's stop-over points and every stop: the next leg in the
 -- accent with lights flowing along it, later legs violet and fading; each leg clipped to the rim
@@ -571,7 +719,7 @@ end
 --   QL.MinimapRoutePoints(half) -> { { x, y, n, id, title, next, via }, ... } (offsets from the
 --   minimap's centre in pixels, y up) or nil;  test hook QL.minimapRouteDrawn
 
-local mmr = { glows = {}, cores = {}, dots = {}, badges = {} }
+local mmr = { glows = {}, cores = {}, dots = {}, badges = {}, pdots = {}, arrows = {} }
 local MM_DOT_GAP, MM_DOT_SPEED = 12, 20
 
 local function worldSize(map)
@@ -582,7 +730,8 @@ local function worldSize(map)
 end
 
 function QL.MinimapRoutePoints(half)
-	if QL.DB().minimapRoute == false then return nil end
+	local mode = QL.RouteDisplay("minimap")
+	if not mode then return nil end
 	local stops, info = QL.MapRouteStops()
 	if #stops == 0 then return nil end
 	-- no route: the arrow's own target (its quest, or the next step on the way there); the way to
@@ -609,7 +758,7 @@ function QL.MinimapRoutePoints(half)
 	local out = {}
 	local hasDetour = false
 	-- a detour bends the first leg (only a quest route's first stop or the followed stop has one)
-	if QL.DetourVias and not (info and info.editing) then
+	if mode == "line" and QL.DetourVias and not (info and info.editing) then
 		for _, v in ipairs(QL.DetourVias(stops[1].spot)) do
 			local x, y = offset(v)
 			if x then out[#out + 1] = { x = x, y = y, via = true }; hasDetour = true end
@@ -619,7 +768,7 @@ function QL.MinimapRoutePoints(half)
 	for i, s in ipairs(stops) do
 		local x, y = offset(s.spot)
 		if x then
-			if previous and QL.MapRoadPath and not (info and info.custom) and not (i == 1 and (hasDetour or (QL.DetourEditing and QL.DetourEditing()))) then
+			if mode == "line" and previous and QL.MapRoadPath and not (info and info.custom) and not (i == 1 and (hasDetour or (QL.DetourEditing and QL.DetourEditing()))) then
 				local ok, road = pcall(QL.MapRoadPath, previous, s.spot, map)
 				if ok and road then
 					-- Endpoints are already represented by the player and the numbered stop.
@@ -675,6 +824,8 @@ local function mmHide()
 	for _, l in ipairs(mmr.cores) do l:Hide() end
 	for _, d in ipairs(mmr.dots) do d:Hide() end
 	for _, b in ipairs(mmr.badges) do b:Hide() end
+	for _, d in ipairs(mmr.pdots) do d:Hide() end
+	for _, a in ipairs(mmr.arrows) do a:Hide() end
 	QL.minimapRouteDrawn = nil
 end
 
@@ -692,28 +843,57 @@ local function drawMinimapRoute()
 	local legNo, dotN = 0, 0
 	local passed = false -- the next stop has been reached in the list
 	local clock = mmr.clock or 0
+	local iconsOnly = QL.RouteDisplay("minimap") == "icons" -- the stops without the line
+	local style, width = QL.RouteLineLook()
+	local mmScale = width * 0.5 -- the minimap is small: half the world map's sizes
+	local nGlow, nCore, nDot, nArrow = 0, 0, 0, 0
+	local function mmTexture(list, i, file)
+		local t = list[i]
+		if not t then
+			t = mmr.frame:CreateTexture(nil, "ARTWORK", nil, 2)
+			t:SetTexture(MEDIA .. file)
+			list[i] = t
+		end
+		return t
+	end
 	for i, p in ipairs(pts) do
 		-- the leg from the previous point; stop at the first point after a stop beyond the rim
 		legNo = legNo + 1
 		local sx, sy, ex, ey = QL.ClipToCircle(ax, ay, p.x, p.y, edge)
-		if sx then
+		if sx and not iconsOnly then
 			-- the way to the next stop (with its stop-over points) is the first leg
 			local first = not passed
-			local c = first and C.accent or C.accent2
-			local fade = first and 1 or math.max(0.3, 1 - (legNo - 1) * 0.15)
-			local g = mmLine(mmr.glows, legNo, "BORDER")
-			g:SetThickness(5)
-			g:SetColorTexture(c[1], c[2], c[3], 0.2 * fade)
-			g:SetStartPoint("CENTER", Minimap, sx, sy); g:SetEndPoint("CENTER", Minimap, ex, ey)
-			g:Show()
-			local l = mmLine(mmr.cores, legNo, "ARTWORK")
-			l:SetThickness(first and 2 or 1.5)
-			l:SetColorTexture(c[1], c[2], c[3], 0.9 * fade)
-			l:SetStartPoint("CENTER", Minimap, sx, sy); l:SetEndPoint("CENTER", Minimap, ex, ey)
-			l:Show()
+			local c, fade = QL.RouteLineColor(first and 1 or (legNo + 1))
+			if not first then fade = math.max(0.3, 1 - (legNo - 1) * 0.15) end
+			-- the leg in the chosen style; the next leg's pattern moves (dashes, dots, arrows)
+			local phase = (first and QL.RouteLineMoves(style)) and (clock * 14 * mmScale) or 0
+			for _, pc in ipairs(QL.RouteStrokePieces(sx, sy, ex, ey, style, mmScale, phase)) do
+				if pc.kind == "line" then
+					local l
+					if pc.glow then nGlow = nGlow + 1; l = mmLine(mmr.glows, nGlow, "BORDER")
+					else nCore = nCore + 1; l = mmLine(mmr.cores, nCore, "ARTWORK") end
+					l:SetThickness(math.max(1, pc.thick))
+					l:SetColorTexture(c[1], c[2], c[3], pc.alpha * fade)
+					l:SetStartPoint("CENTER", Minimap, pc.x1, pc.y1); l:SetEndPoint("CENTER", Minimap, pc.x2, pc.y2)
+					l:Show()
+				else
+					local t
+					if pc.kind == "dot" then nDot = nDot + 1; t = mmTexture(mmr.pdots, nDot, "disc")
+					else
+						nArrow = nArrow + 1; t = mmTexture(mmr.arrows, nArrow, "arrow")
+						if t.SetRotation then t:SetRotation(pc.angle or 0) end
+					end
+					local size = math.max(3, pc.size)
+					t:SetSize(size, size)
+					t:SetVertexColor(c[1], c[2], c[3], pc.alpha * fade)
+					t:ClearAllPoints()
+					t:SetPoint("CENTER", Minimap, "CENTER", pc.x, pc.y)
+					t:Show()
+				end
+			end
 			drawn.legs = drawn.legs + 1
-			-- lights flowing along the legs to the next stop
-			if first then
+			-- glowing: lights flowing along the legs to the next stop
+			if first and style == "glow" then
 				local len = math.sqrt((ex - sx) ^ 2 + (ey - sy) ^ 2)
 				if len > MM_DOT_GAP then
 					local ux, uy = (ex - sx) / len, (ey - sy) / len
@@ -749,6 +929,10 @@ local function drawMinimapRoute()
 				b.ring:SetVertexColor(c[1], c[2], c[3], 1)
 				b.num:SetText(p.single and "" or tostring(p.n)) -- one target: no number
 				b:SetAlpha(inside and 1 or 0.8)
+				-- icons only: the next stop as always, the later ones small and faint
+				local small = iconsOnly and not p.next
+				b:SetSize(small and 10 or 14, small and 10 or 14)
+				if small then b:SetAlpha(0.6) end
 				b:ClearAllPoints()
 				b:SetPoint("CENTER", Minimap, "CENTER", bx, by)
 				if p.next then

@@ -9,16 +9,49 @@ end
 
 -- There is no terrain collision data: only prefer an obvious, short direct
 -- walk when following the mapped road would add a substantial detour.
-local function shorterDirect(sx, sy, goal, roadLength)
+-- How much longer than "worth it" the road is: above 1 the straight walk wins.
+--  * a goal within 100 yd: the road may be at most 1.6x + 20 yd;
+--  * a road that goes out of the way (a quest spot in open land, the nearest road running away from
+--    it): the planner counts a yard off the road as 1.8 yards on it (QL.ROAD_OFFROAD), so a road
+--    longer than that times the straight line (+ 60 yd) costs more than walking straight. Kept to
+--    1000 yd, where a straight line is least likely to meet a cliff the data does not know.
+local function directScore(sx, sy, goal, roadLength)
 	local direct = distance({ x = sx, y = sy }, goal)
-	if direct <= 100 and roadLength > direct * 1.6 + 20 then return true end
-	-- a road that goes out of the way (a quest spot in open land, the nearest road running away
-	-- from it) is not the way. The planner already counts a yard off the road as 1.8 yards on it
-	-- (QL.ROAD_OFFROAD), so a road longer than that times the straight line (plus a little slack)
-	-- costs more than walking straight there: walk straight. Kept to 1000 yd, where a straight
-	-- line is least likely to meet a cliff the data does not know.
-	return direct <= 1000 and roadLength > direct * (QL.ROAD_OFFROAD or 1.8) + 60
+	local score = 0
+	if direct <= 100 then score = math.max(score, roadLength / (direct * 1.6 + 20)) end
+	if direct <= 1000 then score = math.max(score, roadLength / (direct * (QL.ROAD_OFFROAD or 1.8) + 60)) end
+	return score
 end
+
+local function shorterDirect(sx, sy, goal, roadLength)
+	return directScore(sx, sy, goal, roadLength) > 1
+end
+
+-- One decision per destination, shared by the arrow (QL.RoadNext) and the map lines
+-- (QL.MapRoadPath), and kept while it is close: measured afresh every frame it flipped between the
+-- road and the straight line near the threshold (the arrow swung, the map and the arrow disagreed).
+-- It changes only when the other way is clearly better (15 % past the threshold).
+local directMemo, directMemoSize = {}, 0
+local function destinationKey(goal)
+	return math.floor(goal.x / 5 + 0.5) .. ":" .. math.floor(goal.y / 5 + 0.5)
+end
+local function decideDirect(sx, sy, goal, roadLength)
+	local key = destinationKey(goal)
+	local score = directScore(sx, sy, goal, roadLength)
+	local was = directMemo[key]
+	local now
+	if was == nil then now = score > 1
+	elseif was then now = score > 0.85     -- going straight: back to the road only when it is clearly worth it
+	else now = score > 1.15 end            -- on the road: straight only when clearly shorter
+	if was == nil then
+		directMemoSize = directMemoSize + 1
+		if directMemoSize > 256 then directMemo, directMemoSize = {}, 1 end
+	end
+	directMemo[key] = now
+	return now
+end
+QL.RoadDecideDirect = decideDirect
+function QL.ResetRoadDecisions() directMemo, directMemoSize = {}, 0 end
 
 local function graphFor(roads, continent)
 	if not roads or not roads[continent] or #roads[continent] == 0 then return nil end
@@ -489,7 +522,7 @@ local function currentRoadPoints(entry, sx, sy, continent, displayMap)
 	local foot = { x = wa.x + (wb.x - wa.x) * bestT, y = wa.y + (wb.y - wa.y) * bestT }
 	local remaining = math.sqrt(bestD2) + distance(foot, wb)
 	for i = bestIndex + 1, #world - 1 do remaining = remaining + distance(world[i], world[i + 1]) end
-	if not entry.streets and shorterDirect(sx, sy, world[#world], remaining) then return nil, 'shorter direct path' end
+	if not entry.streets and decideDirect(sx, sy, world[#world], remaining) then return nil, 'shorter direct path' end
 	local x, y = toMap(continent, sx, sy, displayMap)
 	if not x then return nil, 'map projection failed' end
 	local out = { { x = x, y = y } }
@@ -592,7 +625,7 @@ function QL.RoadNext(destination)
 	end
 	local remaining = distance({ x = sx, y = sy }, active.path[active.index])
 	for i = active.index, #active.path - 1 do remaining = remaining + distance(active.path[i], active.path[i + 1]) end
-	if not active.streets and shorterDirect(sx, sy, active.path[#active.path], remaining) then return nil end
+	if not active.streets and decideDirect(sx, sy, active.path[#active.path], remaining) then return nil end
 	if active.index >= #active.path then return nil end
 	if not active.target then
 		local p = active.path[active.index]

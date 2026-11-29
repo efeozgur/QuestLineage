@@ -323,6 +323,8 @@ local function build()
 			hoverOn(self)
 			local tip = QL.Tip()
 			tip:SetOwner(self, "ANCHOR_LEFT")
+			-- the creature's face on the right of the tip
+			if self.npc and tip.SetPortrait then tip:SetPortrait(self.npc) end
 			tip:AddLine(self.label or "?", 1, 1, 1)
 			if self.what then tip:AddLine(self.what, 0.85, 0.85, 0.85, true) end
 			if self.where then tip:AddLine(self.where, 0.6, 0.6, 0.6) end

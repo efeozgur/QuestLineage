@@ -27,6 +27,9 @@ local checks = {}
 local arrowUI, plateUI, fontUI, unitUI, barUI, themeUI = {}, {}, {}, {}, {}, {}
 local buildThemeBlock -- forward: the General page's theme group
 local gearUI = {} -- the Gear page's buttons (built by buildGearExtras, labelled by refresh)
+local lineUI = {} -- the route line preview and its colour swatch (Route page)
+local buildLinePreview -- forward: the route line preview row
+local tourUI = {} -- the General page's "Start the tour" button
 local buildUnitBlock -- forward: defined with the page builders, used by build()
 local pages, navButtons = {}, {}
 local texts = {} -- { fontString, englishText, size, bold } re-labelled on refresh
@@ -63,8 +66,14 @@ local ROWS = {
 		label = "Current quest's areas", note = "Soft rings where the objectives are, on the minimap and world map. Hover one for the quest." },
 	{ key = "hideGameAreas", page = "maps", group = "Quests",
 		label = "Hide the game's blue quest area on the minimap", note = "Leaves only QuestLineage's rings." },
-	{ key = "mapRoute", page = "route", group = "On the maps",
-		label = "Route on the world map", note = "The route you build in the Quests list, with numbered stops." },
+	{ key = "routeShow", page = "route", group = "On the maps",
+		label = "How the way shows on the maps", choice = {
+			{ value = "both", label = "Line on both maps" },
+			{ value = "minimap", label = "Line on the minimap only (world map: icons)" },
+			{ value = "world", label = "Line on the world map only (minimap: icons)" },
+			{ value = "icons", label = "Icons only: the next stop large, the others small" },
+			{ value = "none", label = "Nothing on the maps" },
+		}, note = "For a route and for the arrow's target. Icons: the stop you go to, numbered, without a line. The way to your corpse has its own setting (Maps page); editing your own route or a detour always shows its line." },
 	{ key = "corpseRoute", page = "maps", group = "When you die",
 		label = "The way to my corpse", note = "A glowing path on both maps, and the arrow points at the corpse." },
 
@@ -101,9 +110,7 @@ local ROWS = {
 	{ key = "mapPaths", page = "route", group = "Your own routes",
 		label = "\"My route\" panel on the world map", note = "Put stops on the world map yourself (Shift+click while editing), save the route by name and let the arrow follow it." },
 	{ key = "nextQuestOffer", page = "tracking", group = "Other quests nearby",
-		label = "Offer the next quest when the current one is handed in", note = "A small card for five seconds; a click switches to that quest, otherwise nothing changes." },	{ key = "minimapRoute", page = "route", group = "On the maps",
-		label = "Route on the minimap", note = "The way to the arrow's target, or to a route's next stop and the stops after it, on the minimap too; a target further away waits on the rim." },
-	{ key = "worldMapPins", page = "maps", group = "Quests",
+		label = "Offer the next quest when the current one is handed in", note = "A small card for five seconds; a click switches to that quest, otherwise nothing changes." },	{ key = "worldMapPins", page = "maps", group = "Quests",
 		label = "The picked zone's quests on the world map", note = "The zone open on the Zones tab: its quest pins also on the game's world map, on that zone and on its continent." },
 	{ key = "currentLocked", parent = "currentQuest", page = "tracking", group = "Current quest window",
 		label = "Lock the current quest window", note = "It stays where it stands; the lock in its corner does the same." },
@@ -198,6 +205,23 @@ local ROWS = {
 		label = "Mark the place on the world map", note = "After a click on an icon: the chosen one large with its icon, the others of that kind nearby small (click one to point the arrow there). The marks go when the arrow points elsewhere." },
 	{ key = "routeTurninWait", page = "route", group = "Planning",
 		slider = { min = 100, max = 500, step = 50, text = "Turn-ins wait while other work is within %d%% of their way" }, note = "100% = no waiting: the nearest stop first. Higher: objectives and pickups nearby come before going back to hand in (250%: work up to 2.5 times as far as the turn-in comes first). A turn-in that opens the next quest of a chain is never held back." },
+	{ key = "routeLineStyle", page = "route", group = "Route line",
+		label = "Line style", choice = {
+			{ value = "glow", label = "Glowing: a soft glow, lights flow to the next stop" },
+			{ value = "thin", label = "Thin solid line" },
+			{ value = "dashed", label = "Dashed: the dashes crawl towards the next stop" },
+			{ value = "dotted", label = "Dotted, like breadcrumbs: the dots march on" },
+			{ value = "arrows", label = "Arrows pointing the way" },
+		}, note = "On the world map and the minimap, wherever the line shows (see above). The leg to the next stop moves; the legs after it stay still and fade." },
+	{ key = "routeLineColorMode", page = "route", group = "Route line",
+		label = "Line colour", choice = {
+			{ value = "theme", label = "The theme's colours" },
+			{ value = "custom", label = "My own colour" },
+		}, note = "The theme: the next leg in the accent, the later ones in its second colour. Your own: the swatch beside it picks the colour; later legs fade." },
+	{ key = "routeLineWidth", page = "route", group = "Route line",
+		slider = { min = 50, max = 200, step = 10, text = "Line thickness: %d%%" }, note = "Lines, dots and arrows grow or shrink together." },
+	{ key = "routeLinePreview", page = "route", group = "Route line",
+		build = function(y, x, i) return buildLinePreview(y, x, i) end },
 }
 
 local PAGES = {
@@ -205,7 +229,7 @@ local PAGES = {
 	{ id = "tracking", title = "Quest tracking", hint = "The current quest window, quests offered by NPCs, tooltips." },
 	{ id = "maps", title = "Maps", hint = "What QuestLineage draws on the minimap and the world map." },
 	{ id = "route", title = "Route", hint = "How routes are planned and shown: level range, plan size, maps, getting there.",
-		groups = { "Planning", "Forecast", "On the maps", "Getting there", "Your own routes" } },
+		groups = { "Planning", "Forecast", "On the maps", "Route line", "Getting there", "Your own routes" } },
 	{ id = "arrow", title = "Arrow", hint = "The arrow's look, size and position." },
 	{ id = "gather", title = "Gathering", hint = "Ore veins and herbs around you on the maps, coloured by what they do for your skill. /ql maden and /ql ot show what the database knows.",
 		groups = { "On the maps", "What to mark" } },
@@ -578,7 +602,17 @@ local function refresh()
 	for _, b in ipairs(navButtons) do b.label:SetText(L(b.title)) end
 	for i, row in ipairs(ROWS) do
 		local c = checks[i]
-		if row.slider then
+		if row.build then
+			-- drawn by itself (the route line preview redraws every frame while shown)
+		elseif row.choice then
+			c.label:SetText(L(row.label))
+			local cur = db[row.key]
+			if cur == nil then cur = QL.defaults[row.key] end
+			for n, ch in ipairs(row.choice) do
+				setLabel(c[n], L(ch.label))
+				c[n]:SetChecked(cur == ch.value)
+			end
+		elseif row.slider then
 			local v = math.floor(tonumber(db[row.key]) or QL.defaults[row.key] or row.slider.min)
 			setSlider(c, v)
 			c.label:SetText(L(row.slider.text):format(v))
@@ -602,6 +636,14 @@ local function refresh()
 		end
 		end
 	end
+
+	if tourUI.button then tourUI.button:SetLabel(L("Start the tour")) end
+	-- the route line's own colour
+	if lineUI.swatch then
+		local lc = type(db.routeLineColor) == "table" and db.routeLineColor or QL.Theme.C.accent
+		lineUI.swatch.fill:SetVertexColor(lc[1] or 1, lc[2] or 1, lc[3] or 1, 1)
+	end
+	if lineUI.box and lineUI.box.caption then lineUI.box.caption:SetText(L("Preview")) end
 
 	-- theme
 	if themeUI.radios then
@@ -740,7 +782,26 @@ local function buildRows(pageId, y)
 				y = groupHeading(y, group)
 			end
 			local x = (row.parent or row.parentOff) and 40 or 16
-			if row.slider then
+			if row.build then
+				-- a row that draws itself (a preview): it returns where the next row starts
+				y = row.build(y, x, i)
+			elseif row.choice then
+				-- one radio per value under a label, then the note
+				local lbl = label(y)
+				lbl:SetPoint("TOPLEFT", x + 4, y)
+				y = y - 24
+				local list = { label = lbl }
+				for n, ch in ipairs(row.choice) do
+					list[n] = check("QuestLineageOption" .. i .. "_" .. n, x + 6, y, function()
+						QL.Set(row.key, ch.value)
+						refresh()
+					end, "radio")
+					y = y - 26
+				end
+				list.note = text(y - 2, row.note, 11, QL.Theme.C.muted, x + 4)
+				checks[i] = list
+				y = y - 48
+			elseif row.slider then
 				local sl = row.slider
 				local lbl = label(y)
 				lbl:SetPoint("TOPLEFT", x + 4, y)
@@ -851,6 +912,127 @@ local function buildArrowPage(y)
 	_G.QuestLineageArrowReset = r
 	return y - 44
 end
+
+-- The route line preview: a small dark card with a sample way (you -> the next stop -> a later
+-- stop) drawn with the chosen style, colour and thickness (MapRoute.lua's QL.RouteStrokePieces and
+-- QL.RouteLineColor), moving like on the maps. The colour swatch sits beside "My own colour".
+local function drawLinePreview(box)
+	local style, w = QL.RouteLineLook()
+	for _, pool in ipairs({ box.lines, box.dots, box.arrows }) do for _, o in ipairs(pool) do o:Hide() end end
+	local nl, nd, na = 0, 0, 0
+	local W = box:GetWidth() or 300
+	local pts = { { 18, -40 }, { W * 0.5, -20 }, { W - 22, -38 } }
+	for k = 1, 2 do
+		local a, b = pts[k], pts[k + 1]
+		local c, fade = QL.RouteLineColor(k)
+		local phase = (k == 1 and QL.RouteLineMoves(style)) and (box.clock * 22 * w) or 0
+		for _, pc in ipairs(QL.RouteStrokePieces(a[1], a[2], b[1], b[2], style, w, phase)) do
+			if pc.kind == "line" then
+				nl = nl + 1
+				local l = box.lines[nl]
+				if not l then l = box:CreateLine(nil, pc.glow and "BORDER" or "ARTWORK"); box.lines[nl] = l end
+				l:SetThickness(pc.thick)
+				l:SetColorTexture(c[1], c[2], c[3], pc.alpha * fade)
+				l:SetStartPoint("TOPLEFT", box, pc.x1, pc.y1)
+				l:SetEndPoint("TOPLEFT", box, pc.x2, pc.y2)
+				l:Show()
+			else
+				local t
+				if pc.kind == "dot" then
+					nd = nd + 1
+					t = box.dots[nd]
+					if not t then t = box:CreateTexture(nil, "OVERLAY"); t:SetTexture("Interface\\AddOns\\QuestLineage\\Media\\disc"); box.dots[nd] = t end
+				else
+					na = na + 1
+					t = box.arrows[na]
+					if not t then t = box:CreateTexture(nil, "OVERLAY"); t:SetTexture("Interface\\AddOns\\QuestLineage\\Media\\arrow"); box.arrows[na] = t end
+					if t.SetRotation then t:SetRotation(pc.angle or 0) end
+				end
+				t:SetSize(pc.size, pc.size)
+				t:SetVertexColor(c[1], c[2], c[3], pc.alpha * fade)
+				t:ClearAllPoints()
+				t:SetPoint("CENTER", box, "TOPLEFT", pc.x, pc.y)
+				t:Show()
+			end
+		end
+		-- glowing: a light flowing along the next leg
+		if k == 1 and style == "glow" then
+			local f = (box.clock * 0.6) % 1
+			nd = nd + 1
+			local t = box.dots[nd]
+			if not t then t = box:CreateTexture(nil, "OVERLAY"); t:SetTexture("Interface\\AddOns\\QuestLineage\\Media\\disc"); box.dots[nd] = t end
+			t:SetSize(7 * w, 7 * w)
+			t:SetVertexColor(c[1], c[2], c[3], 0.4 + 0.6 * math.sin(f * math.pi))
+			t:ClearAllPoints()
+			t:SetPoint("CENTER", box, "TOPLEFT", a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f)
+			t:Show()
+		end
+	end
+	-- the stops: the next one in the accent, the later one in the second colour
+	local C = QL.Theme.HUD or QL.Theme.C
+	for k, bdg in ipairs({ box.stop1, box.stop2 }) do
+		local p = pts[k + 1]
+		local c = QL.RouteLineColor(k)
+		bdg.ring:SetVertexColor(c[1], c[2], c[3], 1)
+		bdg:ClearAllPoints()
+		bdg:SetPoint("CENTER", box, "TOPLEFT", p[1], p[2])
+	end
+	box.you:ClearAllPoints()
+	box.you:SetPoint("CENTER", box, "TOPLEFT", pts[1][1], pts[1][2])
+	box.you:SetVertexColor(C.accent[1], C.accent[2], C.accent[3], 1)
+	QL.routeLinePreviewDrawn = { lines = nl, dots = nd, arrows = na, style = style }
+end
+
+buildLinePreview = function(y, x, i)
+	local T, C = QL.Theme, QL.Theme.C
+	local box = CreateFrame("Frame", "QuestLineageRouteLinePreview", root)
+	box:SetPoint("TOPLEFT", root, "TOPLEFT", x + 4, y - 4)
+	box:SetSize(CONTENT_W - x - 40, 60)
+	T.Fill(box, C.canvas)
+	T.Border(box, C.line)
+	box.caption = T.Text(box, 9, C.dim, nil, true)
+	box.caption:SetPoint("TOPLEFT", 6, -4)
+	box.lines, box.dots, box.arrows = {}, {}, {}
+	box.clock = 0
+	local function stop(n)
+		local b = CreateFrame("Frame", nil, box)
+		b:SetSize(16, 16)
+		b:SetFrameLevel(box:GetFrameLevel() + 3)
+		b.disc = b:CreateTexture(nil, "ARTWORK")
+		b.disc:SetTexture("Interface\\AddOns\\QuestLineage\\Media\\disc")
+		b.disc:SetAllPoints()
+		b.disc:SetVertexColor(QL.Theme.PanelA(0.95))
+		b.ring = b:CreateTexture(nil, "ARTWORK", nil, 1)
+		b.ring:SetTexture("Interface\\AddOns\\QuestLineage\\Media\\ring")
+		b.ring:SetAllPoints()
+		b.num = T.Text(b, 9, C.text, nil, true)
+		b.num:SetPoint("CENTER", 0, 0)
+		b.num:SetText(tostring(n))
+		return b
+	end
+	box.stop1, box.stop2 = stop(1), stop(2)
+	box.you = box:CreateTexture(nil, "OVERLAY")
+	box.you:SetTexture("Interface\\AddOns\\QuestLineage\\Media\\disc")
+	box.you:SetSize(9, 9)
+	box:SetScript("OnUpdate", function(self, elapsed)
+		self.clock = self.clock + (elapsed or 0)
+		self.since = (self.since or 0) + (elapsed or 0)
+		if self.since < 0.033 then return end
+		self.since = 0
+		pcall(drawLinePreview, self)
+	end)
+	box:SetScript("OnShow", function(self) pcall(drawLinePreview, self) end)
+	lineUI.box = box
+	pcall(drawLinePreview, box)
+	-- the swatch beside "My own colour"
+	for j, row in ipairs(ROWS) do
+		if row.key == "routeLineColorMode" and checks[j] and checks[j][2] then
+			lineUI.swatch = swatch("QuestLineageRouteLineSwatch", checks[j][2], "routeLineColor", "routeLineColorMode")
+		end
+	end
+	return y - 76
+end
+QL.DrawRouteLinePreview = function() if lineUI.box then pcall(drawLinePreview, lineUI.box) end end
 
 -- The gear page's buttons: open the gear window, put the auction panel back beside the auction house.
 
@@ -1185,7 +1367,24 @@ local function build()
 			y = buildPlatePage(y)
 		else
 			y = buildRows(def.id, y)
-			if def.id == "general" then y = buildUnitBlock(y); y = buildThemeBlock(y) end
+			if def.id == "general" then
+				y = buildUnitBlock(y); y = buildThemeBlock(y)
+				-- the tour (Tour.lua): start it again
+				y = groupHeading(y - 4, "Tour")
+				tourUI.note = text(y, "A short walk through QuestLineage: a few choices, then every window explained beside it.", 11, QL.Theme.C.muted, 20)
+				y = y - 36
+				local tb = QL.Theme.Button(root, 170, 26)
+				tb:SetPoint("TOPLEFT", 20, y)
+				tb:SetActive(true)
+				tb:SetScript("OnClick", function()
+					local w = rawget(_G, "QuestLineageSettings")
+					if w then w:Hide() end
+					if QL.StartTour then QL.StartTour() end
+				end)
+				tourUI.button = tb
+				_G.QuestLineageTourButton = tb
+				y = y - 44
+			end
 			if def.id == "where" then y = buildBarExtras(y) end
 			if def.id == "gear" then y = buildGearExtras(y) end
 		end

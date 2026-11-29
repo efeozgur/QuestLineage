@@ -147,7 +147,7 @@ Settings = { RegisterCanvasLayoutCategory = function() return { GetID = function
 -- Load ------------------------------------------------------------------------------
 QuestLineageDB = nil
 local QL = {}
-for _, file in ipairs({ "Core.lua", "Locale.lua", "Data.lua", "Zone.lua", "State.lua", "Chain.lua", "Details.lua", "Nav.lua", "Theme.lua", "Brand.lua", "Tree.lua", "Inspector.lua", "ZoneMap.lua", "Window.lua", "Arrow.lua", "Route.lua", "Plan.lua", "MapRoute.lua", "Services.lua", "Travel.lua", "QuickBar.lua", "Toast.lua", "Current.lua", "QuestActions.lua", "Plates.lua", "QuestAreas.lua", "Corpse.lua", "Paths.lua", "Nearby.lua", "Trainer.lua", "Gather.lua", "Gear.lua", "Auction.lua", "QuestCard.lua", "MinimapButton.lua", "Hooks.lua", "Items.lua", "Options.lua" }) do
+for _, file in ipairs({ "Core.lua", "Locale.lua", "Data.lua", "Zone.lua", "State.lua", "Chain.lua", "Details.lua", "Nav.lua", "Theme.lua", "Brand.lua", "Tree.lua", "Inspector.lua", "ZoneMap.lua", "Window.lua", "Arrow.lua", "Route.lua", "Plan.lua", "MapRoute.lua", "Services.lua", "Travel.lua", "QuickBar.lua", "Toast.lua", "Current.lua", "QuestActions.lua", "Plates.lua", "QuestAreas.lua", "Corpse.lua", "Paths.lua", "Nearby.lua", "Trainer.lua", "Gather.lua", "Gear.lua", "Auction.lua", "QuestCard.lua", "MinimapButton.lua", "Hooks.lua", "Items.lua", "Options.lua", "Tour.lua" }) do
 	assert(loadfile(file))("QuestLineage", QL)
 end
 for _, fn in ipairs(QL.events.PLAYER_LOGIN) do fn("PLAYER_LOGIN") end
@@ -1309,11 +1309,88 @@ do
 	QL.ArrowTarget = function() return { corpse = true, points = {} } end
 	Eq(QL.MinimapRoutePoints(half), nil, "the corpse is left to Corpse.lua")
 	QL.ArrowTarget = targetOf
-	-- the setting turns it off
+	-- how the way shows (routeShow): icons only = the stops without lines
+	QL.MapRouteStops = function()
+		return {
+			{ id = 5, n = 1, spot = { map = 1411, x = 0.52, y = 0.4 } },
+			{ id = 2, n = 2, spot = { map = 1411, x = 0.53, y = 0.41 } },
+		}, { index = 1, total = 2 }
+	end
+	QL.Set("routeShow", "icons")
+	QL.DrawMinimapRoute()
+	d = QL.minimapRouteDrawn
+	Check(d and d.legs == 0, "icons only: no line on the minimap")
+	Eq(d and d.badges, 2, "but both stops")
+	QL.Set("routeShow", "world")
+	QL.DrawMinimapRoute()
+	Eq(QL.minimapRouteDrawn.legs, 0, "line on the world map only: icons on the minimap")
+	QL.Set("routeShow", "minimap")
+	QL.DrawMinimapRoute()
+	Check(QL.minimapRouteDrawn.legs > 0, "line on the minimap only: the minimap has it")
+	-- nothing on the maps
 	QL.MapRouteStops = stopsOf
-	QL.Set("minimapRoute", false)
-	Eq(QL.MinimapRoutePoints(half), nil, "off by the setting")
-	QL.Set("minimapRoute", true)
+	QL.Set("routeShow", "none")
+	Eq(QL.MinimapRoutePoints(half), nil, "nothing on the maps: none on the minimap")
+	QL.Set("routeShow", "both")
+	-- line styles: the pieces of one 100 px leg, and every style drawn on the minimap
+	local function kinds(list)
+		local n = { line = 0, dot = 0, arrow = 0 }
+		for _, pc in ipairs(list) do n[pc.kind] = n[pc.kind] + 1 end
+		return n
+	end
+	local k = kinds(QL.RouteStrokePieces(0, 0, 100, 0, "glow", 1, 0))
+	Eq(k.line, 2, "glowing: glow and core")
+	Eq(kinds(QL.RouteStrokePieces(0, 0, 100, 0, "thin", 1, 0)).line, 1, "thin: one line")
+	local dashes = QL.RouteStrokePieces(0, 0, 100, 0, "dashed", 1, 0)
+	Check(#dashes >= 4 and #dashes <= 6, "dashed: about five dashes: " .. #dashes)
+	local moved = QL.RouteStrokePieces(0, 0, 100, 0, "dashed", 1, 5)
+	Check(math.abs(moved[2].x1 - dashes[2].x1 - 5) < 1e-6, "the dashes move with the phase")
+	local dk = kinds(QL.RouteStrokePieces(0, 0, 100, 0, "dotted", 1, 0))
+	Check(dk.dot >= 7 and dk.line == 0, "dotted: dots only: " .. dk.dot)
+	local arr = QL.RouteStrokePieces(0, 0, 0, 100, "arrows", 1, 0)
+	local ak = kinds(arr)
+	Check(ak.line == 1 and ak.arrow >= 2, "arrows: a thin line and arrowheads")
+	Check(math.abs(arr[2].angle) < 1e-6, "an arrow on a leg going up points up (no turn)")
+	local right = QL.RouteStrokePieces(0, 0, 100, 0, "arrows", 1, 0)
+	Check(math.abs(right[2].angle + math.pi / 2) < 1e-6, "going right: turned a quarter clockwise")
+	Eq(QL.RouteStrokePieces(0, 0, 100, 0, "thin", 2, 0)[1].thick, 4, "thickness x2")
+	Eq(#QL.RouteStrokePieces(5, 5, 5, 5, "dotted", 1, 0), 0, "a leg of no length draws nothing")
+	-- colours: the theme, or your own fading on later legs
+	QL.DB().routeLineColorMode = "custom"
+	QL.DB().routeLineColor = { 0.9, 0.2, 0.1 }
+	local c1, f1 = QL.RouteLineColor(1)
+	local c3, f3 = QL.RouteLineColor(3)
+	Check(c1[1] == 0.9 and f1 == 1 and c3[1] == 0.9 and f3 < 1, "your own colour, later legs fading")
+	QL.DB().routeLineColorMode, QL.DB().routeLineColor = nil, nil
+	Eq(QL.RouteLineColor(1), QL.Theme.HUD.accent, "the theme's accent by default")
+	for _, style in ipairs(QL.ROUTE_LINE_STYLES) do
+		QL.DB().routeLineStyle = style
+		QL.MapRouteStops = function()
+			return { { id = 5, n = 1, spot = { map = 1411, x = 0.52, y = 0.4 } }, { id = 2, n = 2, spot = { map = 1411, x = 0.53, y = 0.41 } } }, { index = 1, total = 2 }
+		end
+		QL.DrawMinimapRoute()
+		Check(QL.minimapRouteDrawn and QL.minimapRouteDrawn.legs == 2, style .. ": both legs on the minimap")
+	end
+	QL.DB().routeLineStyle = nil
+	QL.MapRouteStops = stopsOf
+	Eq(#QL.errors, 0, "every line style draws without errors: " .. table.concat(QL.errors, " | "))
+	-- the pure rule and the old saves
+	local rd = {}
+	for _, v in ipairs({ "both", "minimap", "world", "icons", "none" }) do
+		QL.DB().routeShow = v
+		rd[#rd + 1] = v .. "=" .. tostring(QL.RouteDisplay("world")) .. "/" .. tostring(QL.RouteDisplay("minimap"))
+	end
+	Eq(table.concat(rd, " "), "both=line/line minimap=icons/line world=line/icons icons=icons/icons none=nil/nil", "what each choice draws (world/minimap)")
+	QL.DB().routeShow = "both"
+	local old = { mapRoute = false, minimapRoute = true }
+	QL.MigrateRouteShow(old)
+	Eq(old.routeShow, "minimap", "an old save with the world map off: the line on the minimap only")
+	old = { mapRoute = false, minimapRoute = false }
+	QL.MigrateRouteShow(old)
+	Eq(old.routeShow, "none", "both off: nothing")
+	old = {}
+	QL.MigrateRouteShow(old)
+	Eq(old.routeShow, nil, "nothing saved: the default stays")
 	Eq(#QL.errors, 0, "minimap route without errors: " .. table.concat(QL.errors, " | "))
 end
 
@@ -1352,7 +1429,9 @@ WorldMapFrame.shown = true
 WorldMapFrame.scripts.OnShow(WorldMapFrame)
 do
 	local savedInfo, savedLocate, savedRoad, savedTrip, savedActive = QL.RouteInfo, QL.Locate, QL.RoadNext, QL.TripNext, QL.RouteActive
-	local chosen, other = { map = 1411, x = 0.6, y = 0.4 }, { map = 1411, x = 0.55, y = 0.4 }
+	-- the route's spot is one of the target's points (the same place in another table)
+	local tp = QL.ArrowTarget().points[#QL.ArrowTarget().points]
+	local chosen, other = { map = tp.map, x = tp.x, y = tp.y }, { map = 1411, x = 0.55, y = 0.4 }
 	local sought
 	QL.RouteInfo = function() return { next = 3, index = 1, total = 2, spots = { chosen } } end
 	QL.RouteActive = function() return true end
@@ -1360,6 +1439,13 @@ do
 	QL.RoadNext = function(p) sought = p; return { dx = 5, dy = 10, dist = 11, point = p }, 2, 4 end
 	QL.UpdateArrow()
 	Eq(sought, chosen, "arrow follows the route planner's selected spot")
+	-- a spot from before a stage change (not one of the quest's points now) is not followed
+	local stale = { map = 1411, x = 0.01, y = 0.99 }
+	QL.RouteInfo = function() return { next = 3, index = 1, total = 2, spots = { stale } } end
+	QL.UpdateArrow()
+	Check(sought ~= stale, "a stale route spot is ignored")
+	QL.RouteInfo = function() return { next = 3, index = 1, total = 2, spots = { chosen } } end
+	QL.UpdateArrow()
 	Eq(arrow.dist.text, "40", "distance remains the destination distance while steering to a road waypoint")
 	Check(arrow.label.text:find("Follow road", 1, true), "road mode is understandable")
 	Check(arrow.label.text:find("Route 1/2", 1, true), "route progress remains visible on road")
@@ -1433,12 +1519,26 @@ end
 Eq(#QL.errors, 0, "map route draws without errors: " .. table.concat(QL.errors, " | "))
 -- a route with placed stops draws one badge per stop
 QL.SetArrowTarget(3)
-QL.Set("mapRoute", false)
+for _, style in ipairs(QL.ROUTE_LINE_STYLES) do
+	QL.Set("routeLineStyle", style)
+	QL.RefreshMapRoute()
+	for _, fr in ipairs(frames) do
+		if fr.parent == mapCanvas and fr.scripts.OnUpdate then fr.scripts.OnUpdate(fr, 0.3); fr.scripts.OnUpdate(fr, 0.02) end
+	end
+end
+QL.Set("routeLineStyle", "glow")
+Eq(#QL.errors, 0, "the world map draws every line style without errors: " .. table.concat(QL.errors, " | "))
+QL.Set("routeShow", "icons")
+QL.RefreshMapRoute()
+local iconBadges = 0
+for _, fr in ipairs(frames) do if fr.kind == "Button" and fr.num and fr.questId == 3 and fr.shown then iconBadges = iconBadges + 1 end end
+Eq(iconBadges, 1, "icons only: the stop's badge stays on the world map")
+QL.Set("routeShow", "none")
 QL.RefreshMapRoute()
 local hiddenAll = true
 for _, fr in ipairs(frames) do if fr.kind == "Button" and fr.num and fr.questId == 3 and fr.shown then hiddenAll = false end end
-Check(hiddenAll, "the setting turns it off")
-QL.Set("mapRoute", true)
+Check(hiddenAll, "nothing on the maps: the world map is empty")
+QL.Set("routeShow", "both")
 QL.ClearArrow()
 WorldMapFrame.shown = false
 
@@ -2507,7 +2607,15 @@ do
 	Eq(QuestLineageTargetButton2.itemName, "Boar Ribs", "the tooltip knows the item")
 	Check(QuestLineageTargetButton2.itemIconPath ~= nil, "and its picture")
 	QuestLineageTargetButton2.scripts.OnEnter(QuestLineageTargetButton2)
+	local tipFrame = QL.Tip()
+	Eq(tipFrame.portraitNpc, QuestLineageTargetButton2.npc, "the tooltip shows the creature's face")
+	Check(tipFrame.portrait and tipFrame.portrait.shown, "on its right")
 	QuestLineageTargetButton2.scripts.OnLeave(QuestLineageTargetButton2)
+	tipFrame:SetOwner(UIParent, "ANCHOR_RIGHT")
+	tipFrame:AddLine("plain")
+	tipFrame:Show()
+	Eq(tipFrame.portrait.shown, false, "other tooltips have no face")
+	tipFrame:Hide()
 	Eq(QuestLineageTargetButton1.name.text, "Bob", "every row names its creature")
 	Check((QuestLineageTargetButton1.sub.text or "") ~= "", "and says what it is for: " .. tostring(QuestLineageTargetButton1.sub.text))
 	Check(QuestLineageTargetButton2.sub.text:find("Boar Ribs", 1, true), "the boar drops the ribs: " .. QuestLineageTargetButton2.sub.text)
@@ -3032,6 +3140,30 @@ do
 	Eq(QuestLineageSettings.shown, false, "and closes it")
 	Check(QuestLineageOptionsLauncher, "the game's options keep a small launcher page")
 	Check(QuestLineageOptionsPage1.icon, "menu entries have icons")
+	-- the Route page: one choice for how the way shows, five radios
+	QL.OpenOptions("route")
+	Check(QuestLineageOption15_1 and QuestLineageOption15_5, "five choices for the route on the maps")
+	Eq(QuestLineageOption15_1.checked, true, "line on both maps by default")
+	QuestLineageOption15_4.scripts.OnClick(QuestLineageOption15_4)
+	Eq(QL.DB().routeShow, "icons", "a click picks icons only")
+	Eq(QuestLineageOption15_4.checked, true, "its radio lit")
+	Eq(QuestLineageOption15_1.checked, false, "the others not")
+	QL.Set("routeShow", "both")
+	-- the route line: five styles, colour with a swatch, thickness, a moving preview
+	Check(QuestLineageOption80_1 and QuestLineageOption80_5, "five line styles")
+	Eq(QuestLineageOption80_1.checked, true, "glowing by default")
+	Check(QuestLineageOption81_2 and QuestLineageRouteLineSwatch, "my own colour, with its swatch")
+	Check(QuestLineageOption82, "a thickness slider")
+	Check(QuestLineageRouteLinePreview, "a preview of the line")
+	QuestLineageOption80_5.scripts.OnClick(QuestLineageOption80_5)
+	Eq(QL.DB().routeLineStyle, "arrows", "a click picks arrows")
+	QuestLineageRouteLinePreview.scripts.OnUpdate(QuestLineageRouteLinePreview, 0.05)
+	Check(QL.routeLinePreviewDrawn and QL.routeLinePreviewDrawn.style == "arrows" and QL.routeLinePreviewDrawn.arrows > 0, "the preview shows arrows")
+	QuestLineageOption80_3.scripts.OnClick(QuestLineageOption80_3)
+	QuestLineageRouteLinePreview.scripts.OnUpdate(QuestLineageRouteLinePreview, 0.05)
+	Check(QL.routeLinePreviewDrawn.lines >= 4, "dashed in the preview")
+	QuestLineageOption80_1.scripts.OnClick(QuestLineageOption80_1)
+	QuestLineageSettings:Hide()
 	-- the gear tab on the current quest window opens and closes the same window
 	local gearTab = QuestLineageCurrent and QuestLineageCurrent.gear
 	Check(gearTab, "the current quest window has a gear tab")
@@ -3072,6 +3204,87 @@ do
 	Check(not hasLevel(QL.OfferWarnings(4, ctx)), "the setting turns it off")
 	QL.DB().levelWarning = nil
 	QL.DB().planLevelAbove = nil
+end
+
+-- the arrow holds its point: another spot takes over only when clearly nearer
+do
+	local realLocate = QL.Locate
+	local A, B = { map = 1, x = 0.1, y = 0.1 }, { map = 1, x = 0.2, y = 0.2 }
+	local dist = { [A] = 100, [B] = 110 }
+	local t = { points = { A, B } }
+	QL.Locate = function(target)
+		if #target.points == 1 then local p = target.points[1]; return { point = p, dist = dist[p], dx = 0, dy = dist[p] } end
+		local best = dist[A] <= dist[B] and A or B
+		return { point = best, dist = dist[best], dx = 0, dy = dist[best] }
+	end
+	Eq(QL.SteadyLocate(t).point, A, "the nearer spot")
+	dist[A], dist[B] = 105, 98
+	Eq(QL.SteadyLocate(t).point, A, "a spot only a little nearer does not take over")
+	dist[B] = 60
+	Eq(QL.SteadyLocate(t).point, B, "a clearly nearer spot does")
+	QL.Locate = realLocate
+end
+
+-- the first-run tour: a setup, then every window explained
+do
+	local before = #QL.errors
+	QuestLineageDB.tourDone = nil
+	local w = QuestLineageFrame
+	if w then w:Hide() end
+	Check(QL.StartTour(), "the tour starts")
+	Check(QuestLineageTour and QuestLineageTour.shown, "its card shows")
+	Eq(QL.tourShown.id, "welcome", "on the welcome step")
+	-- setup: the choices set the settings at once
+	QL.TourNext()
+	Eq(QL.tourShown.id, "lang", "the language step")
+	QL.TourNext()
+	Eq(QL.tourShown.id, "theme", "the theme step")
+	QL.TourNext()
+	Eq(QL.tourShown.id, "route", "the route step")
+	local body = QuestLineageTour.body
+	local picked
+	for _, b in ipairs(body.parts) do
+		if b.label and b.label.text and b.label.text:find("Icons only", 1, true) then picked = b end
+	end
+	Check(picked, "the route step offers icons only")
+	picked.scripts.OnClick(picked)
+	Eq(QL.DB().routeShow, "icons", "a click sets it")
+	QL.Set("routeShow", "both")
+	QL.TourNext()
+	Eq(QL.tourShown.id, "parts", "the screen parts step")
+	-- the walk: every step to the end, windows opened for a step closed when it is left
+	local seen, openedMain = {}, false
+	while QL.tourState.active and QL.tourState.index < #QL.TOUR_STEPS do
+		QL.TourNext()
+		seen[#seen + 1] = QL.tourShown.id
+		if QL.tourShown.id == "rail" then openedMain = QuestLineageFrame and QuestLineageFrame.shown end
+		if QL.tourShown.id == "routes" then Eq(QuestLineageFrame.shown, false, "the main window closed again when no step needs it") end
+	end
+	Eq(#seen, #QL.TOUR_STEPS - 5, "every step shown: " .. table.concat(seen, ","))
+	Check(openedMain, "the main window opened for its steps")
+	Eq(QL.tourShown.id, "settings", "the last step")
+	QL.TourBack()
+	Eq(QL.tourShown.id, "more", "back one step")
+	QL.TourNext()
+	-- combat: the tour waits and comes back
+	for _, fn in ipairs(QL.events.PLAYER_REGEN_DISABLED or {}) do fn("PLAYER_REGEN_DISABLED") end
+	Eq(QuestLineageTour.shown, false, "hidden in combat")
+	Eq(QL.tourState.active, true, "but not over")
+	for _, fn in ipairs(QL.events.PLAYER_REGEN_ENABLED or {}) do fn("PLAYER_REGEN_ENABLED") end
+	Eq(QuestLineageTour.shown, true, "back after combat")
+	QL.TourNext() -- finish
+	Eq(QL.tourState.active, false, "finished")
+	Eq(QuestLineageDB.tourDone, true, "seen: not shown again")
+	Eq(QuestLineageSettings.shown, false, "the settings it opened closed again")
+	-- skipping counts as seen; /ql tour starts it again
+	QuestLineageDB.tourDone = nil
+	QL.Command("tour")
+	Eq(QL.tourState.active, true, "/ql tour starts it")
+	QuestLineageTour:Hide() -- Escape
+	Eq(QL.tourState.active, false, "Escape skips it")
+	Eq(QuestLineageDB.tourDone, true, "skipped: seen")
+	Check(QuestLineageTourButton, "the settings have a button for it")
+	Eq(#QL.errors, before, "the tour without errors: " .. table.concat(QL.errors, " | "))
 end
 
 Eq(#QL.errors, 0, "no captured errors: " .. table.concat(QL.errors, " | "))

@@ -371,16 +371,47 @@ local function drawPreview()
 	fitBand(frame.labelBand, frame.label)
 end
 
+-- The nearest of a target's points, held steady: with creatures spread over two places about as far
+-- away, the nearest flipped between them as you walked and the arrow swung. Another point takes over
+-- only when it is clearly nearer (by a fifth and 15 yd).
+local held = { target = nil, point = nil, one = nil }
+local function steadyLocate(t)
+	local loc = QL.Locate(t)
+	if not loc or loc.otherMap or not t.points or #t.points < 2 then
+		held.target, held.point = t, loc and loc.point
+		return loc
+	end
+	if held.target == t and held.point and held.point ~= loc.point then
+		if not held.one or held.one.points[1] ~= held.point then held.one = { points = { held.point } } end
+		local old = QL.Locate(held.one)
+		if old and not old.otherMap and not (loc.dist < old.dist * 0.8 - 15) then return old end
+	end
+	held.target, held.point = t, loc.point
+	return loc
+end
+QL.SteadyLocate = steadyLocate
+
+-- Is this map spot one of the target's points (the same place, whatever table it sits in)?
+local function samePlace(a, b)
+	return a and b and a.map == b.map and math.abs((a.x or 0) - (b.x or 0)) < 1e-6 and math.abs((a.y or 0) - (b.y or 0)) < 1e-6
+end
+local function spotOfTarget(t, spot)
+	for _, p in ipairs(t.points or {}) do if samePlace(p, spot) then return true end end
+	return false
+end
+
 function QL.UpdateArrow()
 	if not frame then return end
 	if not target then
 		if preview then drawPreview() end
 		return
 	end
-	local loc = QL.Locate(target)
+	local loc = steadyLocate(target)
 	frame.title:SetText(target.title or QL.QuestTitle(questId))
 	local ri = QL.RouteInfo and QL.RouteInfo()
-	if ri and ri.next == questId and ri.spots and ri.spots[1] then
+	-- the route's chosen spot for its next stop (the map's line goes there too), when it still belongs
+	-- to what the quest needs now: a spot from before a stage change would send the arrow back
+	if ri and ri.next == questId and ri.spots and ri.spots[1] and spotOfTarget(target, ri.spots[1]) then
 		local spot = ri.spots[1]
 		if not routeSpotTarget or routeSpotTarget.points[1] ~= spot then routeSpotTarget = { points = { spot } } end
 		loc = QL.Locate(routeSpotTarget) or loc
