@@ -197,7 +197,80 @@ local function twoOptWeighted(seq, start)
 	return seq
 end
 
-function QL.PlanRoute(ids, ctx, fixedOrder)
+-- The best order by trying them all (opts.best, a handful of stops): each stop at its point nearest
+-- the one before; the cost is weightedCost's (a waiting turn-in counts more while work comes after
+-- it). The real length so far is a lower bound of that cost, so a branch longer than the best whole
+-- way is cut.
+local EXACT_MAX = 7
+local function exactOrder(stops, start)
+	local n = #stops
+	local best, bestSeq = math.huge, nil
+	local used, seq, ats = {}, {}, {}
+	local function evaluate()
+		local work, workAfter = false, {}
+		for i = n, 1, -1 do
+			workAfter[i] = work
+			if (seq[i].weight or 1) == 1 then work = true end
+		end
+		local total, prev = 0, start
+		for i = 1, n do
+			total = total + math.sqrt(d2(prev, ats[i])) * (workAfter[i] and (seq[i].weight or 1) or 1)
+			prev = ats[i]
+		end
+		return total
+	end
+	local function walk(depth, cur, real)
+		if real >= best then return end
+		if depth > n then
+			local c = evaluate()
+			if c < best then
+				best = c
+				bestSeq = {}
+				for i = 1, n do bestSeq[i] = { stop = seq[i], at = ats[i] } end
+			end
+			return
+		end
+		for i = 1, n do
+			if not used[i] then
+				used[i] = true
+				local p, d = nearestOf(stops[i].pts, cur)
+				seq[depth], ats[depth] = stops[i], p
+				walk(depth + 1, p, real + math.sqrt(d))
+				used[i] = false
+			end
+		end
+	end
+	walk(1, start, 0)
+	return bestSeq
+end
+
+-- Or-opt: take one stop out and put it back where the whole way costs least, until nothing gains.
+local function orOpt(seq, start)
+	local n = #seq
+	if n < 3 then return seq end
+	local best = weightedCost(seq, start)
+	local improved, passes = true, 0
+	while improved and passes < 20 do
+		improved, passes = false, passes + 1
+		for i = 1, n do
+			local s = table.remove(seq, i)
+			local bestJ, bestC = i, nil
+			for j = 1, n do
+				table.insert(seq, j, s)
+				local c = weightedCost(seq, start)
+				if not bestC or c < bestC then bestJ, bestC = j, c end
+				table.remove(seq, j)
+			end
+			table.insert(seq, bestJ, s)
+			if bestC + 1e-6 < best then best, improved = bestC, true end
+		end
+	end
+	return seq
+end
+
+-- opts.best (the "Recalculate" button): the best order of all for up to 7 stops, else nearest first +
+-- 2-opt + or-opt. Normal re-plans (a stage change, a hand-in) keep the quicker way.
+function QL.PlanRoute(ids, ctx, fixedOrder, opts)
 	ctx = ctx or QL.Context()
 	local result = { order = {}, legs = {}, total = 0, unplaced = {}, spots = {} }
 	local map, px, py = QL.PlayerPosition()
@@ -266,6 +339,19 @@ function QL.PlanRoute(ids, ctx, fixedOrder)
 			cur = bp
 		end
 		if weighted then twoOptWeighted(seq, start) else twoOpt(seq, start) end
+		if opts and opts.best then
+			if #seq <= EXACT_MAX then
+				local exact = exactOrder(seq, start)
+				if exact then
+					for i, e in ipairs(exact) do e.stop.at = e.at; seq[i] = e.stop end
+				end
+			else
+				orOpt(seq, start)
+				-- each stop again at its point nearest the one before, in the new order
+				local cur = start
+				for _, s in ipairs(seq) do s.at = nearestOf(s.pts, cur); cur = s.at end
+			end
+		end
 		local prev = start
 		for _, s in ipairs(seq) do
 			result.order[#result.order + 1] = s.id
@@ -418,6 +504,7 @@ end
 
 -- reorder: a quest's stage changed (or one was handed in): a staged route orders what is left again
 -- from where you stand, the turn-ins waiting while other work is near (QL.TurninWait > 1)
+local bestOnce -- the next re-plan tries every order (QL.RecalculateRoute)
 local function replan(quiet, reorder)
 	if not route then return end
 	local ctx = QL.Context()
@@ -492,7 +579,8 @@ local function replan(quiet, reorder)
 		for _, id in ipairs(keep) do if wanted[id] then ordered[#ordered + 1] = id; wanted[id] = nil end end
 		keep, route.ids, route.manualOrder = ordered, ordered, ordered
 	end
-	local plan = QL.PlanRoute(keep, ctx, route.manualOrder ~= nil)
+	local plan = QL.PlanRoute(keep, ctx, route.manualOrder ~= nil, bestOnce and { best = true } or nil)
+	bestOnce = nil
 	route.plan = plan.order
 	route.spots = plan.spots
 	route.total = plan.total
@@ -528,6 +616,8 @@ function QL.StartRoute(ids, quiet, manual, steps)
 		steps = type(steps) == "table" and #steps > 0 and steps or nil, name = newRouteName() }
 	-- the ticks became this route: clear them, or they would come back as ticks when it ends
 	selected, selOrder = {}, {}
+	-- a new route of your own picks (no hand order, no plan's steps): its shortest order from here
+	if not route.manualOrder and not route.steps then bestOnce = true end
 	replan(true)
 	if route and not quiet then
 		QL.Print(L("Route: %d stops · about %s"):format(#route.plan, QL.DistanceTextYards(route.total)))
@@ -653,6 +743,46 @@ function QL.ResumeRoute()
 	end
 	store()
 	QL.Fire("ROUTE_CHANGED")
+	return true
+end
+
+-- "Recalculate": the running route in its best order from where you stand, whatever happened to it:
+-- your own order, an old plan's steps, a kept re-order, being off the route and the road choices are
+-- dropped (the quests and what is done stay). Returns false without a route; the card says the old
+-- and the new straight-line length.
+function QL.RecalculateRoute()
+	if not route then
+		QL.Print(L("No route is running."), "warn")
+		return false
+	end
+	local before, oldOrder = route.total, table.concat(route.plan or route.ids or {}, ",")
+	local seen, ids = {}, {}
+	for _, id in ipairs(route.ids or {}) do
+		if not seen[id] then seen[id] = true; ids[#ids + 1] = id end
+	end
+	route.ids = ids
+	route.manualOrder, route.reordered, route.steps, route.signature = nil, nil, nil, nil
+	route.off, route.offId = nil, nil
+	route.gone = route.gone or {}
+	if QL.ResetRoadDecisions then QL.ResetRoadDecisions() end
+	bestOnce = true
+	replan(true)
+	if not route then return true end -- every stop was already done
+	local fmt = QL.FormatDistance or function(y) return math.floor(y) .. " yd" end
+	if table.concat(route.plan or {}, ",") == oldOrder then
+		QL.Print(L("The route is already in its shortest order (%d stops)."):format(#route.ids), "info")
+	else
+		local text = L("Route recalculated · %d stops · ~%s"):format(#route.ids, fmt(route.total or 0))
+		if type(before) == "number" and before > 0 then text = text .. "  " .. L("(before ~%s)"):format(fmt(before)) end
+		QL.Print(text, "success")
+	end
+	-- the arrow back to the route's first stop
+	local first = route.plan and route.plan[1]
+	if first and QL.SetArrowTarget then
+		route.steering = true
+		QL.SetArrowTarget(first, true)
+		route.steering = nil
+	end
 	return true
 end
 

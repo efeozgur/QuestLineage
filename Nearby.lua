@@ -448,6 +448,84 @@ QL.Event("QUEST_TURNED_IN", function(_, questId)
 	if C_Timer and C_Timer.After then C_Timer.After(0.8, go) else go() end
 end)
 
+-- Quest accepted ---------------------------------------------------------------------------------------
+-- A card about the quest you just took (setting acceptShow = "card", QuestCard.lua's QUEST_ACCEPTED):
+-- its title, objective, XP, distance, where it stands on a running route (or in its chain) and the
+-- route's next stop; a click shows its details (QL.ShowQuestPreview). Not when the chain-continuation
+-- question covers it; held in combat. Test hook QL.lastAcceptedCard.
+local ACCEPT_LIFE = 9
+local acceptWaiting
+local STAGE_WORD = { pickup = "Pick up", objective = "Do", turnin = "Turn in" }
+
+local function firstSentence(text, max)
+	if type(text) ~= "string" or text == "" then return nil end
+	text = text:gsub("%s+", " ")
+	local first = text:match("^(.-[%.!?])%s") or text
+	if #first > max then first = first:sub(1, max - 3):gsub("%s+%S*$", "") .. "..." end
+	return first
+end
+
+function QL.ShowAcceptedCard(id)
+	id = tonumber(id)
+	if not id then return nil end
+	if QL.PendingRouteChain and QL.PendingRouteChain(id) then return nil end
+	if inCombat() then acceptWaiting = id; return nil end
+	local T, C = QL.Theme, QL.Theme.HUD
+	local ctx = QL.Context()
+	local title = QL.QuestTitle(id)
+	-- the head: the route's stop, else the chain's place, else plain
+	local head = L("QUEST ACCEPTED")
+	local ri = QL.RouteActive and QL.RouteActive() and QL.RouteInfo and QL.RouteInfo()
+	local pos
+	if ri and type(ri.order) == "table" then
+		for i, q in ipairs(ri.order) do if q == id then pos = i; break end end
+	end
+	if pos then
+		head = L("ROUTE · STOP %d/%d"):format(pos, #ri.order)
+	else
+		local ch = QL.ChainSummary and QL.ChainSummary(id, ctx)
+		if ch and ch.index and ch.total then head = L("CHAIN %d/%d"):format(ch.index, ch.total) end
+	end
+	local lines = {}
+	lines[#lines + 1] = (QL.LevelMarkup and (QL.LevelMarkup(id, ctx) .. "  ") or "") .. T.Hex(C.text) .. title .. "|r"
+	local obj = firstSentence(QL.QuestObjectives and QL.QuestObjectives(id), 90)
+	if obj then lines[#lines + 1] = T.Hex(C.muted) .. obj .. "|r" end
+	local bits = {}
+	local xp = QL.QuestXPAt and QL.QuestXPAt(id, ctx.level)
+	if type(xp) == "number" and xp > 0 then bits[#bits + 1] = T.Hex(T.STATUS.done) .. "+" .. QL.XPText(xp) .. "|r" end
+	local where = QL.DistanceText and QL.DistanceText(id, ctx)
+	if where then bits[#bits + 1] = where end
+	if #bits > 0 then lines[#lines + 1] = table.concat(bits, T.Hex(C.dim) .. "  ·  |r") end
+	-- on a route: what comes after it
+	local nextId = pos and ri.order[pos + 1]
+	if nextId then
+		local stage = QL.QuestStage and QL.QuestStage(nextId, ctx)
+		lines[#lines + 1] = T.Hex(C.dim) .. L("Next: ") .. "|r" .. (stage and (L(STAGE_WORD[stage]) .. ": ") or "") .. QL.QuestTitle(nextId)
+	end
+	lines[#lines + 1] = T.Hex(C.dim) .. L("Click: details") .. "|r"
+	local text = table.concat(lines, "\n")
+	local function details()
+		if QL.ShowQuestPreview then
+			QL.ShowQuestPreview({ id }, id, { kicker = L("QUEST ACCEPTED"), heading = QL.QuestTitle(id),
+				note = L("In your log now: what it asks, where it is done and what it gives.") })
+		end
+	end
+	QL.lastAcceptedCard = { id = id, head = head, text = text, onClick = details }
+	if QL.DB().toasts ~= false and QL.Toast then
+		local icon, crop = QL.QuestPicture(id)
+		QL.Toast(text, "quest", { head = head, icon = icon, crop = crop, life = ACCEPT_LIFE, onClick = details })
+	else
+		QL.Chat(L("Quest accepted: ") .. title)
+	end
+	return QL.lastAcceptedCard
+end
+
+QL.Event("PLAYER_REGEN_ENABLED", function()
+	local id = acceptWaiting
+	acceptWaiting = nil
+	if id then pcall(QL.ShowAcceptedCard, id) end
+end)
+
 -- New quests nearby -------------------------------------------------------------------------------------
 -- While you travel, the same planner as My adventure (Plan.lua: your level limit, grey quests, the
 -- search radius, quests not taken yet) looks around you now and then: after about 150 yd walked (at
@@ -491,9 +569,188 @@ local function offerCard(list)
 			.. T.Hex(C.muted) .. ((giver and giver.name) and ("  ·  " .. giver.name) or "") .. (where and ("  ·  " .. where) or "") .. "|r"
 	end
 	if #list > OFFER_SHOW then lines[#lines + 1] = T.Hex(C.muted) .. L("and %d more"):format(#list - OFFER_SHOW) .. "|r" end
-	lines[#lines + 1] = T.Hex(C.dim) .. L("Click: open My adventure") .. "|r"
+	lines[#lines + 1] = T.Hex(C.dim) .. L("Click: see the quests") .. "|r"
 	return table.concat(lines, "\n")
 end
+
+-- The quests a "new quests nearby" card offered, in a window of their own: the list on the left
+-- (level, title, giver, distance), the main window's detail panel (QL.Inspector: the giver in 3D,
+-- objective, tasks, rewards, buttons) on the right for the one picked. QuestLineageQuestPreview,
+-- draggable (questPreviewPoint), Escape closes. QL.ShowQuestPreview(ids, pick); test hook
+-- QL.questPreview.
+local preview
+local PV_W, PV_H, PV_LIST = 800, 560, 290
+
+local function previewRow(i)
+	local T, C = QL.Theme, QL.Theme.C
+	local r = CreateFrame("Button", "QuestLineagePreviewRow" .. i, preview.list)
+	r:SetSize(PV_LIST - 24, 58)
+	r.bg = T.Fill(r, { 0, 0, 0, 0 })
+	r.bar = r:CreateTexture(nil, "OVERLAY")
+	r.bar:SetTexture(T.WHITE)
+	r.bar:SetPoint("TOPLEFT"); r.bar:SetPoint("BOTTOMLEFT")
+	r.bar:SetWidth(3)
+	T.Gradient(r.bar, "VERTICAL", C.accent2, C.accent)
+	r.title = T.Text(r, 13, C.text, nil, true)
+	r.title:SetPoint("TOPLEFT", 14, -10); r.title:SetPoint("RIGHT", -10, 0)
+	r.title:SetJustifyH("LEFT")
+	if r.title.SetWordWrap then r.title:SetWordWrap(false) end
+	r.sub = T.Text(r, 11, C.muted)
+	r.sub:SetPoint("TOPLEFT", r.title, "BOTTOMLEFT", 0, -6); r.sub:SetPoint("RIGHT", -10, 0)
+	r.sub:SetJustifyH("LEFT")
+	if r.sub.SetWordWrap then r.sub:SetWordWrap(false) end
+	r:SetScript("OnClick", function(self) if self.questId then QL.ShowQuestPreview(nil, self.questId) end end)
+	r:SetScript("OnEnter", function(self) if not self.active then T.Color(self.bg, C.rowHover) end end)
+	r:SetScript("OnLeave", function(self) if not self.active then T.Color(self.bg, { 0, 0, 0, 0 }) end end)
+	return r
+end
+
+local function buildPreview()
+	if preview or not (CreateFrame and UIParent and QL.Inspector) then return preview end
+	local T, C = QL.Theme, QL.Theme.C
+	local f = CreateFrame("Frame", "QuestLineageQuestPreview", UIParent)
+	preview = f
+	f:SetSize(PV_W, PV_H)
+	local pt = QL.DB().questPreviewPoint
+	if type(pt) == "table" and tonumber(pt[1]) and tonumber(pt[2]) then
+		f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", pt[1], pt[2])
+	else
+		f:SetPoint("CENTER", 0, 40)
+	end
+	f:SetFrameStrata("HIGH")
+	f:SetToplevel(true)
+	f:EnableMouse(true)
+	f:SetMovable(true)
+	if f.SetClampedToScreen then f:SetClampedToScreen(true) end
+	f:RegisterForDrag("LeftButton")
+	f:SetScript("OnDragStart", function(self) self:StartMoving() end)
+	f:SetScript("OnDragStop", function(self)
+		self:StopMovingOrSizing()
+		local left, top = self:GetLeft(), self:GetTop()
+		if left and top then QL.DB().questPreviewPoint = { left, top } end
+	end)
+	T.Fill(f, C.bg)
+	T.Border(f, C.line)
+	if T.Glow then T.Glow(f, C.accent) end
+	local stripe = f:CreateTexture(nil, "OVERLAY")
+	stripe:SetTexture(T.WHITE)
+	stripe:SetPoint("TOPLEFT", 1, -1); stripe:SetPoint("TOPRIGHT", -1, -1)
+	stripe:SetHeight(3)
+	T.Gradient(stripe, "HORIZONTAL", C.accent, C.accent2)
+	f.close = T.CloseButton(f)
+	f.close:SetPoint("TOPRIGHT", -6, -8)
+	-- the left column: heading, the quests, a button to the plan
+	local side = CreateFrame("Frame", nil, f)
+	side:SetPoint("TOPLEFT", 1, -4); side:SetPoint("BOTTOMLEFT", 1, 1)
+	side:SetWidth(PV_LIST)
+	T.Fill(side, C.sidebar)
+	T.Line(side, C.line, "RIGHT")
+	f.kicker = T.Text(side, 10, C.accent, nil, true)
+	f.kicker:SetPoint("TOPLEFT", 16, -18)
+	f.heading = T.Text(side, 16, C.text, nil, true)
+	f.heading:SetPoint("TOPLEFT", f.kicker, "BOTTOMLEFT", 0, -6)
+	f.heading:SetPoint("RIGHT", side, "RIGHT", -14, 0)
+	f.heading:SetJustifyH("LEFT")
+	f.note = T.Text(side, 11, C.muted)
+	f.note:SetPoint("TOPLEFT", f.heading, "BOTTOMLEFT", 0, -6)
+	f.note:SetPoint("RIGHT", side, "RIGHT", -14, 0)
+	f.note:SetJustifyH("LEFT")
+	if f.note.SetWordWrap then f.note:SetWordWrap(true) end
+	f.list = CreateFrame("Frame", nil, side)
+	f.list:SetPoint("TOPLEFT", 12, -108); f.list:SetPoint("BOTTOMRIGHT", -12, 64)
+	f.rows = {}
+	f.plan = T.Button(side, PV_LIST - 32 - 96, 32)
+	f.plan:SetPoint("BOTTOMLEFT", 16, 18)
+	-- a plain Close beside it (not everyone knows Escape closes it)
+	f.closeBtn = T.Button(side, 88, 32)
+	f.closeBtn:SetPoint("LEFT", f.plan, "RIGHT", 8, 0)
+	f.closeBtn:SetScript("OnClick", function() f:Hide() end)
+	f.plan:SetActive(true)
+	f.plan:SetScript("OnClick", function()
+		f:Hide()
+		if QL.OpenPlan then QL.OpenPlan() end
+	end)
+	-- the right: the quest's details, as in the main window
+	f.inspector = QL.Inspector.New(f)
+	f.inspector.frame:SetPoint("TOPLEFT", PV_LIST + 1, -4)
+	f.inspector.frame:SetPoint("BOTTOMRIGHT", -1, 1)
+	-- the corner cross above the detail panel (it would hide under its hero)
+	f.close:SetFrameLevel((f.inspector.frame:GetFrameLevel() or 1) + 50)
+	f:Hide()
+	if UISpecialFrames then table.insert(UISpecialFrames, "QuestLineageQuestPreview") end
+	if T.RewriteOnFirstShow then T.RewriteOnFirstShow(f) end
+	QL.questPreview = f
+	return f
+end
+
+local function drawPreview()
+	local f = preview
+	if not f then return end
+	local T, C = QL.Theme, QL.Theme.C
+	local ctx = QL.Context()
+	local ids = f.ids or {}
+	local o = f.opts or {}
+	f.kicker:SetText(o.kicker or (#ids == 1 and L("A NEW QUEST NEARBY") or L("NEW QUESTS NEARBY")))
+	f.heading:SetText(o.heading or (#ids == 1 and L("While you are passing by") or L("%d quests around you"):format(#ids)))
+	f.note:SetText(o.note or L("Not taken yet, at your level. Pick one to see what it asks, where it starts and what it gives."))
+	f.plan:SetLabel(L("Plan them in My adventure"))
+	f.closeBtn:SetLabel(L("Close"))
+	local y = 0
+	for i, id in ipairs(ids) do
+		local r = f.rows[i] or previewRow(i)
+		f.rows[i] = r
+		r.questId = id
+		r.active = id == f.pick
+		T.Color(r.bg, r.active and C.rowActive or { 0, 0, 0, 0 })
+		r.bar:SetShown(r.active)
+		r.title:SetText((QL.LevelMarkup and (QL.LevelMarkup(id, ctx) .. "  ") or "") .. QL.QuestTitle(id))
+		local giver = QL.QuestStarter and QL.QuestStarter(id)
+		local where = QL.DistanceText and QL.DistanceText(id, ctx) or nil
+		local parts = {}
+		if giver and giver.name then parts[#parts + 1] = giver.name end
+		if where then parts[#parts + 1] = where end
+		local xp = QL.QuestXPAt and QL.QuestXPAt(id, ctx.level)
+		if type(xp) == "number" and xp > 0 then parts[#parts + 1] = (QL.FormatNumber and QL.FormatNumber(xp) or xp) .. " XP" end
+		r.sub:SetText(table.concat(parts, "  ·  "))
+		r:ClearAllPoints()
+		r:SetPoint("TOPLEFT", 0, y)
+		r:Show()
+		y = y - 62
+	end
+	for i = #ids + 1, #f.rows do f.rows[i]:Hide(); f.rows[i].questId = nil end
+	if f.pick then
+		local ok, chain = pcall(QL.BuildChain, f.pick, ctx)
+		f.inspector:Show(f.pick, ok and chain or nil)
+	end
+end
+
+-- Open the window on these quests (ids nil: the ones shown), the picked one in the detail panel.
+-- opts = { kicker, heading, note } replace the "new quests nearby" texts (My adventure's stops).
+function QL.ShowQuestPreview(ids, pick, opts)
+	local f = buildPreview()
+	if not f then return end
+	if ids then f.opts = opts end
+	if ids then
+		local list = {}
+		for _, q in ipairs(ids) do list[#list + 1] = type(q) == "table" and q.id or q end
+		f.ids = list
+	end
+	f.pick = pick or f.pick
+	-- the window says it all: a tooltip left open by the click (a stop, a card) goes
+	if QL.Tip then QL.Tip():Hide() end
+	local valid = false
+	for _, id in ipairs(f.ids or {}) do if id == f.pick then valid = true end end
+	if not valid then f.pick = f.ids and f.ids[1] end
+	f:Show()
+	drawPreview()
+	-- the arrow points at the picked quest's giver, as a quest click does elsewhere
+	if f.pick and QL.SetArrowTarget and not (QL.RouteActive and QL.RouteActive()) then QL.SetArrowTarget(f.pick, true) end
+	return f
+end
+
+QL.On("SETTING_CHANGED", function(key)
+	if key == "lang" and preview and preview:IsShown() then pcall(drawPreview) end
+end)
 
 -- Look around now (force: whatever the distance and the time since the last look).
 function QL.CheckNearbyOffers(force)
@@ -528,7 +785,7 @@ function QL.CheckNearbyOffers(force)
 	if QL.DB().toasts ~= false and QL.Toast then
 		QL.Toast(text, "quest", {
 			head = #list == 1 and L("A NEW QUEST NEARBY") or L("NEW QUESTS NEARBY") .. "  ·  " .. #list,
-			onClick = function() if QL.OpenPlan then QL.OpenPlan() end end,
+			onClick = function() if QL.ShowQuestPreview then QL.ShowQuestPreview(list) elseif QL.OpenPlan then QL.OpenPlan() end end,
 			life = 10,
 		})
 	else

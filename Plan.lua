@@ -145,6 +145,105 @@ function QL.NextAfterReady(id, ctx, distOf)
 	return nil
 end
 
+-- The plan's stops in their shortest order, each quest's stages still in order (pick up, do, turn in).
+-- Stops keep their spots; a leg into a stop of waiting turn-ins (every step a turn-in that waits,
+-- QL.RouteStopCost) counts x its weight while a stop with other work comes after it. Up to 7 stops
+-- every allowed order is tried (the real length so far bounds a branch); more: stop-by-stop moves
+-- (or-opt) while the order stays allowed. Pure apart from the setting.
+local BEST_EXACT = 7
+local function legLength(a, b) return math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2) end
+
+function QL.OrderPlanStops(stops, here, weightOf)
+	local n = #stops
+	if n < 2 then return stops end
+	local weight = {}
+	for i, stop in ipairs(stops) do weight[stop] = weightOf and weightOf(stop) or 1 end
+	-- which stops hold an earlier stage of the same quest: they must come first
+	local needs = {}
+	for i, a in ipairs(stops) do
+		needs[a] = {}
+		for _, sa in ipairs(a.steps) do
+			for j, b in ipairs(stops) do
+				if j ~= i then
+					for _, sb in ipairs(b.steps) do
+						if sb.id == sa.id and (ORDER[sb.stage] or 0) < (ORDER[sa.stage] or 0) then needs[a][b] = true end
+					end
+				end
+			end
+		end
+	end
+	local function cost(seq)
+		local work, after = false, {}
+		for i = #seq, 1, -1 do after[i] = work; if weight[seq[i]] == 1 then work = true end end
+		local total, prev = 0, here
+		for i, stop in ipairs(seq) do
+			total = total + legLength(prev, stop.world) * (after[i] and weight[stop] or 1)
+			prev = stop.world
+		end
+		return total
+	end
+	local function allowed(seq)
+		local placed = {}
+		for _, stop in ipairs(seq) do
+			for b in pairs(needs[stop]) do if not placed[b] then return false end end
+			placed[stop] = true
+		end
+		return true
+	end
+	if not allowed(stops) then return stops end
+	local best, bestSeq = cost(stops), nil
+	if n <= BEST_EXACT then
+		local used, seq = {}, {}
+		local function walk(depth, cur, real)
+			if real >= best then return end
+			if depth > n then
+				local c = cost(seq)
+				if c < best - 1e-6 then
+					best, bestSeq = c, {}
+					for i = 1, n do bestSeq[i] = seq[i] end
+				end
+				return
+			end
+			for _, stop in ipairs(stops) do
+				if not used[stop] then
+					local ok = true
+					for b in pairs(needs[stop]) do if not used[b] then ok = false; break end end
+					if ok then
+						used[stop] = true
+						seq[depth] = stop
+						walk(depth + 1, stop.world, real + legLength(cur, stop.world))
+						used[stop] = nil
+						seq[depth] = nil
+					end
+				end
+			end
+		end
+		walk(1, here, 0)
+		return bestSeq or stops
+	end
+	local seq = {}
+	for i, stop in ipairs(stops) do seq[i] = stop end
+	local improved, passes = true, 0
+	while improved and passes < 20 do
+		improved, passes = false, passes + 1
+		for i = 1, n do
+			local stop = table.remove(seq, i)
+			local bestJ, bestC = i, nil
+			for j = 1, n do
+				table.insert(seq, j, stop)
+				if allowed(seq) then
+					local c = cost(seq)
+					if not bestC or c < bestC then bestJ, bestC = j, c end
+				end
+				table.remove(seq, j)
+			end
+			table.insert(seq, bestJ, stop)
+			if bestC and bestC + 1e-6 < best then best, improved = bestC, true end
+		end
+	end
+	return seq
+end
+
 -- Why a quest is in the plan, and what is not known about it: { logged, level, levelKnown, xp, class, chain }.
 local function reasonsFor(id, ctx, classSet)
 	local lv = QL.QuestLevel and QL.QuestLevel(id)
@@ -162,14 +261,18 @@ end
 
 -- QL.BuildGuidePlan(ctx, opts) -> plan
 --   opts.limit (quests, 6), opts.radius (yards, 1500), opts.available (take unaccepted quests of your
---   zone too; default: setting adventureAvailable), opts.exclude = { [id] = true }, opts.area (zone).
+--   zone too; default: setting adventureAvailable), opts.exclude = { [id] = true }, opts.area (zone),
+--   opts.filter (nil | "class" | "chain": quests not in your log must be class quests / part of a
+--   chain; default: setting planFilter), opts.include = { [id] = true } (taken in beyond the limit).
+--   plan.spare = { {id, d (yards), logged, why = "limit" | "filter"} }: candidates within the radius
+--   left out by the limit or the filter, nearest first (at most 8): what could be added.
 --   plan = { stops = { { steps = { {id, stage, label} }, point = {map,x,y}, dist } }, unplaced = {
 --   {id, stage, why} }, quests = { ids, first stop first }, info = { [id] = reasons }, total = yards,
 --   reason = nil | "no position" | "no level" | "no quests" }
 function QL.BuildGuidePlan(ctx, opts)
 	ctx = ctx or QL.Context()
 	opts = opts or {}
-	local plan = { stops = {}, unplaced = {}, quests = {}, info = {}, total = 0 }
+	local plan = { stops = {}, unplaced = {}, quests = {}, info = {}, total = 0, spare = {} }
 	local level = tonumber(ctx.level)
 	if not level or level <= 0 then plan.reason = "no level"; return plan end
 	local map, px, py = QL.PlayerPosition()
@@ -186,6 +289,10 @@ function QL.BuildGuidePlan(ctx, opts)
 	local exclude = opts.exclude or {}
 	local takeAvailable = opts.available
 	if takeAvailable == nil then takeAvailable = QL.DB().adventureAvailable ~= false end
+	local filter = opts.filter
+	if filter == nil then filter = db.planFilter end
+	if filter ~= "class" and filter ~= "chain" then filter = nil end
+	local include = opts.include or {}
 	local classSet = {}
 	if ctx.classFlag and QL.ClassQuests then
 		for _, id in ipairs(QL.ClassQuests(ctx.classFlag) or {}) do classSet[id] = true end
@@ -217,7 +324,7 @@ function QL.BuildGuidePlan(ctx, opts)
 			if not logged then break end
 		end
 		if d and d <= radius then
-			candidates[#candidates + 1] = { id = id, d = d * (logged and 1 or AVAILABLE_COST), logged = logged, ahead = ahead }
+			candidates[#candidates + 1] = { id = id, d = d * (logged and 1 or AVAILABLE_COST), real = d, logged = logged, ahead = ahead }
 		end
 	end
 	for id in pairs(ctx.log or {}) do
@@ -233,12 +340,36 @@ function QL.BuildGuidePlan(ctx, opts)
 		end
 	end
 	table.sort(candidates, function(a, b) if a.d ~= b.d then return a.d < b.d end return a.id < b.id end)
-	if #candidates == 0 then plan.reason = "no quests"; return plan end
+	-- the filter (quests not in your log only), the ones asked for, then the nearest up to the limit
+	local function passes(c)
+		if c.logged or not filter then return true end
+		if filter == "class" then return classSet[c.id] == true end
+		return (QL.ChainSummary and QL.ChainSummary(c.id, ctx)) ~= nil
+	end
+	local chosen, spare = {}, {}
+	for _, c in ipairs(candidates) do if include[c.id] then chosen[#chosen + 1] = c end end
+	local free = 0
+	for _, c in ipairs(candidates) do
+		if not include[c.id] then
+			if not passes(c) then
+				spare[#spare + 1] = { id = c.id, d = c.real, logged = c.logged, why = "filter" }
+			elseif free < limit then
+				free = free + 1
+				chosen[#chosen + 1] = c
+			else
+				spare[#spare + 1] = { id = c.id, d = c.real, logged = c.logged, why = "limit" }
+			end
+		end
+	end
+	table.sort(spare, function(a, b) if a.d ~= b.d then return a.d < b.d end return a.id < b.id end)
+	plan.spare = {}
+	for i = 1, math.min(8, #spare) do plan.spare[i] = spare[i] end
+	if #chosen == 0 then plan.reason = "no quests"; return plan end
 
 	-- the stages to visit, with their spots
 	local pending = {} -- { id, stage, pts, label, prev = stage that must come first }
-	for i = 1, math.min(limit, #candidates) do
-		local c = candidates[i]
+	for i = 1, #chosen do
+		local c = chosen[i]
 		plan.info[c.id] = reasonsFor(c.id, ctx, classSet)
 		local prev, blocked
 		for _, s in ipairs(c.ahead) do
@@ -309,6 +440,29 @@ function QL.BuildGuidePlan(ctx, opts)
 		plan.stops[#plan.stops + 1] = stop
 		plan.total = plan.total + bestD
 		cur = bestPt
+	end
+	-- the shortest order of the stops, stages still in order (opts.best == false keeps nearest first)
+	if opts.best ~= false and #plan.stops > 1 then
+		local function weightOf(stop)
+			local w
+			for _, st in ipairs(stop.steps) do
+				if st.stage ~= "turnin" then return 1 end
+				local c = cost({ id = st.id, stage = "turnin" }, 1)
+				w = w and math.min(w, c) or c
+			end
+			return w or 1
+		end
+		local ordered = QL.OrderPlanStops(plan.stops, here, weightOf)
+		if ordered ~= plan.stops then
+			plan.stops = ordered
+			plan.total = 0
+			local prev = here
+			for _, stop in ipairs(plan.stops) do
+				stop.dist = math.sqrt((stop.world.x - prev.x) ^ 2 + (stop.world.y - prev.y) ^ 2)
+				plan.total = plan.total + stop.dist
+				prev = stop.world
+			end
+		end
 	end
 	-- quests in the order they first appear
 	local listed = {}

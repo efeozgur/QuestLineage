@@ -1,5 +1,55 @@
 # Changelog
 
+## 0.2.3 (2026-11-30)
+
+### New
+- **"Recalculate" for a running route.** On the current quest window's Route tab (and `/ql reroute`):
+  the stops are put in their shortest order from where you stand, by their distance to each other.
+  Up to 7 stops every order is tried; longer routes get nearest first, 2-opt and a stop-by-stop
+  pass. Your own order, an old plan's steps and being off the route are dropped; the quests and what
+  is done stay. A card says the new length and the old one (straight-line estimates).
+- **New routes start in their shortest order too.** "Build route" from your ticks uses the same
+  search as "Recalculate", and My adventure's plan puts its stops in the shortest order that keeps
+  every quest's pick up, do and turn in in turn (up to 7 stops every order is tried, more: stop by
+  stop moves). A turn-in may now come on the way when waiting for it would mean a long walk back at
+  the end. Re-plans while you play (a stage changes, a hand-in) keep the quick way, so the arrow
+  does not swing.
+- **A "quest accepted" card instead of the main window.** Accepting a quest no longer opens the big
+  window (it came up on its last page, often My adventure). A card names the quest, its objective,
+  XP, distance and where it stands: on a route "ROUTE · STOP 3/7" and the next stop, in a chain
+  "CHAIN 2/5". A click shows its details. (Setting: Quest tracking > At the NPC > When I accept a
+  quest: a card, the QuestLineage window, or nothing; the old "open the window" switch becomes the
+  card.)
+- **My adventure, rebuilt.** The route planner page now keeps itself up to date: taking or handing
+  in a quest, walking about 150 yd, a new zone or level and every plan setting make the plan again
+  (no more "Refresh suggestions" needed). A plan you reordered by hand is kept; a "Plan can be
+  updated" chip offers the new one instead. New look:
+  - **On top:** tiles (quests, stops, ~distance, quest XP at your level), where the plan leaves you
+    (level bar) and a large "Start guide".
+  - **Controls on the page:** not taken yet, grey quests, All / Class / Chains, levels above, number
+    of quests and radius, each changing the plan at once (the Options page has them too).
+  - **The way, stop by stop:** a timeline with a coloured disc per stop (pick up, do, turn in), quest
+    titles in their difficulty colour, place, distance and the XP a stop's turn-ins give; ↑ ↓ ×
+    appear on hover; a click shows the stop's quests in the quest preview window.
+  - **The plan's map:** your zone's map with numbered badges and the way between them in your route
+    line's style; hovering a stop lights it on the map and back.
+  - **Can be added:** quests near you left out by the limit or a filter, and the ones you removed,
+    each with a "+".
+- **Completed route stops fold away.** In the current quest window's Route tab, handed-in stops no
+  longer sit among the open ones: they wait under a folded "COMPLETED (n)" heading at the end.
+- **The quests a "new quests nearby" card offers, in a window of their own.** A click on the card no
+  longer jumps to My adventure: a window opens with the quests on the left (level, title, giver,
+  distance, XP) and, beside them, the picked one's details as in the main window (the giver in 3D,
+  objective, tasks, where it starts, rewards). The arrow points at its giver; "Plan them in My
+  adventure" takes you to the plan. It can be dragged; Escape closes it. `/ql nearby` (`/ql yakin`) looks around at once
+  and opens it.
+
+### Fixes
+- **Following your own map route no longer deletes your quest route.** "Follow" on a route you drew
+  stopped the running quest route for good. It now waits under My routes and comes back by itself
+  when you reach the last stop of your own route or press Stop; if you point the arrow elsewhere by
+  hand, it keeps waiting there.
+
 ## 0.2.2 (2026-11-29)
 
 ### New

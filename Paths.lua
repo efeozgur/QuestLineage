@@ -207,7 +207,7 @@ end
 local function saveFollow()
 	local db = QL.DB()
 	if type(db.pathFollow) ~= "table" then db.pathFollow = {} end
-	db.pathFollow[charKey()] = follow and { name = follow.name, index = follow.index } or nil
+	db.pathFollow[charKey()] = follow and { name = follow.name, index = follow.index, parked = follow.parked } or nil
 end
 
 local function pointArrow()
@@ -231,9 +231,19 @@ function QL.PathFollow(name, startAt)
 		QL.Print(L("Put at least one stop on the map first."), "warn")
 		return false
 	end
-	if QL.StopRoute then QL.StopRoute() end
+	-- a running quest route is not dropped: it waits under My routes and comes back when this one
+	-- ends (or is stopped); a route parked by an earlier follow is kept as it was
+	local parked = follow and follow.parked
+	if QL.RouteActive and QL.RouteActive() and QL.ParkRoute then
+		local rname = QL.RouteName and QL.RouteName()
+		if QL.ParkRoute(true) then
+			local first = QL.SavedRoutes and QL.SavedRoutes()[1]
+			parked = first and { name = first.name, savedAt = first.savedAt } or nil
+			QL.Print(L("%s waits under My routes; it comes back when you finish this route."):format(rname or L("Your route")), "info")
+		end
+	end
 	locTargets = {}
-	follow = { name = name, index = math.max(1, math.min(#pts, tonumber(startAt) or 1)) }
+	follow = { name = name, index = math.max(1, math.min(#pts, tonumber(startAt) or 1)), parked = parked }
 	QL.DB().pathActive = name
 	saveFollow()
 	pointArrow()
@@ -241,9 +251,20 @@ function QL.PathFollow(name, startAt)
 	return true
 end
 
--- quiet: no arrow clearing (the arrow already points elsewhere)
+-- The quest route parked when following began: its place on the waiting list (nil when gone).
+local function parkedIndex(parked)
+	if not (parked and QL.SavedRoutes) then return nil end
+	for _, r in ipairs(QL.SavedRoutes()) do
+		if r.name == parked.name and (parked.savedAt == nil or r.savedAt == parked.savedAt) then return r.index end
+	end
+	return nil
+end
+
+-- quiet: no arrow clearing (the arrow already points elsewhere); the parked quest route then stays
+-- waiting under My routes, else it comes back
 function QL.PathStopFollow(quiet)
 	if not follow then return end
+	local parked = follow.parked
 	follow = nil
 	locTargets = {}
 	saveFollow()
@@ -253,6 +274,14 @@ function QL.PathStopFollow(quiet)
 		steering = false
 	end
 	changed()
+	local i = parkedIndex(parked)
+	if i then
+		if quiet then
+			QL.Print(L("%s still waits under My routes."):format(parked.name or L("Your route")), "info")
+		elseif not (QL.RouteActive and QL.RouteActive()) and QL.ResumeSavedRoute then
+			QL.ResumeSavedRoute(i)
+		end
+	end
 end
 
 -- One look at where you stand: close enough to the stop = the next one (the last one ends it).

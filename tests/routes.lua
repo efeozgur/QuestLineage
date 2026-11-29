@@ -95,4 +95,31 @@ QL.ParkRoute(true)
 assert(#QL.RouteSelection() == 0, 'kept waiting: nothing ticked')
 assert(QL.DeleteSavedRoute(1) and #QL.SavedRoutes() == 0, 'deleted from My routes')
 assert(#QL.RouteSelection() == 0, 'deleted: nothing ticked either')
+-- "Recalculate": your own order and an old plan's steps go, the best order from here comes back
+ctx.log[61], ctx.log[62], ctx.log[63] = true, true, true
+QL.StartRoute({ 62, 61, 63 }, true, nil, { { id = 63, stage = 'objective' }, { id = 62, stage = 'objective' }, { id = 61, stage = 'objective' } })
+QL.MoveRouteQuest(63, -2)
+local stubPlan, askedBest = QL.PlanRoute, false
+QL.PlanRoute = function(ids, c, fixed, opts)
+	if opts and opts.best then
+		askedBest = true
+		local o = {}
+		for i, v in ipairs(ids) do o[i] = v end
+		table.sort(o)
+		return { order = o, spots = {}, total = 120 }
+	end
+	return stubPlan(ids)
+end
+arrow = 99
+assert(QL.RecalculateRoute(), 'recalculated')
+assert(askedBest, 'every order tried')
+assert(table.concat(QL.RouteInfo().order, ',') == '61,62,63', 'the best order: ' .. table.concat(QL.RouteInfo().order, ','))
+assert(arrow == 61, 'the arrow back at the first stop')
+assert(said[#said]:find('Route recalculated', 1, true), 'said so: ' .. tostring(said[#said]))
+-- the next re-plan keeps no hand order or old steps
+QL.PlanRoute = function(ids, c, fixed) assert(not fixed, 'no hand order any more'); return stubPlan(ids) end
+QL.Fire('STATE_CHANGED')
+QL.PlanRoute = stubPlan
+QL.StopRoute()
+assert(QL.RecalculateRoute() == false, 'nothing to recalculate without a route')
 print('routes: ok')

@@ -79,9 +79,10 @@ Eq(plan.info[12].logged, true, "reasons: 12 is in your log")
 Eq(plan.info[10].level, 10, "reasons: its level")
 Check(math.abs(plan.stops[1].dist - 100) < 1e-6, "first leg 100 yd (straight line)")
 
--- turn-ins wait (the default x2.5): the work nearby first, the hand-ins at the end
+-- turn-ins wait (the default x2.5): the work nearby first, the hand-ins at the end (the nearest-first
+-- pass alone: best = false)
 QL.DB().routeTurninWait = nil
-local waited = QL.BuildGuidePlan(ctx, { available = true })
+local waited = QL.BuildGuidePlan(ctx, { available = true, best = false })
 local wl = {}
 for i, stop in ipairs(waited.stops) do wl[i] = stopText(stop) end
 print("plan, turn-ins waiting: " .. table.concat(wl, " | "))
@@ -90,6 +91,27 @@ Eq(wl[2], "objective10+objective11", "their objectives")
 Eq(wl[3], "objective12", "then the next work, not the way back to hand in")
 Eq(wl[#wl], "turnin10+turnin11", "the hand-ins at the giver come last, together")
 Check(math.abs(waited.stops[3].dist - 300) < 1e-6, "a stop keeps its real distance (300 yd, not weighted)")
+-- the shortest order (the default): every allowed order of the stops tried; here handing in on the
+-- way (200 yd back) beats walking 800 yd back at the end
+local bestPlan = QL.BuildGuidePlan(ctx, { available = true })
+local bl = {}
+for i, stop in ipairs(bestPlan.stops) do bl[i] = stopText(stop) end
+print("plan, shortest order: " .. table.concat(bl, " | "))
+Check(bestPlan.total < waited.total, ("shorter in all (%d vs %d yd)"):format(bestPlan.total, waited.total))
+local rankSeen = {}
+local inOrder = true
+for _, stop in ipairs(bestPlan.stops) do
+	for _, st in ipairs(stop.steps) do
+		local r = QL.PLAN_RANK[st.stage]
+		if (rankSeen[st.id] or 0) > r then inOrder = false end
+		rankSeen[st.id] = r
+	end
+end
+Check(inOrder, "every quest's stages still in order (pick up, do, turn in)")
+Eq(#bestPlan.stops, #waited.stops, "the same stops")
+local sum = 0
+for _, stop in ipairs(bestPlan.stops) do sum = sum + stop.dist end
+Check(math.abs(sum - bestPlan.total) < 1e-6, "legs measured again in the new order")
 -- a turn-in that opens the next quest of a chain does not wait
 local oldDependents = QL.Dependents
 QL.Dependents = function(id) if id == 10 or id == 11 then return { { 99, "all" } } end return {} end
@@ -230,4 +252,66 @@ local nx, why = QL.NextAfterReady(10, ctx, distOf)
 Eq(nx, 12, "only turn-ins left: the nearer one first")
 Eq(why, "turnin", "said so")
 ctx.complete[12], status[12], ctx.log[10] = nil, "active", nil
+
+-- what was left out: the limit and the filter fill plan.spare; include takes a quest in anyway
+ctx.complete[10], status[10] = nil, "available"
+QL.PlayerPosition = function() return 1, 0, 0 end
+local full = QL.BuildGuidePlan(ctx, { available = true })
+local small = QL.BuildGuidePlan(ctx, { available = true, limit = 1 })
+Eq(#small.quests, 1, "one quest at limit 1")
+Check(#small.spare >= 1, "the others are listed as spare: " .. #small.spare)
+Eq(small.spare[1].why, "limit", "left out by the limit")
+local sparedId = small.spare[1].id
+Check(not small.info[sparedId], "a spare quest is not in the plan")
+local forced = QL.BuildGuidePlan(ctx, { available = true, limit = 1, include = { [sparedId] = true } })
+Check(forced.info[sparedId], "include takes it in")
+Eq(#forced.quests, 2, "beyond the limit")
+-- the filter: quests not taken yet only when part of a chain
+local realChain = QL.ChainSummary
+QL.ChainSummary = function(id) if id == 11 then return { index = 1, total = 2 } end return nil end
+local chainsOnly = QL.BuildGuidePlan(ctx, { available = true, filter = "chain" })
+Check(chainsOnly.info[11] and not chainsOnly.info[10], "chains only: 11 kept, 10 left out")
+Check(chainsOnly.info[12], "a logged quest stays whatever the filter")
+local filtered
+for _, sp in ipairs(chainsOnly.spare) do if sp.id == 10 then filtered = sp end end
+Eq(filtered and filtered.why, "filter", "10 listed as left out by the filter")
+QL.ChainSummary = realChain
+Check(#full.spare == 0 or full.spare[1].why, "spare entries say why")
+-- QL.OrderPlanStops against every order tried by hand (random stops; quest q's pickup before its
+-- objective before its turn-in)
+math.randomseed(3)
+for _ = 1, 10 do
+	local stops = {}
+	local stages = { "pickup", "objective", "turnin" }
+	for i = 1, 6 do
+		local q = math.floor((i - 1) / 3) + 1
+		stops[i] = { steps = { { id = q, stage = stages[(i - 1) % 3 + 1] } }, world = { x = math.random(0, 1000), y = math.random(0, 1000) } }
+	end
+	local here = { x = 500, y = 500 }
+	local function len(seq)
+		local t, prev = 0, here
+		for _, st in ipairs(seq) do t = t + math.sqrt((st.world.x - prev.x) ^ 2 + (st.world.y - prev.y) ^ 2); prev = st.world end
+		return t
+	end
+	local function ok(seq)
+		local seen = {}
+		for _, st in ipairs(seq) do
+			local q, r = st.steps[1].id, QL.PLAN_RANK[st.steps[1].stage]
+			if (seen[q] or 0) ~= r - 1 then return false end
+			seen[q] = r
+		end
+		return true
+	end
+	local bestLen = math.huge
+	local function permute(a, n)
+		if n == 0 then if ok(a) then bestLen = math.min(bestLen, len(a)) end return end
+		for i = 1, n do a[i], a[n] = a[n], a[i]; permute(a, n - 1); a[i], a[n] = a[n], a[i] end
+	end
+	local copy = {}
+	for i, st in ipairs(stops) do copy[i] = st end
+	permute(copy, #copy)
+	local got = QL.OrderPlanStops(stops, here, function() return 1 end)
+	Check(ok(got), "stages kept in order")
+	Check(math.abs(len(got) - bestLen) < 1e-6, ("the shortest allowed order (%.1f vs %.1f)"):format(len(got), bestLen))
+end
 print("plan: ok")

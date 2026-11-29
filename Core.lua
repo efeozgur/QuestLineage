@@ -99,6 +99,7 @@ QL.defaults = {
 	questsHideChains = true, -- the main window's Quests tab leaves chain quests to the Chains tab
 	adventureAvailable = true, -- My adventure also plans quests of your zone not taken yet
 	planLevelAbove = 3,  -- route planning: quests at most this many levels above yours (plan and regions)
+	planFilter = false, -- My adventure: quests not taken yet only when they are class quests ("class") or part of a chain ("chain"); false = all
 	turninWaitArrow = true, -- the arrow alone (no route) also leaves a turn-in for nearer work
 	routeTurninWait = 250, -- a turn-in's way counts this many per cent when ordering a route (100 = by distance alone)
 	levelWarning = true, -- the quest offer window warns when the quest is above planLevelAbove
@@ -115,7 +116,7 @@ QL.defaults = {
 	questCard = true,     -- QuestLineage's quest card when an NPC offers a quest
 	questCardStory = false, -- its story section open
 	hideGameQuestFrame = true, -- the game's quest window kept out of sight while the card shows (QuestLineage's windows by default)
-	openOnAccept = false, -- the main window opens on a quest you accept
+	acceptShow = "card", -- on a quest you accept: "card" (a card about it) | "window" (the main window) | "none"
 	acceptedCurrent = true, -- a quest you accept becomes the current quest (the arrow turns to it)
 	voiceAutoplay = false, -- the quest card starts WoWTR Voices' Turkish reading by itself
 	corpseRoute = true,   -- while dead: a path to the corpse on the minimap and world map, and the arrow
@@ -265,6 +266,17 @@ function QL.Command(msg)
 		if QL.PlateDebug then QL.PlateDebug() end
 	elseif cmd == "travel" or cmd == "yol" then
 		if QL.TripDebug then QL.TripDebug(rest) else QL.Chat(L("The arrow is not loaded: quit the game fully and start it again (new files need a restart).")) end
+	elseif cmd == "reroute" or cmd == "yenidenhesapla" then
+		if QL.RecalculateRoute then QL.RecalculateRoute() end
+	elseif cmd == "nearby" or cmd == "yakin" or cmd == "yakın" then
+		-- look around now, as if told about nothing yet this session: the card, and its window
+		if QL.ResetNearbyOffers then QL.ResetNearbyOffers() end
+		local list = QL.CheckNearbyOffers and QL.CheckNearbyOffers(true)
+		if list and #list > 0 then
+			if QL.ShowQuestPreview then QL.ShowQuestPreview(list) end
+		else
+			QL.Chat(L("No quests to take around you right now (your level limit and the plan's search radius apply; not in combat or on a taxi)."))
+		end
 	elseif cmd == "line" or cmd == "cizgi" or cmd == "çizgi" then
 		if QL.RouteLineDebug then QL.RouteLineDebug() end
 	elseif cmd == "road" then
@@ -316,6 +328,8 @@ function QL.Command(msg)
 		QL.Chat("/ql actions  " .. L("why the quest item and target panel shows what it shows"))
 		QL.Chat("/ql maden | ot  " .. L("check which ore veins / herbs the database knows, and how many in your zone"))
 		QL.Chat("/ql trainer  " .. L("the skills your class trainer has for you, as read at its window"))
+		QL.Chat("/ql reroute  " .. L("the running route in its shortest order from here"))
+		QL.Chat("/ql nearby  " .. L("quests to take around you, now"))
 		QL.Chat("/ql line  " .. L("why the route line shows on the maps, or not"))
 		QL.Chat("/ql zone  " .. L("how much of your zone you have done"))
 		QL.Chat("/ql tour  " .. L("a short tour of QuestLineage"))
@@ -345,7 +359,7 @@ if SlashCmdList then
 end
 
 -- Saved keys of removed features (the flight timer, removed in 0.1.1), dropped at login.
-local RETIRED = { "flightTimer", "flightPoint", "flightTimes", "flightRates", "mapRoute", "minimapRoute" }
+local RETIRED = { "flightTimer", "flightPoint", "flightTimes", "flightRates", "mapRoute", "minimapRoute", "openOnAccept" }
 
 -- The two old route switches (world map, minimap) become one choice, once.
 function QL.MigrateRouteShow(db)
@@ -355,9 +369,17 @@ function QL.MigrateRouteShow(db)
 	db.routeShow = (world and mini) and "both" or (world and "world") or (mini and "minimap") or "none"
 end
 
+-- The old "open the main window on a quest you accept" switch (openOnAccept) became acceptShow:
+-- those who had it on wanted to see the quest; they get the card (the window opened on its last
+-- page, often My adventure).
+function QL.MigrateAcceptShow(db)
+	if db.openOnAccept == true and db.acceptShow == nil then db.acceptShow = "card" end
+end
+
 QL.Event("PLAYER_LOGIN", function()
 	local db = QL.DB()
 	QL.MigrateRouteShow(db)
+	QL.MigrateAcceptShow(db)
 	for _, k in ipairs(RETIRED) do db[k] = nil end
 	QL.Fire("LOGIN")
 end)

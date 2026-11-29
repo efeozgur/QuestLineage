@@ -1410,6 +1410,7 @@ local function drawLog(y, ctx, currentId)
 	frame.logMore:Hide()
 	frame.logScroll:Hide()
 	if frame.routesBtn then frame.routesBtn:Hide() end
+	if frame.recalcBtn then frame.recalcBtn:Hide() end
 	if #ids == 0 and not routeOrder and #completed == 0 then head:Hide(); return y end
 	head:ClearAllPoints()
 	head:SetPoint("TOPLEFT", 0, y)
@@ -1449,15 +1450,48 @@ local function drawLog(y, ctx, currentId)
 		rb:SetScript("OnLeave", function() QL.Tip():Hide() end)
 		frame.routesBtn = rb
 	end
+	-- "Recalculate": the running route in its best order from here (QL.RecalculateRoute)
+	local rc = frame.recalcBtn
+	if not rc then
+		rc = CreateFrame("Button", "QuestLineageRecalcButton", frame)
+		rc:SetHeight(18)
+		rc.text = T.Text(rc, 10, C.muted, nil, true)
+		rc.text:SetPoint("RIGHT", rc, "RIGHT", 0, 0)
+		rc.text:SetJustifyH("RIGHT")
+		rc:SetScript("OnClick", function()
+			QL.Tip():Hide()
+			if QL.RecalculateRoute then QL.RecalculateRoute() end
+		end)
+		rc:SetScript("OnEnter", function(self)
+			self.text:SetTextColor(unpack(C.accent))
+			local tip = QL.Tip()
+			tip:SetOwner(self, "ANCHOR_TOP")
+			tip:AddLine(L("Recalculate the route"), 1, 1, 1)
+			tip:AddLine(L("Puts the stops in the shortest order from where you stand, by their distance to each other. Your own order and an old plan's steps are dropped; the quests stay."), 0.7, 0.7, 0.7, true)
+			tip:Show()
+		end)
+		rc:SetScript("OnLeave", function(self) self.text:SetTextColor(unpack(C.muted)); QL.Tip():Hide() end)
+		frame.recalcBtn = rc
+	end
 	if filter == "route" then
 		rb.text:SetText(L("My routes (%d)"):format(QL.RouteCount and QL.RouteCount() or 0) .. " ›")
 		rb:SetWidth((rb.text:GetStringWidth() or 80) + 4)
 		rb:ClearAllPoints()
 		rb:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -12, y + 2)
 		rb:Show()
+		if QL.RouteActive and QL.RouteActive() then
+			rc.text:SetText(L("Recalculate"))
+			rc:SetWidth((rc.text:GetStringWidth() or 70) + 4)
+			rc:ClearAllPoints()
+			rc:SetPoint("RIGHT", rb, "LEFT", -14, 0)
+			rc:Show()
+		else
+			rc:Hide()
+		end
 		y = y - 18
 	else
 		rb:Hide()
+		rc:Hide()
 	end
 	ids = groups[filter]
 	if #ids == 0 then
@@ -1472,7 +1506,48 @@ local function drawLog(y, ctx, currentId)
 	frame.logScroll:ClearAllPoints()
 	frame.logScroll:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, y)
 	frame.logScroll:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, y)
+	-- on the Route filter the handed-in stops leave the list: they wait folded under "Completed (n)"
+	-- at its end (setting routeDoneOpen opens it)
+	local doneIds, headAt = {}, nil
+	if filter == "route" then
+		local active = {}
+		for _, id in ipairs(ids) do
+			if completedSet[id] and not (positions and positions[id]) then doneIds[#doneIds + 1] = id else active[#active + 1] = id end
+		end
+		headAt = #doneIds > 0 and #active or nil
+		if QL.DB().routeDoneOpen then for _, id in ipairs(doneIds) do active[#active + 1] = id end end
+		ids = active
+	end
+	local dh = frame.doneHead
+	if dh then dh:Hide() end
+	local function doneHead(at)
+		if not dh then
+			dh = CreateFrame("Button", nil, frame.logScroll.child)
+			dh:SetHeight(24)
+			dh.bg = T.Fill(dh, { 0, 0, 0, 0 })
+			dh.text = T.Text(dh, 10, C.muted, nil, true)
+			dh.text:SetPoint("LEFT", 14, 0)
+			dh.fold = T.Text(dh, 12, C.muted, nil, true)
+			dh.fold:SetPoint("RIGHT", -14, 0)
+			dh:SetScript("OnClick", function()
+				QL.DB().routeDoneOpen = not QL.DB().routeDoneOpen
+				QL.RefreshCurrent()
+			end)
+			dh:SetScript("OnEnter", function(self) T.Color(self.bg, C.rowHover) end)
+			dh:SetScript("OnLeave", function(self) T.Color(self.bg, { 0, 0, 0, 0 }) end)
+			frame.doneHead = dh
+		end
+		dh.text:SetText(T.Hex(ready) .. "✓|r  " .. L("COMPLETED") .. "  " .. T.Hex(C.dim) .. #doneIds .. "|r")
+		dh.fold:SetText(QL.DB().routeDoneOpen and "–" or "+")
+		dh:ClearAllPoints()
+		dh:SetPoint("TOPLEFT", frame.logScroll.child, "TOPLEFT", 0, at)
+		dh:SetPoint("RIGHT", frame.logScroll.child, "RIGHT", 0, 0)
+		dh:Show()
+		return at - 26
+	end
+	if headAt == 0 then rowY = doneHead(rowY) end
 	for i, id in ipairs(ids) do
+		if headAt and headAt > 0 and i == headAt + 1 then rowY = doneHead(rowY) end
 		local r = logRow(i)
 		r.questId = id
 		r.routeCompleted = filter == 'route' and completedSet[id] and not (positions and positions[id]) or false
@@ -1571,6 +1646,7 @@ local function drawLog(y, ctx, currentId)
 		r:Show()
 		rowY = rowY - h
 	end
+	if headAt and headAt > 0 and headAt == #ids then rowY = doneHead(rowY) end
 	local content = -rowY
 	local viewport = math.min(content, 320, logMax() * LOG_ROW_H)
 	frame.logScroll.viewportHeight, frame.logScroll.contentHeight = viewport, content

@@ -26,7 +26,7 @@
 --
 -- Settings: questCard (on), hideGameQuestFrame (the game's window, QuestFrame or GossipFrame, moved
 -- off screen and made invisible while the card shows: Hide() would end the conversation through
--- its OnHide), openOnAccept (the main window opens on the quest you accept), questCardPoint (where
+-- its OnHide), acceptShow (on a quest you accept: a card, the main window or nothing), questCardPoint (where
 -- the card sits when the game's window is hidden), questCardStory (the story open).
 --
 --   QL.ShowQuestCard(id)  QL.ShowQuestCardMode(mode, id)  QL.ShowNpcQuestList(host)
@@ -1245,10 +1245,18 @@ QL.Event("GOSSIP_CLOSED", function()
 	if card and card:IsShown() and card.host == "gossip" and card.mode == "list" then pcall(QL.HideQuestCard) end
 end)
 
+-- On a quest you accept (setting acceptShow): a card about it (Nearby.lua), the main window, or nothing
 QL.Event("QUEST_ACCEPTED", function(_, a, b)
-	if not QL.DB().openOnAccept then return end
 	local id = type(b) == "number" and b or a
-	if type(id) == "number" and id > 0 then pcall(QL.Open, id) end
+	if type(id) ~= "number" or id <= 0 then return end
+	local mode = QL.DB().acceptShow or "card"
+	if mode == "window" then
+		pcall(QL.Open, id)
+	elseif mode == "card" and QL.ShowAcceptedCard then
+		-- a moment later, so the quest log knows the quest
+		local function go() pcall(QL.ShowAcceptedCard, id) end
+		if C_Timer and C_Timer.After then C_Timer.After(0.3, go) else go() end
+	end
 end)
 
 function QL.ApplyCardScale()

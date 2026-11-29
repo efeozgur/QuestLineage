@@ -147,7 +147,7 @@ Settings = { RegisterCanvasLayoutCategory = function() return { GetID = function
 -- Load ------------------------------------------------------------------------------
 QuestLineageDB = nil
 local QL = {}
-for _, file in ipairs({ "Core.lua", "Locale.lua", "Data.lua", "Zone.lua", "State.lua", "Chain.lua", "Details.lua", "Nav.lua", "Theme.lua", "Brand.lua", "Tree.lua", "Inspector.lua", "ZoneMap.lua", "Window.lua", "Arrow.lua", "Route.lua", "Plan.lua", "MapRoute.lua", "Services.lua", "Travel.lua", "QuickBar.lua", "Toast.lua", "Current.lua", "ZoneProgress.lua", "QuestActions.lua", "Plates.lua", "QuestAreas.lua", "Corpse.lua", "Paths.lua", "Nearby.lua", "Trainer.lua", "Gather.lua", "Gear.lua", "Auction.lua", "QuestCard.lua", "MinimapButton.lua", "Hooks.lua", "Items.lua", "Options.lua", "Tour.lua" }) do
+for _, file in ipairs({ "Core.lua", "Locale.lua", "Data.lua", "Zone.lua", "State.lua", "Chain.lua", "Details.lua", "Nav.lua", "Theme.lua", "Brand.lua", "Tree.lua", "Inspector.lua", "ZoneMap.lua", "Window.lua", "Adventure.lua", "Arrow.lua", "Route.lua", "Plan.lua", "MapRoute.lua", "Services.lua", "Travel.lua", "QuickBar.lua", "Toast.lua", "Current.lua", "ZoneProgress.lua", "QuestActions.lua", "Plates.lua", "QuestAreas.lua", "Corpse.lua", "Paths.lua", "Nearby.lua", "Trainer.lua", "Gather.lua", "Gear.lua", "Auction.lua", "QuestCard.lua", "MinimapButton.lua", "Hooks.lua", "Items.lua", "Options.lua", "Tour.lua" }) do
 	assert(loadfile(file))("QuestLineage", QL)
 end
 for _, fn in ipairs(QL.events.PLAYER_LOGIN) do fn("PLAYER_LOGIN") end
@@ -835,13 +835,41 @@ QL.SetArrowTarget(3)
 local openedId
 local realOpen = QL.Open
 QL.Open = function(id) openedId = id end
+QL.lastAcceptedCard = nil
 for _, fn in ipairs(QL.events.QUEST_ACCEPTED) do fn("QUEST_ACCEPTED", 6) end
-Eq(openedId, nil, "not by default")
-QL.Set("openOnAccept", true)
+Eq(openedId, nil, "the main window stays closed by default")
+Check(QL.lastAcceptedCard and QL.lastAcceptedCard.id == 6, "a card about the accepted quest instead")
+Eq(QL.lastAcceptedCard.head, "CHAIN 4/4", "a chain quest says where it stands in its chain")
+Check(QL.lastAcceptedCard.text:find(QL.QuestTitle(6), 1, true), "with its title: " .. QL.lastAcceptedCard.text)
+QL.Set("acceptShow", "window")
 for _, fn in ipairs(QL.events.QUEST_ACCEPTED) do fn("QUEST_ACCEPTED", 6) end
-Eq(openedId, 6, "opens on the accepted quest when set")
-QL.Set("openOnAccept", false)
+Eq(openedId, 6, "the window when asked for")
+QL.Set("acceptShow", "none")
+openedId, QL.lastAcceptedCard = nil, nil
+for _, fn in ipairs(QL.events.QUEST_ACCEPTED) do fn("QUEST_ACCEPTED", 6) end
+Check(openedId == nil and QL.lastAcceptedCard == nil, "nothing when asked for")
+QL.Set("acceptShow", "card")
 QL.Open = realOpen
+-- on a route the card names the stop and what comes next; a click shows the details
+do
+	local ra, ri = QL.RouteActive, QL.RouteInfo
+	QL.RouteActive = function() return true end
+	QL.RouteInfo = function() return { index = 1, total = 3, order = { 2, 6, 3 } } end
+	QL.ShowAcceptedCard(6)
+	Eq(QL.lastAcceptedCard.head, "ROUTE · STOP 2/3", "the route's stop")
+	Check(QL.lastAcceptedCard.text:find("Next: ", 1, true), "and the next stop: " .. QL.lastAcceptedCard.text)
+	QL.RouteActive, QL.RouteInfo = ra, ri
+	QL.lastAcceptedCard.onClick()
+	Check(QuestLineageQuestPreview and QuestLineageQuestPreview.shown, "a click shows the quest's details")
+	Eq(QuestLineageQuestPreview.inspector.shownId, 6, "on that quest")
+	QuestLineageQuestPreview:Hide()
+end
+-- the old switch becomes the card
+do
+	local db = { openOnAccept = true }
+	QL.MigrateAcceptShow(db)
+	Eq(db.acceptShow, "card", "openOnAccept = true becomes the card")
+end
 -- An NPC with several quests: the list -----------------------------------------------------------
 GossipFrame = mock("Frame", "GossipFrame")
 GossipFrame.shown = true
@@ -2858,7 +2886,7 @@ do
 	local function fakePlan()
 		return {
 			stops = {
-				{ steps = { { id = 3, stage = 'objective', label = 'Bob' } }, dist = 100, world = { x = 100, y = 0 } },
+				{ steps = { { id = 3, stage = 'objective', label = 'Bob' } }, dist = 100, world = { x = 100, y = 0 }, point = { map = (QL.PlayerPosition()), x = 0.4, y = 0.5 } },
 				{ steps = { { id = 2, stage = 'objective', label = 'Boars' } }, dist = 50, world = { x = 150, y = 0 } },
 				{ steps = { { id = 3, stage = 'turnin', label = 'Turn in: Ann' }, { id = 2, stage = 'turnin', label = 'Turn in: Ann' } }, dist = 80, world = { x = 230, y = 0 } },
 			},
@@ -2914,7 +2942,58 @@ do
 	ap.rows[4].remove.scripts.OnClick(ap.rows[4].remove)
 	Eq(ap.unplacedHead.shown, false, 'nothing listed apart any more')
 	Eq(ap.excluded[5], true, 'remembered as removed')
-	Eq(ap.restore.shown, true, 'it can be brought back')
+	Eq(ap.trayRows[1] and ap.trayRows[1].questId, 5, 'it waits under "Can be added"')
+	Check(ap.trayRows[1].sub.text:find('Removed', 1, true), 'marked as removed: ' .. ap.trayRows[1].sub.text)
+	-- a hand move keeps the plan: a change offers an update instead of a reset
+	Eq(ap.edited, true, 'the plan was reordered by hand')
+	ap.testBuilds = builds
+	ctx = QL0.TestContext({log = {[2]=true, [3]=true, [4]=true}})
+	QL.RenderWindow(false)
+	Eq(builds, ap.testBuilds, 'a reordered plan is not made again by itself')
+	Eq(ap.update.shown, true, '"Plan can be updated" is offered')
+	ap.update.scripts.OnClick(ap.update)
+	Eq(builds, ap.testBuilds + 1, 'the update makes it again')
+	Eq(ap.update.shown, false, 'and the chip goes')
+	Eq(ap.edited, false, 'no longer hand made')
+	-- not edited: a quest log change makes it again by itself (once the 2 s pause is over)
+	ap.builtAt = -100
+	ctx = QL0.TestContext({log = {[2]=true, [3]=true}})
+	QL.RenderWindow(false)
+	Eq(builds, ap.testBuilds + 2, 'the plan follows the quest log by itself')
+	-- the tray: "+" brings a removed quest back
+	ap.trayRows[1].add.scripts.OnClick(ap.trayRows[1].add)
+	Eq(ap.excluded[5], nil, 'brought back')
+	Eq(ap.included[5], true, 'and asked for')
+	-- the controls write the plan settings
+	ap.testLevel = QL.DB().planLevelAbove or 3
+	ap.stepLevel.plus.scripts.OnClick(ap.stepLevel.plus)
+	Eq(QL.DB().planLevelAbove, ap.testLevel + 1, 'the level stepper writes planLevelAbove')
+	ap.stepLevel.minus.scripts.OnClick(ap.stepLevel.minus)
+	ap.filters[2].scripts.OnClick(ap.filters[2])
+	Eq(QL.DB().planFilter, 'class', 'the Class segment writes planFilter')
+	Eq(ap.filters[2].active, true, 'and is lit')
+	ap.filters[1].scripts.OnClick(ap.filters[1])
+	Eq(QL.DB().planFilter, false, 'All again')
+	-- a stop's quests open in the preview window
+	ap.rows[1].scripts.OnEnter(ap.rows[1])
+	ap.rows[1].scripts.OnClick(ap.rows[1])
+	Check(QuestLineageQuestPreview and QuestLineageQuestPreview.shown, 'a click on a stop opens its quests')
+	Eq(QL.Tip().shown, false, 'the stop tooltip closes when the window opens')
+	ap.rows[2].scripts.OnEnter(ap.rows[2])
+	Eq(QL.Tip().shown, false, 'and no tooltip over the open window')
+	Eq(QuestLineageQuestPreview.closeBtn.label.text, 'Close', 'a Close button')
+	QuestLineageQuestPreview.closeBtn.scripts.OnClick(QuestLineageQuestPreview.closeBtn)
+	Eq(QuestLineageQuestPreview.shown, false, 'Close closes it')
+	ap.rows[1].scripts.OnClick(ap.rows[1])
+	Check(QuestLineageQuestPreview.kicker.text:find('MY ADVENTURE', 1, true), 'headed as a plan stop')
+	QuestLineageQuestPreview:Hide()
+	-- the map: a badge per stop on this map
+	Check(ap.mapDrawn, 'the plan map is drawn')
+	Eq(#QL.errors, 0, 'the adventure page draws without errors: ' .. table.concat(QL.errors, ' | '))
+	-- the hand move again, for what follows
+	ap.plan = nil
+	QL.RenderWindow(false)
+	ap.rows[2].up.scripts.OnClick(ap.rows[2].up)
 	-- regions open the zone
 	ap.regions[1].scripts.OnClick(ap.regions[1])
 	Eq(QL.DB().page, 'zones', 'region opens the zone quest list')
@@ -2956,8 +3035,20 @@ do
 	QL.LogQuests = function() return {} end
 	QL.DB().currentLogFilter = 'route'
 	QL.DB().currentMinimized, QL.DB().currentLogCollapsed = false, false
+	QL.DB().routeDoneOpen = nil
 	QL.RefreshCurrent()
-	Eq(cur.logRows[2].questId, 5, 'completed route quest remains in the route list')
+	Check(not (cur.logRows[2] and cur.logRows[2].shown), 'a handed-in stop leaves the route list')
+	Check(QuestLineageRecalcButton and QuestLineageRecalcButton.shown, 'a running route can be recalculated from the Route tab')
+	local realRecalc, recalced = QL.RecalculateRoute, false
+	QL.RecalculateRoute = function() recalced = true; return true end
+	QuestLineageRecalcButton.scripts.OnClick(QuestLineageRecalcButton)
+	Eq(recalced, true, 'the button recalculates')
+	QL.RecalculateRoute = realRecalc
+	Check(cur.doneHead and cur.doneHead.shown, 'it waits under a Completed heading')
+	Check(cur.doneHead.text.text:find('COMPLETED', 1, true) and cur.doneHead.text.text:find('1', 1, true), 'with the count: ' .. cur.doneHead.text.text)
+	cur.doneHead.scripts.OnClick(cur.doneHead)
+	Eq(QL.DB().routeDoneOpen, true, 'a click opens it')
+	Eq(cur.logRows[2].questId, 5, 'completed route quest shown under it')
 	Check(cur.logRows[2].routeCompleted, 'completed row is marked')
 	Eq(cur.logRows[2].sub.text, 'Completed', 'completed state is explicit')
 	Eq(cur.logRows[2].title.testTextColor[1], QL.Theme.HUD.dim[1], 'completed title is dimmed')
@@ -2967,8 +3058,10 @@ do
 	QL.CurrentQuest = function() return nil end
 	QL.RefreshCurrent()
 	Eq(cur.logRows[1].questId, 5, 'completed history is visible after the route ends and the log is empty')
+	Check(not QuestLineageRecalcButton.shown, 'no recalculate without a running route')
 	QL.RouteCompleted, QL.RouteActive, QL.RouteInfo, QL.CurrentQuest, QL.LogQuests = oldCompleted, oldActive, oldInfo, oldCurrent, oldLog
 	QL.DB().currentLogFilter = 'all'
+	QL.DB().routeDoneOpen = nil
 end
 
 -- the route forecast card in the current quest window
@@ -3118,6 +3211,24 @@ do
 	local got = QL.CheckNearbyOffers(true)
 	Check(got and #got == 2, "the check finds them: " .. tostring(got and #got))
 	Check(QL.lastNearbyOffer and QL.lastNearbyOffer[1].id == 4, "and tells about them")
+	-- a click on the card: the quests in a window of their own, the first one's details beside them
+	local pv = QL.ShowQuestPreview(got)
+	Check(pv and pv.shown, "the quest preview window opens")
+	Eq(pv.inspector.shownId, 4, "the first quest's details")
+	Eq(QuestLineagePreviewRow1.questId, 4, "listed first")
+	Check(QuestLineagePreviewRow2.shown and QuestLineagePreviewRow2.questId == 5, "the other one below it")
+	Check(QuestLineagePreviewRow1.title.text:find(QL.QuestTitle(4), 1, true), "with its title")
+	QuestLineagePreviewRow2.scripts.OnClick(QuestLineagePreviewRow2)
+	Eq(pv.inspector.shownId, 5, "a click on another row shows that one")
+	Eq(QuestLineagePreviewRow2.active, true, "lit")
+	local stubBuild = QL.BuildGuidePlan
+	QL.BuildGuidePlan = realBuild
+	pv.plan.scripts.OnClick(pv.plan)
+	QL.BuildGuidePlan = stubBuild
+	Eq(pv.shown, false, "Plan them in My adventure closes it")
+	Eq(QL.DB().page, "adventure", "and opens My adventure")
+	if QuestLineageFrame then QuestLineageFrame:Hide() end
+	Eq(#QL.errors, 0, "no errors in the preview: " .. table.concat(QL.errors, " | "))
 	got = QL.CheckNearbyOffers(true)
 	Eq(got and #got, 0, "a second look tells nothing new")
 	QL.DB().nearbyOffers = false

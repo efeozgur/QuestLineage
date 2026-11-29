@@ -125,7 +125,7 @@ QL.TOUR_STEPS = {
 	{ id = "maps", section = "TRAVELLING", title = "On the maps",
 		text = "The way to your quest shows on the world map and the minimap, with your quest's objective areas. The Route page of the settings chooses how." },
 	{ id = "nearby", section = "TRAVELLING", title = "New quests nearby",
-		text = "While you travel, a card tells you about quests for your level around you that you have not taken yet. A click opens My adventure." },
+		text = "While you travel, a card tells you about quests for your level around you that you have not taken yet. A click shows them in a window: what each asks, where it starts, what it gives." },
 
 	{ id = "actions", section = "EXTRAS", title = "Quest items and targets",
 		text = "A small panel for the current quest: its usable items as buttons, and the creatures it needs (with what they drop); a click targets one. Both can be bound to keys.",

@@ -95,6 +95,32 @@ for _ = 1, 25 do
 end
 Check(worst < 1.2, ("within 20%% of the best order on random layouts (worst %.3f)"):format(worst))
 
+-- "Recalculate" (opts.best): every order tried for up to 7 stops: the best one, exactly
+math.randomseed(11)
+for _ = 1, 15 do
+	SPOTS = {}
+	local ids, pts = {}, {}
+	for i = 1, 7 do
+		local p = { math.random(), math.random() }
+		SPOTS[i] = { p }
+		pts[i] = p
+		ids[i] = i
+	end
+	local exact = QL.PlanRoute(ids, QL.TestContext(), false, { best = true })
+	Check(math.abs(exact.total - best(ids, pts)) < 1e-6, ("the best order exactly (%.2f vs %.2f)"):format(exact.total, best(ids, pts)))
+end
+-- more stops: nearest first + 2-opt + or-opt, never longer than without it
+math.randomseed(5)
+for _ = 1, 10 do
+	SPOTS = {}
+	local ids = {}
+	for i = 1, 11 do SPOTS[i] = { { math.random(), math.random() } }; ids[i] = i end
+	local quick = QL.PlanRoute(ids, QL.TestContext())
+	local better = QL.PlanRoute(ids, QL.TestContext(), false, { best = true })
+	Check(better.total <= quick.total + 1e-6, ("or-opt never makes it longer (%.1f vs %.1f)"):format(better.total, quick.total))
+	Eq(#better.order, 11, "every stop kept")
+end
+
 -- selection
 QL.RouteSelect(5, true)
 QL.RouteSelect(2, true)

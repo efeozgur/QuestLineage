@@ -4,7 +4,7 @@
 ## Notes-trTR: World of Warcraft: Forever için görev zinciri ağaçları (QuestieDB verisiyle).
 ## Author: OzgurX
 ## X-Brand: OzgurX
-## Version: 0.2.2
+## Version: 0.2.3
 ## IconTexture: Interface\AddOns\QuestLineage\Media\icon
 ## X-License: MIT
 ## Dependencies: QuestieDB
@@ -28,6 +28,7 @@ Tree.lua
 Inspector.lua
 ZoneMap.lua
 Window.lua
+Adventure.lua
 Arrow.lua
 Route.lua
 Plan.lua

@@ -77,6 +77,34 @@ QL.PathFollow(name)
 QL.Fire("ARROW_CHANGED", 4242)
 Eq(QL.PathFollowing(), nil, "a hand-picked arrow ends the route")
 
+-- a running quest route is never dropped: it waits under My routes and comes back at the end
+do
+	local running, waiting, resumed, stopped = true, {}, nil, false
+	QL.RouteActive = function() return running end
+	QL.RouteName = function() return "Route 1 · Barrens" end
+	QL.StopRoute = function() stopped = true; running = false end
+	QL.ParkRoute = function() running = false; table.insert(waiting, 1, { index = 1, name = "Route 1 · Barrens", savedAt = 77 }); return true end
+	QL.SavedRoutes = function() return waiting end
+	QL.ResumeSavedRoute = function(i) resumed = i; table.remove(waiting, i); running = true; return true end
+	dist = 500
+	QL.PathFollow(name)
+	Eq(stopped, false, "following your own route does not stop the quest route")
+	Eq(running, false, "it waits")
+	Eq(#waiting, 1, "under My routes")
+	Eq(QL.PathFollowing().index, 1, "your own route is followed")
+	dist = 12
+	QL.PathCheck(); QL.PathCheck(); QL.PathCheck()
+	Eq(QL.PathFollowing(), nil, "your own route ends")
+	Eq(resumed, 1, "and the quest route comes back")
+	Eq(running, true, "running again")
+	-- stopped by a hand-picked arrow: the quest route keeps waiting
+	dist = 500
+	QL.PathFollow(name)
+	QL.Fire("ARROW_CHANGED", 4242)
+	Eq(#waiting, 1, "a hand-picked arrow leaves it waiting")
+	QL.RouteActive, QL.StopRoute, QL.ParkRoute, QL.SavedRoutes, QL.ResumeSavedRoute, QL.RouteName = nil, nil, nil, nil, nil, nil
+end
+
 -- an empty route cannot be followed
 local empty = QL.PathNew()
 Eq(QL.PathFollow(empty), false, "no stops, nothing to follow")
