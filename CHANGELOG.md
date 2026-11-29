@@ -82,10 +82,48 @@
     and zone, and the counter with a thin bar. No row is left without text any more.
   - A creature the database lists under two ids (names differing only by spaces or case) gets one
     row, not two identical ones.
+  - A creature that drops the item you collect shows the item's picture as a tile on its row
+    (framed in the item's quality colour), and its tooltip shows the picture beside the item's name.
 - **The quest list as cards.** Each quest is a soft card with an edge in its colour: green when
   ready, the accent for a route stop, otherwise its difficulty. Each objective is its own line with a
   ring or a filled disc, its counter on the right and a thin bar. A pin marks the where-to-go line,
   and the quest's overall progress runs along the card's bottom edge.
+- **Nearby work before handing in.** A route sent you back to hand in a quest as soon as its
+  objectives were done, even with other work right there. Now a turn-in waits while other work
+  (objectives, pickups) is near: its way counts 2.5 times longer when the route chooses what comes
+  next, so the work around you comes first and the hand-ins follow, often together at one giver. A
+  turn-in that opens the next quest of a chain is never held back. My adventure plans this way, and a
+  route from it orders what is left again from where you stand whenever a quest's stage changes (an
+  order you set by hand is kept). A slider on the Route page: 100% = by distance alone, up to 500%.
+- **Texts no longer missing on the first start.** On the first start of the game (not after a
+  /reload) some windows showed their frames but no text, because the font was still loading when
+  the text was set. QuestLineage now writes those texts again once the font is there: shortly after
+  a font size is first used, after entering the world, and when a window first opens.
+- **Our own settings window.** The settings no longer sit inside the game's options: they open in
+  QuestLineage's own window (the theme's colours, the menu with an icon per page, the OzgurX badge),
+  dragged anywhere (the spot is kept), closed with Escape. The minimap button's right-click and
+  `/ql options` (`/ql ayarlar`) open and close it; so does a gear tab on the current quest window's
+  top edge (beside the lock; it lights up and turns while hovered). The game's options keep a small
+  page that opens it.
+- **New quests nearby, as a card.** While you travel, QuestLineage looks around now and then (after
+  about 150 yards walked, at most every 20 seconds; on a new zone, a level up, a hand-in) with My
+  adventure's planner and its rules (your level limit, grey quests, the search radius), and tells
+  you about quests you have not taken yet: their level, giver and straight-line distance; each once
+  per session, never in combat or on a taxi, never a quest already on your route. A click opens My
+  adventure. (Setting: Quest tracking > Other quests nearby > Tell me about new quests nearby.)
+- **"Where?" places on the world map.** A click on a bar icon (a trainer, a profession, a vendor, a
+  service) now also marks the place on the world map: the chosen NPC large with the category's icon,
+  its name and a pulsing ring, the others of that kind nearby small and faint (a click points the
+  arrow there instead). The marks go when the arrow points elsewhere. (Setting: "Where?" bar > Mark
+  the place on the world map.)
+- **Deleting a route leaves nothing behind.** The ticks a route was built from stayed after it
+  was stopped, kept waiting or deleted, so its quests came back ticked on the Quests tab, one by one
+  to undo. A route now takes its ticks when it starts, and a stopped route also clears the old
+  "Completed" rows from the Route filter.
+- **Upgrades only for your class.** A bow was suggested to a warrior: wearable, but a warrior only
+  pulls with it. Ranged pieces now count only where they are the class's weapon (a hunter's bow, gun
+  or crossbow, a caster's wand), and quest rewards whose main stats are all of no use to your class
+  (intellect and spirit for a warrior ...) are no longer marked, as at the auction house.
 - **A way back when you clicked a quest by mistake.** A click on a quest points the arrow at it;
   the current quest window now shows a chip on its top line for that: "× Back to route" while a route
   runs (you are off route), "× Release arrow" without one. It does what a right-click on the arrow

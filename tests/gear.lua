@@ -57,6 +57,22 @@ assert(#ups({ { item = 8, facts = white } }, { [16] = sword6 }, 'PALADIN') == 0,
 local later = ups({ { item = 9, facts = item({ ilvl = 28, req = 23, loc = 'INVTYPE_WEAPON', cls = 2, sub = 0 }) } })
 assert(later[1].later == 23 and QL.UpgradeText(later[1]):find('23'), 'from level 23')
 
+-- ranged pieces only for the classes they serve: a bow is no upgrade for a warrior
+local bow = { { item = 20, facts = item({ name = 'Bow', ilvl = 20, req = 15, loc = 'INVTYPE_RANGED', cls = 2, sub = 2 }) } }
+assert(#ups(bow, {}, 'WARRIOR') == 0, 'warrior: no bow, even into an empty ranged slot')
+assert(#ups(bow, {}, 'ROGUE') == 0, 'rogue: no bow either')
+assert(#ups(bow, {}, 'HUNTER') == 1, 'hunter: the bow is an upgrade')
+local wand = { { item = 21, facts = item({ name = 'Wand', ilvl = 20, req = 15, loc = 'INVTYPE_RANGEDRIGHT', cls = 2, sub = 19 }) } }
+assert(#ups(wand, {}, 'MAGE') == 1, 'mage: the wand is')
+assert(#ups(wand, {}, 'HUNTER') == 0, 'hunter: a wand is not')
+-- main stats of no use to the class: not suggested (the stat check lives in Auction.lua)
+assert(loadfile('Auction.lua'))('QuestLineage', QL)
+local owl = { { item = 22, stats = { ITEM_MOD_INTELLECT_SHORT = 4, ITEM_MOD_SPIRIT_SHORT = 3 },
+	facts = item({ name = 'Mail of the Owl', ilvl = 24, req = 19, loc = 'INVTYPE_FEET', cls = 4, sub = 3 }) } }
+assert(#ups(owl, {}, 'WARRIOR') == 0, 'warrior: intellect and spirit boots are not suggested')
+owl[1].stats = { ITEM_MOD_STRENGTH_SHORT = 4 }
+assert(#ups(owl, {}, 'WARRIOR') == 1, 'with strength they are')
+
 -- live: the equipped gear and a quest's reward
 local inv = { [16] = 900 }
 local items = { [900] = { 'Old Sword', 2, 11, 6, 'INVTYPE_WEAPON', 2, 7 }, [500] = { 'Rusty Sword', 2, 24, 19, 'INVTYPE_WEAPON', 2, 7 } }

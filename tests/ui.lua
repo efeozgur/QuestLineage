@@ -2502,7 +2502,12 @@ do
 	Eq(QuestLineageQuestActions.shown, true, "panel shown")
 	QL.Command("actions")
 	Eq(QuestLineageTargetButton1.model and QuestLineageTargetButton1.model.npcId, 100, "Bob's face in the first row")
-	Eq(QuestLineageTargetButton2.itemIcon.shown, true, "the ribs' icon on the boar's row")
+	Eq(QuestLineageTargetButton2.drop.shown, true, "the ribs' picture as a tile on the boar's row")
+	Eq(QuestLineageTargetButton1.drop.shown, false, "Bob drops nothing: no tile")
+	Eq(QuestLineageTargetButton2.itemName, "Boar Ribs", "the tooltip knows the item")
+	Check(QuestLineageTargetButton2.itemIconPath ~= nil, "and its picture")
+	QuestLineageTargetButton2.scripts.OnEnter(QuestLineageTargetButton2)
+	QuestLineageTargetButton2.scripts.OnLeave(QuestLineageTargetButton2)
 	Eq(QuestLineageTargetButton1.name.text, "Bob", "every row names its creature")
 	Check((QuestLineageTargetButton1.sub.text or "") ~= "", "and says what it is for: " .. tostring(QuestLineageTargetButton1.sub.text))
 	Check(QuestLineageTargetButton2.sub.text:find("Boar Ribs", 1, true), "the boar drops the ribs: " .. QuestLineageTargetButton2.sub.text)
@@ -2906,6 +2911,27 @@ do
 	Eq(#QL.errors, before, "gathering marks without errors: " .. table.concat(QL.errors, " | "))
 end
 
+-- a "Where?" click marks the place on the world map
+do
+	local before = #QL.errors
+	WorldMapFrame:Show()
+	if QL.ServiceMapHook then QL.ServiceMapHook() end
+	local pick = QL.GoToService("repair")
+	if pick then
+		Check(QL.serviceMap and QL.serviceMap.key == "repair", "the click is remembered for the map")
+		Check(pick.spot and pick.spot.map, "the chosen NPC has a spot on your map")
+		pcall(QL.RefreshServiceMap)
+		print("service marks on the world map: " .. tostring(QL.serviceMapShown))
+		QL.ClearArrow()
+		pcall(QL.RefreshServiceMap)
+		Eq(QL.serviceMap, nil, "pointing the arrow elsewhere takes the marks away")
+		Eq(QL.serviceMapShown, 0, "none drawn then")
+	else
+		print("service marks: no repair NPC near in the fixture")
+	end
+	Eq(#QL.errors, before, "service marks without errors: " .. table.concat(QL.errors, " | "))
+end
+
 -- the class trainer window (/ql trainer)
 do
 	local slashErr = #QL.errors
@@ -2963,6 +2989,67 @@ do
 	AuctionFrame = realAF
 	GetInventoryItemID, GetItemInfo = realInv, realInfo
 	QL.ClearGearCache()
+end
+
+-- new quests nearby: one card for the plan's quests not taken yet, each told once
+do
+	local plan = { stops = {
+		{ steps = { { id = 4, stage = "pickup" }, { id = 3, stage = "objective" } } },
+		{ steps = { { id = 5, stage = "pickup" }, { id = 4, stage = "objective" } } },
+	}, info = { [3] = { logged = true }, [4] = { logged = false, level = 6 }, [5] = { logged = false, level = 4 } } }
+	local list = QL.NewNearbyQuests(plan, {})
+	Eq(#list, 2, "two quests not taken yet")
+	Eq(list[1].id, 4, "nearest first")
+	Eq(#QL.NewNearbyQuests(plan, { [4] = true }), 1, "one already told")
+	Eq(#QL.NewNearbyQuests(plan, {}, function(id) return id == 5 end), 1, "a route quest is skipped")
+	local realBuild = QL.BuildGuidePlan
+	QL.BuildGuidePlan = function() return plan end
+	QL.ResetNearbyOffers()
+	local got = QL.CheckNearbyOffers(true)
+	Check(got and #got == 2, "the check finds them: " .. tostring(got and #got))
+	Check(QL.lastNearbyOffer and QL.lastNearbyOffer[1].id == 4, "and tells about them")
+	got = QL.CheckNearbyOffers(true)
+	Eq(got and #got, 0, "a second look tells nothing new")
+	QL.DB().nearbyOffers = false
+	QL.ResetNearbyOffers()
+	Eq(QL.CheckNearbyOffers(true), nil, "the setting turns it off")
+	QL.DB().nearbyOffers = nil
+	QL.BuildGuidePlan = realBuild
+	QL.ResetNearbyOffers()
+end
+
+-- the settings: QuestLineage's own window
+do
+	QL.OpenOptions("arrow")
+	Check(QuestLineageSettings and QuestLineageSettings.shown, "the settings open in our own window")
+	Eq(QuestLineageOptionsPanel:GetParent(), QuestLineageSettings, "the pages live in it")
+	Eq(QL.DB().optionsPage, "arrow", "on the page asked for")
+	QL.ToggleOptions()
+	Eq(QuestLineageSettings.shown, false, "a second toggle closes it")
+	QL.Command("options")
+	Eq(QuestLineageSettings.shown, true, "/ql options opens it")
+	QL.Command("options")
+	Eq(QuestLineageSettings.shown, false, "and closes it")
+	Check(QuestLineageOptionsLauncher, "the game's options keep a small launcher page")
+	Check(QuestLineageOptionsPage1.icon, "menu entries have icons")
+	-- the gear tab on the current quest window opens and closes the same window
+	local gearTab = QuestLineageCurrent and QuestLineageCurrent.gear
+	Check(gearTab, "the current quest window has a gear tab")
+	if gearTab then
+		Eq(gearTab.icon.texture, "Interface\\AddOns\\QuestLineage\\Media\\gear", "with the gear picture")
+		gearTab.scripts.OnEnter(gearTab)
+		gearTab.scripts.OnLeave(gearTab)
+		gearTab.scripts.OnClick(gearTab)
+		Eq(QuestLineageSettings.shown, true, "a click opens the settings")
+		gearTab.scripts.OnClick(gearTab)
+		Eq(QuestLineageSettings.shown, false, "another closes them")
+	end
+	QL.DB().optionsPage = "general"
+	-- writing every text again (fonts loaded late on a first start) leaves each text as it was
+	local before = QuestLineageOptionsPage2.label.text
+	QL.Theme.RewriteAllTexts()
+	if QL.Theme.RewriteFreshTexts then QL.Theme.RewriteFreshTexts(true) end
+	Eq(QuestLineageOptionsPage2.label.text, before, "texts unchanged after the rewrite")
 end
 
 -- My routes: the window opens and lists what is kept

@@ -538,6 +538,7 @@ local function buildPanel()
 	local T = QL.Theme
 	local C = T.C
 	local f = CreateFrame("Frame", "QuestLineageAuction", UIParent)
+	if T.RewriteOnFirstShow then T.RewriteOnFirstShow(f) end
 	f:SetSize(W, 480)
 	f:SetFrameStrata("HIGH")
 	if f.SetClampedToScreen then f:SetClampedToScreen(true) end

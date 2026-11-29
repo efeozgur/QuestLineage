@@ -72,7 +72,7 @@ local function build()
 
 	b:SetScript("OnClick", function(_, mouse)
 		if mouse == "RightButton" then
-			if QL.OpenOptions then QL.OpenOptions() end
+			if QL.ToggleOptions then QL.ToggleOptions() elseif QL.OpenOptions then QL.OpenOptions() end
 		elseif IsShiftKeyDown and IsShiftKeyDown() then
 			if QL.ToggleQuickBar then QL.ToggleQuickBar() end
 		else

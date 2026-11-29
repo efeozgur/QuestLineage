@@ -447,3 +447,121 @@ QL.Event("QUEST_TURNED_IN", function(_, questId)
 	end
 	if C_Timer and C_Timer.After then C_Timer.After(0.8, go) else go() end
 end)
+
+-- New quests nearby -------------------------------------------------------------------------------------
+-- While you travel, the same planner as My adventure (Plan.lua: your level limit, grey quests, the
+-- search radius, quests not taken yet) looks around you now and then: after about 150 yd walked (at
+-- most every 20 s), on a new zone, a level up and a hand-in. Quests it finds that you have not taken
+-- and were not told about this session come as one card, "NEW QUESTS NEARBY"; a click opens My
+-- adventure. Not in combat (held until it ends), not on a taxi, never a quest already on your route.
+-- Setting nearbyOffers (on). Test hooks QL.lastNearbyOffer, QL.ResetNearbyOffers.
+
+local OFFER_MOVE, OFFER_EVERY, OFFER_SHOW = 150, 20, 3
+local offered = {}      -- questId -> true once told (this session)
+local offerState = { at = -1000 }
+
+-- Pure: the plan's quests not taken yet and not told about, in the plan's order (nearest first).
+function QL.NewNearbyQuests(plan, told, skip)
+	local out, seen = {}, {}
+	if not plan or type(plan.stops) ~= "table" then return out end
+	for _, stop in ipairs(plan.stops) do
+		for _, st in ipairs(stop.steps or {}) do
+			local id = st.id
+			local info = plan.info and plan.info[id]
+			if id and not seen[id] and st.stage == "pickup" and not (info and info.logged)
+				and not (told and told[id]) and not (skip and skip(id)) then
+				seen[id] = true
+				out[#out + 1] = { id = id, level = info and info.level, xp = info and info.xp }
+			end
+		end
+	end
+	return out
+end
+
+local function offerCard(list)
+	local T, C = QL.Theme, QL.Theme.HUD
+	local ctx = QL.Context()
+	local lines = {}
+	for i, q in ipairs(list) do
+		if i > OFFER_SHOW then break end
+		local giver = QL.QuestStarter and QL.QuestStarter(q.id)
+		-- straight line from where you stand to the giver
+		local where = QL.DistanceText and QL.DistanceText(q.id, ctx) or nil
+		lines[#lines + 1] = (QL.LevelMarkup and (QL.LevelMarkup(q.id, ctx) .. "  ") or "") .. T.Hex(C.text) .. QL.QuestTitle(q.id) .. "|r"
+			.. T.Hex(C.muted) .. ((giver and giver.name) and ("  ·  " .. giver.name) or "") .. (where and ("  ·  " .. where) or "") .. "|r"
+	end
+	if #list > OFFER_SHOW then lines[#lines + 1] = T.Hex(C.muted) .. L("and %d more"):format(#list - OFFER_SHOW) .. "|r" end
+	lines[#lines + 1] = T.Hex(C.dim) .. L("Click: open My adventure") .. "|r"
+	return table.concat(lines, "\n")
+end
+
+-- Look around now (force: whatever the distance and the time since the last look).
+function QL.CheckNearbyOffers(force)
+	if QL.DB().nearbyOffers == false or not QL.BuildGuidePlan then return nil end
+	if QL.DataStatus and QL.DataStatus() ~= "ok" then return nil end
+	if QL.IndexReady and not QL.IndexReady() then return nil end
+	if UnitOnTaxi and UnitOnTaxi("player") then return nil end
+	if UnitIsDeadOrGhost and UnitIsDeadOrGhost("player") then return nil end
+	local map, px, py = QL.PlayerPosition()
+	if not map or not px then return nil end
+	local inst, wx, wy
+	if QL.WorldPoint then inst, wx, wy = QL.WorldPoint(map, px, py) end
+	local t = now()
+	if not force then
+		if t - offerState.at < OFFER_EVERY then return nil end
+		if offerState.inst == inst and wx and offerState.wx then
+			local d = math.sqrt((wx - offerState.wx) ^ 2 + (wy - offerState.wy) ^ 2)
+			if d < OFFER_MOVE then return nil end
+		end
+	end
+	if inCombat() then offerState.pending = true; return nil end
+	offerState.at, offerState.inst, offerState.wx, offerState.wy = t, inst, wx, wy
+	offerState.pending = nil
+	local ctx = QL.Context()
+	local ok, plan = pcall(QL.BuildGuidePlan, ctx, { available = true })
+	if not ok or not plan then return nil end
+	local list = QL.NewNearbyQuests(plan, offered, function(id) return QL.RouteStop and QL.RouteStop(id) ~= nil end)
+	if #list == 0 then return list end
+	for _, q in ipairs(list) do offered[q.id] = true end
+	QL.lastNearbyOffer = list
+	local text = offerCard(list)
+	if QL.DB().toasts ~= false and QL.Toast then
+		QL.Toast(text, "quest", {
+			head = #list == 1 and L("A NEW QUEST NEARBY") or L("NEW QUESTS NEARBY") .. "  ·  " .. #list,
+			onClick = function() if QL.OpenPlan then QL.OpenPlan() end end,
+			life = 10,
+		})
+	else
+		QL.Chat(L("New quests nearby: ") .. #list .. " (" .. QL.QuestTitle(list[1].id) .. (#list > 1 and ", ..." or "") .. ")")
+	end
+	return list
+end
+
+function QL.ResetNearbyOffers()
+	offered = {}
+	offerState = { at = -1000 }
+	QL.lastNearbyOffer = nil
+end
+
+local function offersSoon(delay)
+	local function go() pcall(QL.CheckNearbyOffers, true) end
+	if C_Timer and C_Timer.After then C_Timer.After(delay or 3, go) else go() end
+end
+
+if CreateFrame then
+	local ticker = CreateFrame("Frame")
+	local since = 0
+	ticker:SetScript("OnUpdate", function(_, elapsed)
+		since = since + (elapsed or 0)
+		if since < 5 then return end
+		since = 0
+		pcall(QL.CheckNearbyOffers)
+	end)
+end
+QL.Event("PLAYER_LOGIN", function() offersSoon(20) end)
+QL.Event("ZONE_CHANGED_NEW_AREA", function() offersSoon(4) end)
+QL.Event("PLAYER_LEVEL_UP", function() offersSoon(4) end)
+QL.Event("QUEST_TURNED_IN", function() offersSoon(4) end)
+QL.Event("PLAYER_REGEN_ENABLED", function() if offerState.pending then offersSoon(1) end end)
+-- a quest taken is no news: it leaves the plan by itself; a quest dropped may be told again
+QL.Event("QUEST_REMOVED", function(_, id) id = tonumber(id); if id then offered[id] = nil end end)

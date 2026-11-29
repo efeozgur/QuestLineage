@@ -111,6 +111,9 @@ function QL.GoToService(key)
 	local label = (last.index == 1 and L("Nearest: ") or (L("Next nearest (%d): "):format(last.index))) .. labelOf(key)
 	if pick.sub then label = label .. "  ·  " .. pick.sub end
 	QL.SetArrowPlace(pick.kind, pick.id, { title = pick.name, label = label })
+	-- the world map marks the chosen one and the others nearby (below)
+	QL.serviceMap = { key = key, list = list, index = last.index, target = QL.ArrowTarget and QL.ArrowTarget() }
+	if QL.RefreshServiceMap then pcall(QL.RefreshServiceMap) end
 	return pick
 end
 
@@ -538,3 +541,189 @@ QL.On("SETTING_CHANGED", function(key)
 		if panel and QL.DB().quickBar == false then panel:Hide() end
 	end
 end)
+
+-- The world map: where a "Where?" click points --------------------------------------------------------
+-- The chosen NPC gets its category's icon, large, in a pulsing ring with its name; the others of that
+-- kind nearby (from the same search, up to 9) small and faint; a click on one points the arrow there.
+-- The marks stay while the arrow points at that place and go when it points elsewhere (setting
+-- quickBarMap). Test hook QL.serviceMapShown.
+
+local smap = { pins = {} }
+
+local function serviceIcon(key)
+	if key:sub(1, 5) == "prof:" then return iconPath("book") end
+	local s = QL.SERVICE_BY_KEY[key]
+	return iconPath(s and s.icon or "book")
+end
+
+local function mapScale()
+	if WorldMapFrame and WorldMapFrame.GetCanvasScale then
+		local ok, s = pcall(WorldMapFrame.GetCanvasScale, WorldMapFrame)
+		if ok and type(s) == "number" and s > 0 then return s end
+	end
+	return 1
+end
+
+local function newPin(parent)
+	local T = QL.Theme
+	local b = CreateFrame("Button", nil, parent)
+	b.pulse = b:CreateTexture(nil, "BACKGROUND")
+	b.pulse:SetTexture(MEDIA .. "ring")
+	b.pulse:SetPoint("CENTER")
+	b.back = b:CreateTexture(nil, "BORDER")
+	b.back:SetTexture(MEDIA .. "disc")
+	b.back:SetPoint("CENTER")
+	b.back:SetVertexColor(0.04, 0.05, 0.07, 0.92)
+	b.ring = b:CreateTexture(nil, "ARTWORK")
+	b.ring:SetTexture(MEDIA .. "ring")
+	b.ring:SetPoint("CENTER")
+	b.icon = b:CreateTexture(nil, "OVERLAY")
+	b.icon:SetPoint("CENTER")
+	b.name = T.Text(b, 11, T.HUD and T.HUD.text or { 1, 1, 1 }, nil, true)
+	b.name:SetPoint("TOP", b, "BOTTOM", 0, -2)
+	b.name:SetShadowOffset(1, -1)
+	b:SetScript("OnEnter", function(self)
+		local e = self.entry
+		if not e then return end
+		local tip = QL.Tip()
+		tip:SetOwner(self, "ANCHOR_RIGHT")
+		tip:AddLine(e.name .. (e.sub and ("  <" .. e.sub .. ">") or ""), 1, 1, 1)
+		tip:AddLine(labelOf(smap.key or ""), 0.24, 0.84, 0.78)
+		tip:AddLine(QL.DistanceTextYards(e.dist) .. " " .. L("straight line") .. (e.mapName and ("  ·  " .. e.mapName) or ""), 0.75, 0.75, 0.75)
+		tip:AddLine(L(self.chosen and "The arrow points here." or "Click: point the arrow here"), 0.6, 0.62, 0.68)
+		tip:Show()
+	end)
+	b:SetScript("OnLeave", function() QL.Tip():Hide() end)
+	b:SetScript("OnClick", function(self)
+		local e, s = self.entry, QL.serviceMap
+		if not e or not s or self.chosen then return end
+		local label = labelOf(s.key) .. (e.sub and ("  ·  " .. e.sub) or "")
+		QL.SetArrowPlace(e.kind, e.id, { title = e.name, label = label })
+		s.index = self.index
+		s.target = QL.ArrowTarget and QL.ArrowTarget()
+		pcall(QL.RefreshServiceMap)
+	end)
+	return b
+end
+
+local function hidePins(from)
+	for i = from or 1, #smap.pins do smap.pins[i]:Hide() end
+end
+
+function QL.RefreshServiceMap()
+	local o = smap.overlay
+	QL.serviceMapShown = 0
+	if not o then return end
+	local s = QL.serviceMap
+	-- only while the arrow still points at the place that was asked for
+	if not s or QL.DB().quickBarMap == false or (QL.ArrowTarget and QL.ArrowTarget() ~= s.target) then
+		if s and QL.ArrowTarget and QL.ArrowTarget() ~= s.target then QL.serviceMap = nil end
+		hidePins(1)
+		return
+	end
+	if not (WorldMapFrame and WorldMapFrame.IsShown and WorldMapFrame:IsShown()) then hidePins(1); return end
+	local mapID = WorldMapFrame.GetMapID and WorldMapFrame:GetMapID()
+	local w, h = o:GetWidth() or 0, o:GetHeight() or 0
+	if type(mapID) ~= "number" or w <= 0 then hidePins(1); return end
+	local scale = mapScale()
+	smap.scale = scale
+	smap.key = s.key
+	local icon = serviceIcon(s.key)
+	local accent = QL.Theme.HUD and QL.Theme.HUD.accent or { 0.24, 0.84, 0.78 }
+	local n = 0
+	-- the others first, so the chosen one is drawn on top
+	local order = {}
+	for i = 1, #s.list do if i ~= s.index then order[#order + 1] = i end end
+	order[#order + 1] = s.index
+	for _, i in ipairs(order) do
+		local e = s.list[i]
+		local spot = e and e.spot
+		if spot then
+			local x, y = spot.x, spot.y
+			if spot.map ~= mapID then x, y = QL.ProjectToMap(spot.map, spot.x, spot.y, mapID) end
+			if x and y and x >= 0 and x <= 1 and y >= 0 and y <= 1 then
+				n = n + 1
+				local b = smap.pins[n]
+				if not b then b = newPin(o); smap.pins[n] = b end
+				local chosen = i == s.index
+				b.entry, b.index, b.chosen = e, i, chosen
+				local size = chosen and 22 or 14
+				b:SetSize(size + 6, size + 6)
+				b.back:SetSize(size * 1.45, size * 1.45)
+				b.ring:SetSize(size * 1.6, size * 1.6)
+				b.icon:SetSize(size, size)
+				b.icon:SetTexture(icon)
+				if chosen then
+					b.ring:SetVertexColor(accent[1], accent[2], accent[3], 1)
+					b.name:SetText(e.name)
+					b.name:Show()
+				else
+					b.ring:SetVertexColor(1, 1, 1, 0.45)
+					b.name:Hide()
+					b.pulse:Hide()
+				end
+				b:SetAlpha(chosen and 1 or 0.7)
+				b:SetScale(1 / scale)
+				b:ClearAllPoints()
+				b:SetPoint("CENTER", o, "TOPLEFT", x * w * scale, -y * h * scale)
+				b:SetFrameLevel(o:GetFrameLevel() + (chosen and 10 or 1))
+				b:Show()
+			end
+		end
+	end
+	hidePins(n + 1)
+	QL.serviceMapShown = n
+end
+
+local function ensureServiceOverlay()
+	if smap.overlay or not (WorldMapFrame and WorldMapFrame.GetCanvas) then return end
+	local canvas = WorldMapFrame:GetCanvas()
+	if not canvas then return end
+	local o = CreateFrame("Frame", nil, canvas)
+	o:SetAllPoints(canvas)
+	local manager = WorldMapFrame.pinFrameLevelsManager
+	local defs = manager and manager.definitions
+	local level = defs and defs.PIN_FRAME_LEVEL_DIG_SITE
+	if level and level.overrideType then level = defs[level.overrideType] end
+	-- above the gathering spots, under the route and the quest pins
+	o:SetFrameLevel(math.max(1, ((level and level.startLevel) or ((canvas:GetFrameLevel() or 1) + 2100)) - 30))
+	smap.overlay = o
+	local since, clock = 0, 0
+	o:SetScript("OnUpdate", function(_, elapsed)
+		elapsed = elapsed or 0
+		since, clock = since + elapsed, clock + elapsed
+		-- the chosen pin's ring pulses
+		local b = smap.pins[QL.serviceMapShown or 0]
+		if b and b:IsShown() and b.chosen then
+			local f = (clock * 0.7) % 1
+			local size = 22 * (1.6 + 1.4 * f)
+			local a = QL.Theme.HUD and QL.Theme.HUD.accent or { 0.24, 0.84, 0.78 }
+			b.pulse:SetSize(size, size)
+			b.pulse:SetVertexColor(a[1], a[2], a[3], 0.7 * (1 - f))
+			b.pulse:Show()
+		end
+		if since < 0.15 then return end
+		since = 0
+		if QL.serviceMap and mapScale() ~= smap.scale then pcall(QL.RefreshServiceMap) end
+	end)
+	o:SetScript("OnSizeChanged", function() pcall(QL.RefreshServiceMap) end)
+	if hooksecurefunc and WorldMapFrame.SetMapID then
+		hooksecurefunc(WorldMapFrame, "SetMapID", function() pcall(QL.RefreshServiceMap) end)
+	end
+end
+
+local function hookServiceMap()
+	if not WorldMapFrame or smap.hooked then return end
+	smap.hooked = true
+	WorldMapFrame:HookScript("OnShow", function()
+		local ok, err = pcall(ensureServiceOverlay)
+		if not ok and QL.Debug then QL.Debug("service map: " .. tostring(err)) end
+		pcall(QL.RefreshServiceMap)
+	end)
+	if WorldMapFrame:IsShown() then pcall(ensureServiceOverlay); pcall(QL.RefreshServiceMap) end
+end
+QL.Event("PLAYER_LOGIN", function() pcall(hookServiceMap) end)
+QL.Event("ADDON_LOADED", function(_, name) if name == "Blizzard_WorldMap" then pcall(hookServiceMap) end end)
+QL.On("ARROW_CHANGED", function() if smap.overlay then pcall(QL.RefreshServiceMap) end end)
+QL.On("SETTING_CHANGED", function(key) if key == "quickBarMap" then pcall(QL.RefreshServiceMap) end end)
+QL.ServiceMapHook = hookServiceMap

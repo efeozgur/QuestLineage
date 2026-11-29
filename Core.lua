@@ -41,7 +41,9 @@ QL.defaults = {
 	quickBarVertical = false, -- the "Where?" bar laid out as a column
 	quickBarScale = 100,  -- the "Where?" bar's size in percent (60-160)
 	quickBarAlpha = 88,   -- its background opacity in percent (20-100)
-	quickBarTips = true,  -- the tip with the nearest places while hovering an icon
+	quickBarTips = true,
+	quickBarMap = true,
+	nearbyOffers = true, -- a card when quests for your level (the route's planning rules) are near and not taken yet   -- a "Where?" click marks the place (and the others nearby) on the world map  -- the tip with the nearest places while hovering an icon
 	quickBarTipCount = 3, -- how many places the tip lists (1-5)
 	quickBarCycle = 10,   -- seconds in which a repeated click moves to the next nearest (3-30)
 	quickBar = true,      -- the "Where?" quick bar under the arrow
@@ -93,6 +95,7 @@ QL.defaults = {
 	questsHideChains = true, -- the main window's Quests tab leaves chain quests to the Chains tab
 	adventureAvailable = true, -- My adventure also plans quests of your zone not taken yet
 	planLevelAbove = 3,  -- route planning: quests at most this many levels above yours (plan and regions)
+	routeTurninWait = 250, -- a turn-in's way counts this many per cent when ordering a route (100 = by distance alone)
 	levelWarning = true, -- the quest offer window warns when the quest is above planLevelAbove
 	planGrey = false,    -- route planning: also suggest grey (low-level) quests not taken yet
 	planQuests = 6,      -- route planning: quests in one My adventure plan
@@ -222,8 +225,8 @@ function QL.Command(msg)
 		if QL.ToggleWindow then QL.ToggleWindow() end
 	elseif cmd == "status" then
 		QL.PrintStatus()
-	elseif cmd == "options" or cmd == "config" then
-		if QL.OpenOptions then QL.OpenOptions() end
+	elseif cmd == "options" or cmd == "config" or cmd == "ayarlar" then
+		if QL.ToggleOptions then QL.ToggleOptions() elseif QL.OpenOptions then QL.OpenOptions() end
 	elseif cmd == "lang" then
 		local lang = rest:lower()
 		if lang ~= "en" and lang ~= "tr" then

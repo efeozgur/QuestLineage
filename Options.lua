@@ -192,6 +192,12 @@ local ROWS = {
 		label = "Show gear upgrades beside the auction house", note = "A \"For you\" panel: one click scans usable weapons and armour around your level and lists those that beat what you wear, with their price. It never buys: a click finds the item in the auction house." },
 	{ key = "ahBudget", page = "gear", group = "Auction house", parent = "ahPanel",
 		slider = { min = 10, max = 100, step = 10, text = "Budget: %d%% of your money" }, note = "Dearer upgrades are greyed and marked \"over budget\"; those you cannot pay are red." },
+	{ key = "nearbyOffers", page = "tracking", group = "Other quests nearby",
+		label = "Tell me about new quests nearby", note = "While you travel: quests you have not taken that My adventure would plan (your level limit, grey quests and the search radius on the Route page) come as a card, each once per session. A click opens My adventure." },
+	{ key = "quickBarMap", page = "where", group = "Tips and clicks",
+		label = "Mark the place on the world map", note = "After a click on an icon: the chosen one large with its icon, the others of that kind nearby small (click one to point the arrow there). The marks go when the arrow points elsewhere." },
+	{ key = "routeTurninWait", page = "route", group = "Planning",
+		slider = { min = 100, max = 500, step = 50, text = "Turn-ins wait while other work is within %d%% of their way" }, note = "100% = no waiting: the nearest stop first. Higher: objectives and pickups nearby come before going back to hand in (250%: work up to 2.5 times as far as the turn-in comes first). A turn-in that opens the next quest of a chain is never held back." },
 }
 
 local PAGES = {
@@ -543,6 +549,10 @@ local function showPage(id)
 		QL.Theme.Color(b.bg, on and C.rowActive or { 0, 0, 0, 0 })
 		b.bar:SetShown(on)
 		b.label:SetTextColor(unpack(on and C.text or C.muted))
+		if b.icon then
+			local ic = on and C.accent or C.muted
+			b.icon:SetVertexColor(ic[1], ic[2], ic[3], on and 1 or 0.9)
+		end
 	end
 	local page = pages[id]
 	if page and panel and panel.scroll then
@@ -1004,6 +1014,13 @@ local function buildPlatePage(y)
 	return y - 44
 end
 
+-- each page's icon in the menu (white textures, tinted like the label)
+local PAGE_ICONS = {
+	general = "svc_general", tracking = "nav_quests", maps = "nav_zones", route = "nav_chains",
+	arrow = "arrow", gather = "gather_ore", trainer = "nav_class", gear = "svc_armor",
+	where = "nav_search", plates = "quest_mark",
+}
+
 local function navButton(i, def)
 	local T, C = QL.Theme, QL.Theme.C
 	local b = CreateFrame("Button", "QuestLineageOptionsPage" .. i, panel)
@@ -1015,23 +1032,118 @@ local function navButton(i, def)
 	b.bar:SetPoint("TOPLEFT"); b.bar:SetPoint("BOTTOMLEFT")
 	b.bar:SetWidth(3)
 	T.Gradient(b.bar, "VERTICAL", C.accent2, C.accent)
+	b.icon = b:CreateTexture(nil, "ARTWORK")
+	b.icon:SetTexture("Interface\\AddOns\\QuestLineage\\Media\\" .. (PAGE_ICONS[def.id] or "svc_general"))
+	b.icon:SetSize(16, 16)
+	b.icon:SetPoint("LEFT", 12, 0)
+	b.icon:SetVertexColor(C.muted[1], C.muted[2], C.muted[3], 0.9)
 	b.label = T.Text(b, 12, C.muted, nil, true)
-	b.label:SetPoint("LEFT", 14, 0)
+	b.label:SetPoint("LEFT", 36, 0)
+	b.label:SetPoint("RIGHT", b, "RIGHT", -4, 0)
 	b.pageId, b.title = def.id, def.title
 	b:SetScript("OnClick", function(self)
 		QL.DB().optionsPage = self.pageId
 		showPage(self.pageId)
 	end)
-	b:SetScript("OnEnter", function(self) if not self.active then T.Color(self.bg, C.rowHover); self.label:SetTextColor(unpack(C.text)) end end)
-	b:SetScript("OnLeave", function(self) if not self.active then T.Color(self.bg, { 0, 0, 0, 0 }); self.label:SetTextColor(unpack(C.muted)) end end)
+	b:SetScript("OnEnter", function(self) if not self.active then T.Color(self.bg, C.rowHover); self.label:SetTextColor(unpack(C.text)); self.icon:SetVertexColor(C.text[1], C.text[2], C.text[3], 1) end end)
+	b:SetScript("OnLeave", function(self) if not self.active then T.Color(self.bg, { 0, 0, 0, 0 }); self.label:SetTextColor(unpack(C.muted)); self.icon:SetVertexColor(C.muted[1], C.muted[2], C.muted[3], 0.9) end end)
 	navButtons[i] = b
 	return b
 end
 
+-- QuestLineage's own settings window (QuestLineageSettings): the menu and the pages in one frame of
+-- our own, dragged anywhere (optionsPoint), Escape closes it. The game's options only keep a small
+-- page with a button that opens it (and opening that page opens the window by itself).
+local win
+local WIN_W, WIN_H = NAV_W + CONTENT_W + 34, 600
+
+local function buildWindow()
+	local T, C = QL.Theme, QL.Theme.C
+	win = CreateFrame("Frame", "QuestLineageSettings", UIParent)
+	win:SetSize(WIN_W, WIN_H)
+	local pt = QL.DB().optionsPoint
+	if type(pt) == "table" and tonumber(pt[1]) and tonumber(pt[2]) then
+		win:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", pt[1], pt[2])
+	else
+		win:SetPoint("CENTER", 0, 20)
+	end
+	win:SetFrameStrata("DIALOG")
+	win:SetToplevel(true)
+	win:EnableMouse(true)
+	win:SetMovable(true)
+	if win.SetClampedToScreen then win:SetClampedToScreen(true) end
+	win:RegisterForDrag("LeftButton")
+	win:SetScript("OnDragStart", function(self) self:StartMoving() end)
+	win:SetScript("OnDragStop", function(self)
+		self:StopMovingOrSizing()
+		local left, top = self:GetLeft(), self:GetTop()
+		if left and top then
+			QL.DB().optionsPoint = { left, top }
+			self:ClearAllPoints()
+			self:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
+		end
+	end)
+	T.Fill(win, C.bg)
+	T.Border(win, C.line)
+	if T.Glow then T.Glow(win, C.accent) end
+	local stripe = win:CreateTexture(nil, "OVERLAY")
+	stripe:SetTexture(T.WHITE)
+	stripe:SetPoint("TOPLEFT", 1, -1); stripe:SetPoint("TOPRIGHT", -1, -1)
+	stripe:SetHeight(3)
+	T.Gradient(stripe, "HORIZONTAL", C.accent, C.accent2)
+	win:Hide()
+	if T.RewriteOnFirstShow then T.RewriteOnFirstShow(win) end
+	if UISpecialFrames then table.insert(UISpecialFrames, "QuestLineageSettings") end
+	return win
+end
+
+-- the small page left in the game's own options: a word and a button
+local function buildLauncher()
+	local T, C = QL.Theme, QL.Theme.C
+	local l = CreateFrame("Frame", "QuestLineageOptionsLauncher")
+	l.name = "QuestLineage"
+	local logo = l:CreateTexture(nil, "ARTWORK")
+	logo:SetTexture("Interface\\AddOns\\QuestLineage\\Media\\icon")
+	logo:SetSize(40, 40)
+	logo:SetPoint("TOPLEFT", 20, -20)
+	l.title = T.Text(l, 18, C.text, nil, true)
+	l.title:SetPoint("LEFT", logo, "RIGHT", 12, 6)
+	l.text = T.Text(l, 12, C.muted)
+	l.text:SetPoint("TOPLEFT", logo, "BOTTOMLEFT", 0, -16)
+	l.text:SetWidth(420)
+	if l.text.SetWordWrap then l.text:SetWordWrap(true) end
+	l.text:SetJustifyH("LEFT")
+	l.open = T.Button(l, 240, 32)
+	l.open:SetPoint("TOPLEFT", l.text, "BOTTOMLEFT", 0, -16)
+	l.open:SetActive(true)
+	l.open:SetScript("OnClick", function() QL.OpenOptions() end)
+	l:SetScript("OnShow", function(self)
+		self.title:SetText(L("Quest Lineage"))
+		self.text:SetText(L("QuestLineage has its own settings window. It opens by itself; this button opens it again. Also: /ql options, or right-click the minimap button."))
+		self.open:SetLabel(L("Open the QuestLineage settings"))
+		-- opening this page opens our window and puts the game's options away
+		local function go()
+			QL.OpenOptions()
+			local sp = rawget(_G, "SettingsPanel") or rawget(_G, "InterfaceOptionsFrame")
+			if sp and sp.IsShown and sp:IsShown() then
+				if HideUIPanel then pcall(HideUIPanel, sp) elseif sp.Hide then sp:Hide() end
+			end
+		end
+		if C_Timer and C_Timer.After then C_Timer.After(0, go) else go() end
+	end)
+	return l
+end
+
 local function build()
 	local T, C = QL.Theme, QL.Theme.C
-	panel = CreateFrame("Frame", "QuestLineageOptionsPanel")
+	buildWindow()
+	panel = CreateFrame("Frame", "QuestLineageOptionsPanel", win)
 	panel.name = "QuestLineage"
+	panel:SetPoint("TOPLEFT", win, "TOPLEFT", 1, -4)
+	panel:SetPoint("BOTTOMRIGHT", win, "BOTTOMRIGHT", -1, 1)
+	panel.close = T.CloseButton(win)
+	panel.close:SetPoint("TOPRIGHT", -6, -8)
+	panel.close:SetFrameLevel((panel:GetFrameLevel() or 1) + 20)
 
 	-- the menu
 	local nav = CreateFrame("Frame", nil, panel)
@@ -1093,25 +1205,33 @@ local function build()
 		if QL.ArrowPreview then QL.ArrowPreview(false) end
 	end)
 
+	-- the game's options keep only a launcher page
+	local launcher = buildLauncher()
 	if Settings and Settings.RegisterCanvasLayoutCategory and Settings.RegisterAddOnCategory then
-		category = Settings.RegisterCanvasLayoutCategory(panel, "QuestLineage")
+		category = Settings.RegisterCanvasLayoutCategory(launcher, "QuestLineage")
 		Settings.RegisterAddOnCategory(category)
 	elseif InterfaceOptions_AddCategory then
-		InterfaceOptions_AddCategory(panel)
+		InterfaceOptions_AddCategory(launcher)
 	end
 end
 
-function QL.OpenOptions(pageId)
-	if not panel then return end
+-- Open our settings window (on a page, when given); a second call on the same page closes it only
+-- when asked (toggle).
+function QL.OpenOptions(pageId, toggle)
+	if not panel or not win then return end
 	if pageId then QL.DB().optionsPage = pageId end
-	if category and Settings and Settings.OpenToCategory then
-		local id = category.GetID and category:GetID() or category.ID
-		Settings.OpenToCategory(id)
-	elseif InterfaceOptionsFrame_OpenToCategory then
-		InterfaceOptionsFrame_OpenToCategory(panel)
-		InterfaceOptionsFrame_OpenToCategory(panel)
+	if toggle and win:IsShown() and not pageId then win:Hide(); return end
+	if win:IsShown() then
+		refresh()
+	else
+		win:Show()
+		if not panel:IsShown() then panel:Show() end
+		refresh()
 	end
+	QL.settingsWindow = win
 end
+
+function QL.ToggleOptions() QL.OpenOptions(nil, true) end
 
 QL.Event("PLAYER_LOGIN", function()
 	local ok, err = pcall(build)

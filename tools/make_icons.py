@@ -11,6 +11,7 @@ Needs Pillow. White on transparent, 64x64; the game tints them (muted, or the ac
   area_*.tga       the map's objective areas: soft fill, thin ring, dotted ring
   lock.tga         a closed padlock (the current quest window pinned in place)
   lock_open.tga    an open padlock (the window can be dragged)
+  gear.tga         the settings gear (the current quest window's settings button)
   ozgurx.tga       the author's mark (in colour): "OX" on a dark disc with a teal -> violet rim
 """
 import os
@@ -406,6 +407,25 @@ def gather_herb():
     save(img, "gather_herb.tga")
 
 
+def gear():
+    """The settings gear: eight rounded teeth around a ring with a round hole."""
+    import math
+    img, d = canvas()
+    clear = (255, 255, 255, 0)
+    c, r_out, r_in, r_hole = 32, 29, 21, 9
+    teeth = 8
+    pts = []
+    for i in range(teeth * 4):
+        a = math.pi * 2 * i / (teeth * 4) - math.pi / 2
+        # each tooth: two points out, two points in
+        r = r_out if (i % 4) in (1, 2) else r_in
+        pts.append((s(c + r * math.cos(a)), s(c + r * math.sin(a))))
+    d.polygon(pts, fill=W)
+    d.ellipse((s(c - 22), s(c - 22), s(c + 22), s(c + 22)), fill=W)
+    d.ellipse((s(c - r_hole), s(c - r_hole), s(c + r_hole), s(c + r_hole)), fill=clear)
+    save(img, "gear.tga")
+
+
 def gather_glow():
     """A soft round glow behind a gathering mark (white, tinted in game)."""
     big = SIZE * SS
@@ -425,6 +445,7 @@ if __name__ == "__main__":
     gather_ore()
     gather_herb()
     gather_glow()
+    gear()
     logo()
     ozgurx()
     quest_mark()

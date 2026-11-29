@@ -532,10 +532,49 @@ local function build()
 		QL.Tip():Hide()
 	end)
 	frame.lock = lock
-	-- the EN | TR tab sits just left of the lock on the same edge
+	-- the settings: a gear tab, the lock's twin, just left of it; lit and slowly turning while hovered
+	local gear = CreateFrame("Button", nil, frame)
+	gear:SetSize(26, 22)
+	gear:SetPoint("BOTTOMRIGHT", lock, "BOTTOMLEFT", 2, 0)
+	gear:SetFrameLevel((frame:GetFrameLevel() or 1) + 5)
+	T.Fill(gear, { QL.Theme.PanelA(0.94) })
+	T.Border(gear, C.line)
+	gear.bg = T.Fill(gear, { 0, 0, 0, 0 }, "ARTWORK")
+	gear.icon = gear:CreateTexture(nil, "OVERLAY")
+	gear.icon:SetTexture("Interface\\AddOns\\QuestLineage\\Media\\gear")
+	gear.icon:SetSize(14, 14)
+	gear.icon:SetPoint("CENTER", 0, 0)
+	gear.icon:SetVertexColor(C.dim[1], C.dim[2], C.dim[3], 1)
+	gear:SetScript("OnClick", function()
+		if QL.Tip then QL.Tip():Hide() end
+		if QL.ToggleOptions then QL.ToggleOptions() elseif QL.OpenOptions then QL.OpenOptions() end
+	end)
+	gear:SetScript("OnEnter", function(self)
+		T.Color(self.bg, C.rowHover)
+		self.icon:SetVertexColor(C.accent[1], C.accent[2], C.accent[3], 1)
+		self.turn = 0
+		self:SetScript("OnUpdate", function(me, elapsed)
+			me.turn = (me.turn or 0) + (elapsed or 0) * 1.6
+			if me.icon.SetRotation then me.icon:SetRotation(me.turn) end
+		end)
+		local tip = QL.Tip()
+		tip:SetOwner(self, "ANCHOR_SIDE", frame)
+		tip:AddLine(L("Settings"), 1, 1, 1)
+		tip:AddLine(L("QuestLineage's settings window. Also: /ql options, or right-click the minimap button."), 0.7, 0.7, 0.7, true)
+		tip:Show()
+	end)
+	gear:SetScript("OnLeave", function(self)
+		T.Color(self.bg, { 0, 0, 0, 0 })
+		self.icon:SetVertexColor(C.dim[1], C.dim[2], C.dim[3], 1)
+		self:SetScript("OnUpdate", nil)
+		if self.icon.SetRotation then self.icon:SetRotation(0) end
+		QL.Tip():Hide()
+	end)
+	frame.gear = gear
+	-- the EN | TR tab sits just left of the gear on the same edge
 	if frame.logHead and frame.logHead.lang then
 		frame.logHead.lang:ClearAllPoints()
-		frame.logHead.lang:SetPoint("BOTTOMRIGHT", lock, "BOTTOMLEFT", 2, 0)
+		frame.logHead.lang:SetPoint("BOTTOMRIGHT", gear, "BOTTOMLEFT", 2, 0)
 		QL.RefreshLangPill()
 	end
 	QL.BuildZoneTab()
@@ -2069,6 +2108,7 @@ local function buildRoutesWindow()
 	f.empty:SetPoint("TOPRIGHT", f, "TOPRIGHT", -16, -64)
 	if f.empty.SetWordWrap then f.empty:SetWordWrap(true) end
 	f.empty:SetJustifyH("LEFT")
+	if T.RewriteOnFirstShow then T.RewriteOnFirstShow(f) end
 	if UISpecialFrames then table.insert(UISpecialFrames, "QuestLineageRoutes") end
 	return f
 end

@@ -60,6 +60,51 @@ local function nearestOf(pts, from)
 	return best, bd
 end
 
+-- Turn-ins wait ------------------------------------------------------------------------------------
+-- Handing in can wait while other work (objectives, pickups) is near: a turn-in's distance counts as
+-- `QL.TurninWait()` times longer when choosing what comes next (setting routeTurninWait, 250 = x2.5,
+-- 100 = no waiting). A turn-in that opens the next quest of a chain is never held back: handing it in
+-- on the way opens more work. Used by the plan here and by Route.lua's route order.
+
+-- Does handing this quest in open a quest you could take next (not done, not in the log, not above
+-- the Route page's level limit)?
+function QL.TurninOpensChain(id, ctx)
+	ctx = ctx or QL.Context()
+	local level = tonumber(ctx.level)
+	local above = tonumber(QL.DB().planLevelAbove) or 3
+	local function suits(nextId)
+		nextId = tonumber(nextId)
+		if not nextId or (ctx.done and ctx.done[nextId]) or (ctx.log and ctx.log[nextId]) then return false end
+		local lv = QL.QuestLevel and QL.QuestLevel(nextId)
+		if level and type(lv) == "number" and lv > level + above then return false end
+		return true
+	end
+	if QL.Dependents then
+		for _, e in ipairs(QL.Dependents(id) or {}) do
+			if type(e) == "table" and e[2] ~= "parent" and suits(e[1]) then return true end
+		end
+	end
+	if QL.Ids and QL.Q then
+		for _, nextId in ipairs(QL.Ids(QL.Q(id, "nextQuestInChain"))) do
+			if suits(nextId) then return true end
+		end
+	end
+	return false
+end
+
+-- How many times longer a turn-in's way counts (1 = not at all).
+function QL.TurninWait()
+	return math.max(1, (tonumber(QL.DB().routeTurninWait) or 250) / 100)
+end
+
+-- What going `d` yards to this stage costs when choosing the next stop (pure apart from the setting).
+function QL.RouteStopCost(id, stage, d, ctx)
+	if type(d) ~= "number" or stage ~= "turnin" then return d end
+	local w = QL.TurninWait()
+	if w <= 1 or QL.TurninOpensChain(id, ctx) then return d end
+	return d * w
+end
+
 -- Why a quest is in the plan, and what is not known about it: { logged, level, levelKnown, xp, class, chain }.
 local function reasonsFor(id, ctx, classSet)
 	local lv = QL.QuestLevel and QL.QuestLevel(id)
@@ -179,12 +224,22 @@ function QL.BuildGuidePlan(ctx, opts)
 	local done = {} -- "id:stage" planned
 	local function ready(p) return not p.prev or done[p.id .. ":" .. p.prev] end
 	local cur = here
+	-- (a turn-in's way counts longer while other work is near: QL.RouteStopCost; the stop keeps its real
+	-- distance)
+	local chainCache = {}
+	local function cost(p, d)
+		if p.stage ~= "turnin" then return d end
+		local key = p.id
+		if chainCache[key] == nil then chainCache[key] = QL.RouteStopCost(p.id, "turnin", 1, ctx) end
+		return d * chainCache[key]
+	end
 	while true do
-		local best, bestPt, bestD, bestI
+		local best, bestPt, bestD, bestI, bestC
 		for i, p in ipairs(pending) do
 			if not p.taken and ready(p) then
 				local pt, d = nearestOf(p.pts, cur)
-				if pt and (not bestD or d < bestD) then best, bestPt, bestD, bestI = p, pt, d, i end
+				local c = pt and cost(p, d)
+				if pt and (not bestC or c < bestC) then best, bestPt, bestD, bestI, bestC = p, pt, d, i, c end
 			end
 		end
 		if not best then break end

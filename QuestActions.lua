@@ -305,11 +305,20 @@ local function build()
 		b.mark:SetPoint("CENTER")
 		b.model = QL.NewCreatureModel and QL.NewCreatureModel(b.pic)
 		if b.model then b.model:SetPoint("TOPLEFT", 1, -1); b.model:SetPoint("BOTTOMRIGHT", -1, 1) end
-		-- an item to collect: its icon in the portrait's corner
-		b.itemIcon = b:CreateTexture(nil, "OVERLAY")
-		b.itemIcon:SetSize(14, 14)
-		b.itemIcon:SetPoint("BOTTOMRIGHT", b.pic, "BOTTOMRIGHT", 4, -4)
+		-- an item to collect: its picture as a tile on the row's right, framed in its quality colour
+		-- (no mouse of its own: a click anywhere on the row still targets the creature)
+		b.drop = CreateFrame("Frame", nil, b)
+		b.drop:SetSize(24, 24)
+		b.drop:SetPoint("RIGHT", b, "RIGHT", -8, 1)
+		if b.drop.EnableMouse then b.drop:EnableMouse(false) end
+		b.drop.frame = b.drop:CreateTexture(nil, "BORDER")
+		b.drop.frame:SetTexture(T.WHITE)
+		b.drop.frame:SetAllPoints()
+		b.itemIcon = b.drop:CreateTexture(nil, "ARTWORK")
+		b.itemIcon:SetPoint("TOPLEFT", 1, -1)
+		b.itemIcon:SetPoint("BOTTOMRIGHT", -1, 1)
 		b.itemIcon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+		b.drop:Hide()
 		b:SetScript("OnEnter", function(self)
 			hoverOn(self)
 			local tip = QL.Tip()
@@ -317,7 +326,14 @@ local function build()
 			tip:AddLine(self.label or "?", 1, 1, 1)
 			if self.what then tip:AddLine(self.what, 0.85, 0.85, 0.85, true) end
 			if self.where then tip:AddLine(self.where, 0.6, 0.6, 0.6) end
-			if self.itemName then tip:AddLine(L("Drops: ") .. self.itemName, 0.85, 0.85, 0.85) end
+			if self.itemName then
+				-- the item it drops, with its picture, in its quality colour
+				local q = self.itemQuality and QL.GEAR_QUALITY_COLORS and QL.GEAR_QUALITY_COLORS[self.itemQuality] or { 1, 1, 1 }
+				local pic = self.itemIconPath and ("|T" .. tostring(self.itemIconPath) .. ":26:26:0:0:64:64:5:59:5:59|t  ") or ""
+				tip:AddLine(" ")
+				tip:AddLine(L("Drops:"), 0.6, 0.62, 0.68)
+				tip:AddLine(pic .. self.itemName, q[1], q[2], q[3])
+			end
 			tip:AddLine(L("Click: target it (when it is near) · Shift+drag: move"), 0.24, 0.84, 0.78)
 			tip:Show()
 		end)
@@ -449,7 +465,7 @@ local function layout()
 		local t = targets[i]
 		if t then
 			b.label = t.name
-			b.itemName = t.item and QL.I(t.item, "name") or nil
+			b.itemName = t.item and (QL.I(t.item, "name") or (QL.ItemFacts and QL.ItemFacts(t.item) or {}).name) or nil
 			b.what = targetWhat(t)
 			b.where = t.npc and creatureWhere(t.npc) or nil
 			b:SetAttribute("macrotext", "/targetexact " .. t.name)
@@ -457,7 +473,24 @@ local function layout()
 			b.sub:SetText(b.what .. (b.where and ("  ·  " .. b.where) or ""))
 			b.npc = t.npc
 			local icon = t.item and QL.ItemIcon and QL.ItemIcon(t.item)
-			if icon then b.itemIcon:SetTexture(icon); b.itemIcon:Show() else b.itemIcon:Hide() end
+			b.itemIconPath = icon
+			b.itemQuality = t.item and QL.ItemQuality and QL.ItemQuality(t.item) or nil
+			b.counter:ClearAllPoints()
+			if icon then
+				b.itemIcon:SetTexture(icon)
+				local q = QL.GEAR_QUALITY_COLORS and QL.GEAR_QUALITY_COLORS[b.itemQuality or 1] or { 1, 1, 1 }
+				b.drop.frame:SetVertexColor(q[1], q[2], q[3], 0.9)
+				b.drop:Show()
+				-- the counter and the texts make room for the tile
+				b.counter:SetPoint("TOPRIGHT", b.drop, "TOPLEFT", -6, 0)
+				b.name:SetPoint("RIGHT", b, "RIGHT", -76, 0)
+				b.sub:SetPoint("RIGHT", b, "RIGHT", -38, 0)
+			else
+				b.drop:Hide()
+				b.counter:SetPoint("TOPRIGHT", -8, -7)
+				b.name:SetPoint("RIGHT", b, "RIGHT", -44, 0)
+				b.sub:SetPoint("RIGHT", b, "RIGHT", -8, 0)
+			end
 			local counted = t.need and t.need > 1
 			local full = counted and (t.have or 0) >= t.need
 			b.counter:SetText(counted and ("%d/%d"):format(math.min(t.have or 0, t.need), t.need) or "")

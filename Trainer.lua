@@ -446,6 +446,7 @@ local function buildWindow()
 		f:Hide()
 		if QL.OpenOptions then QL.OpenOptions("trainer") end
 	end)
+	if T.RewriteOnFirstShow then T.RewriteOnFirstShow(f) end
 	if UISpecialFrames then table.insert(UISpecialFrames, "QuestLineageTrainer") end
 	return f
 end

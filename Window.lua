@@ -1523,6 +1523,7 @@ end
 local function createWindow()
 	local T, C = QL.Theme, QL.Theme.C
 	local f = CreateFrame("Frame", "QuestLineageFrame", UIParent)
+	if QL.Theme.RewriteOnFirstShow then QL.Theme.RewriteOnFirstShow(f) end
 	win = f
 	local saved = QL.DB().windowSize
 	if type(saved) == "table" and tonumber(saved[1]) and tonumber(saved[2]) then
@@ -2279,7 +2280,7 @@ end
 QL.On("STATE_CHANGED", schedule)
 QL.On("SETTING_CHANGED", schedule)
 -- a route planning setting changed (Options, Route page): the adventure plan and regions are made again
-local PLAN_SETTINGS = { routeForecast = true, adventureAvailable = true, planLevelAbove = true, planGrey = true, planQuests = true, planRadius = true }
+local PLAN_SETTINGS = { routeForecast = true, adventureAvailable = true, planLevelAbove = true, routeTurninWait = true, planGrey = true, planQuests = true, planRadius = true }
 QL.On("SETTING_CHANGED", function(key)
 	local page = win and win.adventurePage
 	if page and PLAN_SETTINGS[key] then page.plan = nil; page.regionStamp = nil end

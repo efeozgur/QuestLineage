@@ -367,7 +367,7 @@ function QL.NearestServices(key, count)
 	for _, p in ipairs(list) do
 		local d = math.sqrt((p.x - me[1]) ^ 2 + (p.y - me[2]) ^ 2)
 		local k = p.kind .. p.id
-		if not best[k] or d < best[k].dist then best[k] = { kind = p.kind, id = p.id, dist = d, srcMap = p.srcMap } end
+		if not best[k] or d < best[k].dist then best[k] = { kind = p.kind, id = p.id, dist = d, srcMap = p.srcMap, spot = { map = map, x = p.x / w, y = p.y / h } } end
 	end
 	local out = {}
 	for _, b in pairs(best) do out[#out + 1] = b end

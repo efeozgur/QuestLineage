@@ -4,6 +4,7 @@ local QL = dofile("tests/stubs.lua")
 assert(loadfile("Route.lua"))("QuestLineage", QL)
 assert(loadfile("Plan.lua"))("QuestLineage", QL)
 local Check, Eq = QL.Check, QL.Eq
+local realPlanRoute = QL.PlanRoute
 
 -- one map, world yards = map coordinates x 1000; the player at the origin
 CreateVector2D = function(x, y) return { x = x, y = y } end
@@ -45,6 +46,8 @@ QL.ZoneQuestList = function()
 end
 local ctx = QL.TestContext({ level = 10, log = { [12] = true, [14] = true }, complete = {} })
 
+-- 100% = turn-ins do not wait (the order by distance alone)
+QL.DB().routeTurninWait = 100
 local plan = QL.BuildGuidePlan(ctx, { available = true })
 local function stopText(stop)
 	local parts = {}
@@ -75,6 +78,31 @@ Eq(plan.info[10].logged, false, "reasons: 10 is not taken yet")
 Eq(plan.info[12].logged, true, "reasons: 12 is in your log")
 Eq(plan.info[10].level, 10, "reasons: its level")
 Check(math.abs(plan.stops[1].dist - 100) < 1e-6, "first leg 100 yd (straight line)")
+
+-- turn-ins wait (the default x2.5): the work nearby first, the hand-ins at the end
+QL.DB().routeTurninWait = nil
+local waited = QL.BuildGuidePlan(ctx, { available = true })
+local wl = {}
+for i, stop in ipairs(waited.stops) do wl[i] = stopText(stop) end
+print("plan, turn-ins waiting: " .. table.concat(wl, " | "))
+Eq(wl[1], "pickup10+pickup11", "picked up first as before")
+Eq(wl[2], "objective10+objective11", "their objectives")
+Eq(wl[3], "objective12", "then the next work, not the way back to hand in")
+Eq(wl[#wl], "turnin10+turnin11", "the hand-ins at the giver come last, together")
+Check(math.abs(waited.stops[3].dist - 300) < 1e-6, "a stop keeps its real distance (300 yd, not weighted)")
+-- a turn-in that opens the next quest of a chain does not wait
+local oldDependents = QL.Dependents
+QL.Dependents = function(id) if id == 10 or id == 11 then return { { 99, "all" } } end return {} end
+LEVEL[99] = 11
+local chained = QL.BuildGuidePlan(ctx, { available = true })
+Eq(stopText(chained.stops[3]), "turnin10+turnin11", "chain quests are handed in on the way (they open quest 99)")
+QL.Dependents = oldDependents
+LEVEL[99] = nil
+Eq(QL.RouteStopCost(10, "turnin", 100, ctx), 250, "a turn-in's way counts x2.5")
+Eq(QL.RouteStopCost(10, "objective", 100, ctx), 100, "other work as it is")
+QL.DB().routeTurninWait = 100
+Eq(QL.RouteStopCost(10, "turnin", 100, ctx), 100, "at 100% nothing waits")
+QL.DB().routeTurninWait = 100 -- the rest of this file checks the order by distance
 
 -- without unaccepted quests: only the log
 -- the level setting (Options, Route page): quest 13 is 10 levels above you
@@ -133,4 +161,35 @@ Eq(info.order[3], 12, "quest 12 after both turn-ins")
 QL.MoveRouteQuest(12, -2)
 Eq(QL.RouteInfo().order[1], 12, "your own order wins")
 QL.StopRoute()
+
+-- routes: quest 10's objectives done (its turn-in 200 yd back at the giver), quest 12's objective
+-- 300 yd ahead. You stand at 10's objective area.
+QL.PlanRoute = realPlanRoute
+C_Map = C_Map or {}
+C_Map.GetMapWorldSize = function() return 1000, 1000 end
+QL.ProjectToMap = function(m, x, y, to) if m == to then return x, y end return nil end
+QL.PlayerPosition = function() return 1, 0.3, 0 end
+ctx.complete[10], status[10] = true, "ready"
+ctx.complete[11], status[11], ctx.log[11] = nil, "available", nil
+-- a plain route (ticks): the next work first, then back to hand in
+QL.DB().routeTurninWait = nil
+QL.StartRoute({ 10, 12 }, true)
+Eq(QL.RouteInfo().order[1], 12, "plain route: quest 12's objective before 10's turn-in")
+QL.StopRoute()
+QL.DB().routeTurninWait = 100
+QL.StartRoute({ 10, 12 }, true)
+Eq(QL.RouteInfo().order[1], 10, "at 100%: the nearer turn-in first, as before")
+QL.StopRoute()
+-- a staged route re-orders when a stage changes
+QL.DB().routeTurninWait = nil
+ctx.complete[10], status[10] = nil, "active"
+local staged = { { id = 10, stage = "objective" }, { id = 10, stage = "turnin" }, { id = 12, stage = "objective" }, { id = 12, stage = "turnin" } }
+QL.StartRoute({ 10, 12 }, true, nil, staged)
+Eq(QL.RouteInfo().order[1], 10, "staged: 10's objectives first, as planned")
+ctx.complete[10], status[10] = true, "ready"
+QL.Fire("STATE_CHANGED")
+Eq(QL.RouteInfo().order[1], 12, "10's objectives done: 12's work comes before going back to hand in")
+Eq(QL.RouteInfo().order[2], 10, "and 10's turn-in after it")
+QL.StopRoute()
+QL.DB().routeTurninWait = nil
 print("plan: ok")

@@ -67,6 +67,27 @@ local WEAPONS = {
 }
 local SHIELD = set({ "WARRIOR", "PALADIN", "SHAMAN" })
 local DUAL = { WARRIOR = 1, ROGUE = 1, HUNTER = 20 } -- dual wield from this level
+-- The ranged slot is only worth an upgrade where it is the class's weapon: a hunter's bow, gun or
+-- crossbow, a caster's wand. A warrior or rogue can wear a bow, but only to pull with it.
+-- (2 bow, 3 gun, 18 crossbow, 16 thrown, 19 wand)
+local RANGED_WORTH = {
+	HUNTER = set({ 2, 3, 18 }),
+	MAGE = set({ 19 }), PRIEST = set({ 19 }), WARLOCK = set({ 19 }),
+}
+
+-- Pure: is the item worth suggesting to this class at all (beyond being wearable)?
+-- stats = GetItemStats' table or nil. Ranged pieces only for the classes above; an item whose
+-- main stats are all of no use to the class (intellect and spirit for a warrior) is not either.
+function QL.GearWorthFor(f, classFile, stats)
+	if not f then return false end
+	if f.loc == "INVTYPE_RANGED" or f.loc == "INVTYPE_RANGEDRIGHT" or f.loc == "INVTYPE_THROWN" then
+		local worth = RANGED_WORTH[classFile]
+		if classFile and not worth then return false end
+		if worth and f.sub ~= nil and not worth[f.sub] then return false end
+	end
+	if stats and QL.StatFit and QL.StatFit(stats, classFile) == "wrong" then return false end
+	return true
+end
 
 local QUALITY_BONUS = { [0] = -8, [1] = -4, [2] = 0, [3] = 4, [4] = 8, [5] = 12 }
 QL.GEAR_QUALITY_COLORS = {
@@ -197,6 +218,7 @@ function QL.GearUpgradesFor(items, equipped, classFile, level)
 		local slots = f and f.loc and QL.GEAR_EQUIP[f.loc]
 		local usable, preferred = QL.CanUseItem(f, classFile, level)
 		local new = QL.GearScore(f)
+		if usable and not QL.GearWorthFor(f, classFile, entry.stats) then usable = false end
 		if slots and usable and new and not seen[item] then
 			local cands = {}
 			for _, s in ipairs(slots) do
@@ -285,7 +307,14 @@ function QL.QuestGearUpgrades(id, ctx)
 	if upgradeCache[key] then return upgradeCache[key] end
 	local items = {}
 	for _, item in ipairs(QL.RewardItems and QL.RewardItems(id) or {}) do
-		items[#items + 1] = { item = item, facts = QL.ItemFacts(item) }
+		-- the reward's main stats, for the class check (the client knows them once the item is cached)
+		local stats
+		local getStats = rawget(_G, "GetItemStats")
+		if type(getStats) == "function" then
+			local ok, st = pcall(getStats, ("item:%d"):format(item))
+			if ok and type(st) == "table" then stats = st end
+		end
+		items[#items + 1] = { item = item, facts = QL.ItemFacts(item), stats = stats }
 	end
 	local out = #items > 0 and QL.GearUpgradesFor(items, QL.EquippedGear(), classFile(), level) or {}
 	upgradeCache[key] = out
@@ -525,6 +554,7 @@ local function buildWindow()
 		f:Hide()
 		if QL.OpenOptions then QL.OpenOptions("gear") end
 	end)
+	if T.RewriteOnFirstShow then T.RewriteOnFirstShow(f) end
 	if UISpecialFrames then table.insert(UISpecialFrames, "QuestLineageGear") end
 	return f
 end

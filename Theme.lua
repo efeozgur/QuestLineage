@@ -54,6 +54,35 @@ end
 -- every font string set through SetFont, so a change of font applies to the open windows
 local styled = setmetatable({}, { __mode = "k" })
 
+-- A font file at a size the client has not drawn yet is loaded in the background: a text set on a
+-- font string in that moment is not drawn (it showed only after a /reload, when the font was
+-- ready). So the font strings that take a font/size first used in the last few seconds are written
+-- again a little later (0.3 s and 1.5 s): their own text, unchanged, laid out anew.
+local firstUse = {}                                  -- "path:size:flags" -> time first used
+local fresh = setmetatable({}, { __mode = "k" })     -- font strings to write again
+local flushing = false
+local function clock() return (GetTime and GetTime()) or 0 end
+
+local function rewrite(final)
+	for fs, a in pairs(fresh) do
+		if a.path then pcall(fs.SetFont, fs, a.path, a.size, a.flags) end
+		local ok, t = pcall(fs.GetText, fs)
+		if ok and type(t) == "string" and t ~= "" then
+			pcall(fs.SetText, fs, " ")
+			pcall(fs.SetText, fs, t)
+		end
+		if final then fresh[fs] = nil end
+	end
+end
+T.RewriteFreshTexts = rewrite
+
+local function rewriteSoon()
+	if flushing or not (C_Timer and C_Timer.After) then return end
+	flushing = true
+	C_Timer.After(0.3, function() pcall(rewrite, false) end)
+	C_Timer.After(1.5, function() flushing = false; pcall(rewrite, true) end)
+end
+
 function T.SetFont(fs, size, bold, flags)
 	if type(fs) ~= "table" or not fs.SetFont then return end
 	styled[fs] = { size, bold, flags }
@@ -66,8 +95,48 @@ function T.SetFont(fs, size, bold, flags)
 	for _, f in ipairs(T.FONT_FALLBACKS) do list[#list + 1] = f end
 	for _, path in ipairs(list) do
 		local ok, set = pcall(fs.SetFont, fs, path, size, flags)
-		if ok and set ~= false then return path end
+		if ok and set ~= false then
+			local key = path .. ":" .. size .. ":" .. flags
+			local now = clock()
+			if not firstUse[key] then firstUse[key] = now end
+			if now - firstUse[key] < 3 then
+				fresh[fs] = { path = path, size = size, flags = flags }
+				rewriteSoon()
+			end
+			return path
+		end
 	end
+end
+
+-- Write every QuestLineage text again, unchanged (the fonts are surely loaded by then): once after
+-- entering the world, and when one of our windows opens for the first time.
+function T.RewriteAllTexts()
+	for fs in pairs(styled) do
+		local ok, t = pcall(fs.GetText, fs)
+		if ok and type(t) == "string" and t ~= "" then
+			pcall(fs.SetText, fs, " ")
+			pcall(fs.SetText, fs, t)
+		end
+	end
+end
+
+local rewroteOnEnter = false
+QL.Event("PLAYER_ENTERING_WORLD", function()
+	if rewroteOnEnter or not (C_Timer and C_Timer.After) then return end
+	rewroteOnEnter = true
+	C_Timer.After(2, function() pcall(T.RewriteAllTexts) end)
+	C_Timer.After(6, function() pcall(T.RewriteAllTexts) end)
+end)
+
+-- A window's first show: write its texts again a moment later (frame: the window).
+function T.RewriteOnFirstShow(frame)
+	if type(frame) ~= "table" or not frame.HookScript then return end
+	frame:HookScript("OnShow", function(self)
+		if self.qlRewritten or not (C_Timer and C_Timer.After) then return end
+		self.qlRewritten = true
+		C_Timer.After(0.05, function() pcall(T.RewriteAllTexts) end)
+		C_Timer.After(0.5, function() pcall(T.RewriteAllTexts) end)
+	end)
 end
 
 -- Set the font of every font string again (after the font setting changed).

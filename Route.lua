@@ -151,6 +151,42 @@ local function twoOpt(seq, start)
 	return seq
 end
 
+-- 2-opt when some stops weigh more (turn-ins waiting, QL.RouteStopCost): a leg costs its length times
+-- the weight of the stop it leads to, so reversing a stretch changes the legs inside it too; the
+-- whole path's cost is compared (routes are short: a dozen stops).
+local function weightedCost(seq, start)
+	local total, prev = 0, start
+	for _, s in ipairs(seq) do
+		total = total + math.sqrt(d2(prev, s.at)) * (s.weight or 1)
+		prev = s.at
+	end
+	return total
+end
+
+local function twoOptWeighted(seq, start)
+	local n = #seq
+	if n < 3 then return seq end
+	local best = weightedCost(seq, start)
+	local improved, passes = true, 0
+	while improved and passes < 30 do
+		improved, passes = false, passes + 1
+		for i = 1, n - 1 do
+			for j = i + 1, n do
+				local lo, hi = i, j
+				while lo < hi do seq[lo], seq[hi] = seq[hi], seq[lo]; lo, hi = lo + 1, hi - 1 end
+				local c = weightedCost(seq, start)
+				if c + 1e-6 < best then
+					best, improved = c, true
+				else
+					lo, hi = i, j
+					while lo < hi do seq[lo], seq[hi] = seq[hi], seq[lo]; lo, hi = lo + 1, hi - 1 end
+				end
+			end
+		end
+	end
+	return seq
+end
+
 function QL.PlanRoute(ids, ctx, fixedOrder)
 	ctx = ctx or QL.Context()
 	local result = { order = {}, legs = {}, total = 0, unplaced = {}, spots = {} }
@@ -161,7 +197,16 @@ function QL.PlanRoute(ids, ctx, fixedOrder)
 	for _, id in ipairs(ids) do
 		local t = QL.QuestTarget(id, ctx)
 		local pts = (t and map and px and w) and stopPoints(t, map, w, h) or {}
-		if #pts > 0 then stops[#stops + 1] = { id = id, pts = pts } else result.unplaced[#result.unplaced + 1] = id end
+		if #pts > 0 then
+			-- a turn-in waits while other work is near (setting routeTurninWait; chains never wait)
+			local weight = 1
+			if not fixedOrder and QL.RouteStopCost and QL.QuestStage and QL.QuestStage(id, ctx) == "turnin" then
+				weight = QL.RouteStopCost(id, "turnin", 1, ctx) or 1
+			end
+			stops[#stops + 1] = { id = id, pts = pts, weight = weight }
+		else
+			result.unplaced[#result.unplaced + 1] = id
+		end
 	end
 	if fixedOrder then
 		local byId = {}
@@ -190,19 +235,24 @@ function QL.PlanRoute(ids, ctx, fixedOrder)
 		local cur = { px * w, py * h }
 		local start = cur
 		local left, seq = {}, {}
-		for _, s in ipairs(stops) do left[#left + 1] = s end
+		local weighted = false
+		for _, s in ipairs(stops) do
+			left[#left + 1] = s
+			if (s.weight or 1) ~= 1 then weighted = true end
+		end
 		while #left > 0 do
-			local bi, bp, bd
+			local bi, bp, bc
 			for i, s in ipairs(left) do
 				local p, d = nearestOf(s.pts, cur)
-				if not bd or d < bd then bi, bp, bd = i, p, d end
+				local c = math.sqrt(d) * (s.weight or 1)
+				if not bc or c < bc then bi, bp, bc = i, p, c end
 			end
 			local s = table.remove(left, bi)
 			s.at = bp
 			seq[#seq + 1] = s
 			cur = bp
 		end
-		twoOpt(seq, start)
+		if weighted then twoOptWeighted(seq, start) else twoOpt(seq, start) end
 		local prev = start
 		for _, s in ipairs(seq) do
 			result.order[#result.order + 1] = s.id
@@ -239,6 +289,19 @@ function QL.RouteSelection()
 	for _, id in ipairs(selOrder) do out[#out + 1] = id end
 	return out
 end
+-- Take quests off the ticks (a route that took them ended, was put aside or deleted), quietly.
+local function untick(ids)
+	local any = false
+	for _, id in ipairs(ids or {}) do
+		if selected[id] then
+			selected[id] = nil
+			for i, v in ipairs(selOrder) do if v == id then table.remove(selOrder, i); break end end
+			any = true
+		end
+	end
+	return any
+end
+
 function QL.ClearRouteSelection()
 	selected, selOrder = {}, {}
 	QL.Fire("ROUTE_CHANGED")
@@ -258,7 +321,7 @@ local function store()
 	local db = QL.DB()
 	if type(db.routes) ~= "table" then db.routes = {} end
 	if route then
-		db.routes[charKey()] = { ids = route.ids, startCount = route.startCount, manualOrder = route.manualOrder, completed = route.completed, steps = route.steps, off = route.off, offId = route.offId, name = route.name }
+		db.routes[charKey()] = { ids = route.ids, startCount = route.startCount, manualOrder = route.manualOrder, completed = route.completed, steps = route.steps, off = route.off, offId = route.offId, name = route.name, reordered = route.reordered }
 	else
 		db.routes[charKey()] = nil
 	end
@@ -340,7 +403,9 @@ local function signature(ids, ctx)
 	return table.concat(parts, ",")
 end
 
-local function replan(quiet)
+-- reorder: a quest's stage changed (or one was handed in): a staged route orders what is left again
+-- from where you stand, the turn-ins waiting while other work is near (QL.TurninWait > 1)
+local function replan(quiet, reorder)
 	if not route then return end
 	local ctx = QL.Context()
 	local keep = {}
@@ -367,7 +432,22 @@ local function replan(quiet)
 		QL.Fire("ROUTE_CHANGED")
 		return
 	end
-	if route.steps and QL.QuestStage then
+	local waits = QL.TurninWait and QL.TurninWait() > 1
+	if route.steps and QL.QuestStage and reorder and waits then
+		-- staged route, a stage changed: nearest first from here again, turn-ins weighted (each quest
+		-- stands at its current stage, so its stages stay in order); kept until the next change
+		local planned = QL.PlanRoute(keep, ctx, false)
+		keep = {}
+		for _, id in ipairs(planned.order) do keep[#keep + 1] = id end
+		route.ids, route.manualOrder, route.reordered = keep, keep, true
+	elseif route.steps and route.reordered and route.manualOrder then
+		-- the order of the last re-ordering holds until the next stage change
+		local wanted, ordered = {}, {}
+		for _, id in ipairs(keep) do wanted[id] = true end
+		for _, id in ipairs(route.manualOrder) do if wanted[id] then ordered[#ordered + 1] = id; wanted[id] = nil end end
+		for _, id in ipairs(keep) do if wanted[id] then ordered[#ordered + 1] = id; wanted[id] = nil end end
+		keep, route.ids, route.manualOrder = ordered, ordered, ordered
+	elseif route.steps and QL.QuestStage then
 		-- a staged plan (Plan.lua): each quest goes where its current stage stands in the plan, so the
 		-- stages of several quests interleave (pick up A, pick up B, do A, ...); a quest whose stage is
 		-- not in the plan (one added later) comes last
@@ -433,6 +513,8 @@ function QL.StartRoute(ids, quiet, manual, steps)
 	if type(db.finishedRoutes) == 'table' then db.finishedRoutes[charKey()] = nil end
 	route = { ids = list, startCount = #list, gone = {}, completed = {}, manualOrder = (manual or steps) and list or nil,
 		steps = type(steps) == "table" and #steps > 0 and steps or nil, name = newRouteName() }
+	-- the ticks became this route: clear them, or they would come back as ticks when it ends
+	selected, selOrder = {}, {}
 	replan(true)
 	if route and not quiet then
 		QL.Print(L("Route: %d stops · about %s"):format(#route.plan, QL.DistanceTextYards(route.total)))
@@ -441,7 +523,11 @@ end
 
 function QL.StopRoute()
 	if not route then return end
+	untick(route.ids)
 	route = nil
+	-- an old finished route's "Completed" rows would stay on the Route filter: gone with it
+	local db = QL.DB()
+	if type(db.finishedRoutes) == 'table' then db.finishedRoutes[charKey()] = nil end
 	store()
 	if QL.ClearArrow then QL.ClearArrow() end
 	QL.Fire("ROUTE_CHANGED")
@@ -453,6 +539,7 @@ function QL.ParkRoute(quiet)
 	local list = savedList(true)
 	table.insert(list, 1, snapshot(route))
 	local name = route.name
+	untick(route.ids)
 	route = nil
 	store()
 	if QL.ClearArrow then QL.ClearArrow() end
@@ -480,6 +567,7 @@ end
 function QL.DeleteSavedRoute(index)
 	local list = savedList()
 	if not list[index] then return false end
+	untick(list[index].ids)
 	table.remove(list, index)
 	QL.Fire("ROUTE_CHANGED")
 	return true
@@ -576,7 +664,6 @@ function QL.AddRouteQuest(id, expected)
 	route.ids[#route.ids + 1] = id
 	if route.manualOrder and route.manualOrder ~= route.ids then route.manualOrder[#route.manualOrder + 1] = id end
 	route.startCount = route.startCount + 1
-	if not selected[id] then selected[id] = true; selOrder[#selOrder + 1] = id end
 	replan(true)
 	return true
 end
@@ -604,7 +691,7 @@ QL.On("STATE_CHANGED", function()
 	if not route then return end
 	local ok, err = pcall(function()
 		local sig = signature(route.ids, QL.Context())
-		if sig ~= route.signature then replan() end
+		if sig ~= route.signature then replan(false, true) end
 	end)
 	if not ok then QL.Debug("route: " .. tostring(err)) end
 end)
@@ -633,7 +720,7 @@ QL.Event("QUEST_TURNED_IN", function(_, id)
 		route.gone[id] = true
 		-- the quest you left the route for is handed in: back to the route
 		if route.off and route.offId == id then route.off, route.offId = nil, nil end
-		local ok, err = pcall(replan)
+		local ok, err = pcall(replan, false, true)
 		if not ok then QL.Debug("route: " .. tostring(err)) end
 	end
 end)
@@ -667,9 +754,16 @@ QL.Event("PLAYER_LOGIN", function()
 	local saved = type(db.routes) == "table" and db.routes[charKey()]
 	if saved and type(saved.ids) == "table" and #saved.ids > 0 then
 		QL.WhenIndexed(function()
-			route = { ids = saved.ids, startCount = saved.startCount or #saved.ids, manualOrder = type(saved.manualOrder) == "table" and saved.manualOrder or nil, steps = type(saved.steps) == "table" and saved.steps or nil, completed = type(saved.completed) == 'table' and saved.completed or {}, gone = {}, off = saved.off == true or nil, offId = tonumber(saved.offId), name = saved.name }
+			route = { ids = saved.ids, startCount = saved.startCount or #saved.ids, manualOrder = type(saved.manualOrder) == "table" and saved.manualOrder or nil, steps = type(saved.steps) == "table" and saved.steps or nil, completed = type(saved.completed) == 'table' and saved.completed or {}, gone = {}, off = saved.off == true or nil, offId = tonumber(saved.offId), name = saved.name, reordered = saved.reordered == true or nil }
 			local ok, err = pcall(replan, true)
 			if not ok then QL.Debug("route restore: " .. tostring(err)) end
 		end)
 	end
+end)
+
+-- the turn-in waiting setting changed: the running route orders itself again from here
+QL.On("SETTING_CHANGED", function(key)
+	if key ~= "routeTurninWait" or not route then return end
+	local ok, err = pcall(replan, true, true)
+	if not ok then QL.Debug("route: " .. tostring(err)) end
 end)

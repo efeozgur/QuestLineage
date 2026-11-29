@@ -77,4 +77,22 @@ assert(QL.SavedRoutes()[1].ids[1] == 200, 'it waits first in the list')
 -- saved per character across a reload
 local saved = QL.DB().savedRoutes
 assert(type(saved) == 'table' and next(saved), 'kept in the saved variables')
+-- no ticks left behind: a route built from ticks takes them; stopping, keeping waiting or
+-- deleting it leaves nothing ticked on the Quests tab
+for i = 1, 10 do QL.DeleteSavedRoute(1) end
+QL.StopRoute()
+ctx.log[301], ctx.log[302] = true, true
+QL.RouteSelect(301, true); QL.RouteSelect(302, true)
+QL.StartRoute(nil, true)
+assert(QL.RouteStop(301) and QL.RouteStop(302), 'the ticked quests became the route')
+assert(#QL.RouteSelection() == 0, 'the ticks are used up')
+QL.StopRoute()
+assert(not QL.RouteSelected(301) and not QL.RouteSelected(302), 'stopped: nothing ticked comes back')
+assert(#QL.RouteCompleted() == 0, 'and no old completed rows stay')
+QL.RouteSelect(301, true)
+QL.StartRoute(nil, true)
+QL.ParkRoute(true)
+assert(#QL.RouteSelection() == 0, 'kept waiting: nothing ticked')
+assert(QL.DeleteSavedRoute(1) and #QL.SavedRoutes() == 0, 'deleted from My routes')
+assert(#QL.RouteSelection() == 0, 'deleted: nothing ticked either')
 print('routes: ok')
