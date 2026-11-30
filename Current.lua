@@ -574,17 +574,17 @@ local function build()
 	end)
 	frame.gear = gear
 	-- Side tabs: named buttons tucked into the window's outer side (the side with room), one under the
-	-- other. Only a tip shows (icon + short name); the mouse slides one out in full. Each slides inside
+	-- other. Only the icon shows; the mouse slides one out with its name (no tooltip). Each slides inside
 	-- a clipping strip that starts at the window's edge, so the tucked part is cut off, never drawn over
 	-- the window (frame levels alone let its border show on the quest list). QL.PlaceSideTabs picks the
-	-- side; the slide runs in each tab's OnUpdate; tooltips open under the tab.
-	local function sideTab(name, icon, short, full, tipText, onClick)
+	-- side; the slide runs in each tab's OnUpdate.
+	local function sideTab(name, icon, full, onClick)
 		local clip = CreateFrame("Frame", nil, frame)
 		clip:SetSize(160, 30)
 		if clip.SetClipsChildren then pcall(clip.SetClipsChildren, clip, true) end
 		local b = CreateFrame("Button", name, clip)
 		b:SetSize(160, 30)
-		b.clip, b.shortKey, b.fullKey = clip, short, full
+		b.clip, b.fullKey = clip, full
 		b.bg = T.Fill(b, { C.card[1], C.card[2], C.card[3], 0.97 })
 		T.Border(b, { C.accent[1], C.accent[2], C.accent[3], 0.7 })
 		b.stripe = b:CreateTexture(nil, "ARTWORK")
@@ -595,21 +595,14 @@ local function build()
 		b.icon:SetTexture("Interface\\AddOns\\QuestLineage\\Media\\" .. icon)
 		b.icon:SetSize(16, 16)
 		b.icon:SetVertexColor(C.accent[1], C.accent[2], C.accent[3], 1)
-		-- the full name (out) and the short one (tucked), cross-faded
+		-- the name, faded in as the tab slides out
 		b.text = T.Text(b, 12, C.text, nil, true)
-		b.short = T.Text(b, 12, C.text, nil, true)
 		b.open = 0      -- 0 tucked .. 1 out
 		b.goal = 0
 		b:SetScript("OnClick", function() QL.Tip():Hide(); onClick() end)
 		b:SetScript("OnEnter", function(self)
 			self.goal = 1
 			T.Color(self.bg, { C.accent[1], C.accent[2], C.accent[3], 0.28 })
-			-- under the tab, so it never covers it
-			local tip = QL.Tip()
-			tip:SetOwner(self, "ANCHOR_BOTTOM")
-			tip:AddLine(L(full), 1, 1, 1)
-			tip:AddLine(L(tipText), 0.7, 0.7, 0.7, true)
-			tip:Show()
 		end)
 		b:SetScript("OnLeave", function(self)
 			self.goal = 0
@@ -627,18 +620,15 @@ local function build()
 		b:SetScript("OnDragStop", function() frame:StopMovingOrSizing(); savePoint() end)
 		return b
 	end
-	local planner = sideTab("QuestLineagePlannerButton", "nav_chains", "Route", "Route planner",
-		"My adventure: a plan for the quests around you, in steps (pick up, do, turn in). Start it as a guide and the arrow leads stop by stop.",
+	local planner = sideTab("QuestLineagePlannerButton", "nav_chains", "Route planner",
 		function()
 			local w = rawget(_G, "QuestLineageFrame")
 			if w and w:IsShown() and QL.DB().page == "adventure" then w:Hide(); return end
 			if QL.OpenPlan then QL.OpenPlan() end
 		end)
-	local progress = sideTab("QuestLineageProgressButton", "nav_zones", "Progress", "Zone progress",
-		"How much of this zone you have done: the remaining quests, the done ones, its map.",
+	local progress = sideTab("QuestLineageProgressButton", "nav_zones", "Zone progress",
 		function() if QL.ToggleZoneProgress then QL.ToggleZoneProgress() end end)
-	local dungeons = sideTab("QuestLineageDungeonsButton", "nav_dungeons", "Dungeons", "Dungeons",
-		"Every dungeon with quests for you: what is done inside and outside, and a plan for it. Opens on the current quest's dungeon when it is one.",
+	local dungeons = sideTab("QuestLineageDungeonsButton", "nav_dungeons", "Dungeons",
 		function()
 			local w = rawget(_G, "QuestLineageFrame")
 			if w and w:IsShown() and QL.DB().page == "dungeons" then w:Hide(); return end
@@ -1972,7 +1962,7 @@ end
 
 -- The side tabs (Route planner, Zone progress): tucked behind the window's right edge while the window
 -- stands on the left half of the screen, behind its left edge otherwise, one under the other from the
--- window's top (folding keeps them put). Tucked, only a tip shows (icon + short name); out, the whole tab.
+-- window's top (folding keeps them put). Tucked, only the icon shows; out, the whole tab with its name.
 local PEEK_PAD = 10
 local TAB_STEP = 36
 local function easeOut(t) return 1 - (1 - t) ^ 3 end
@@ -1990,7 +1980,6 @@ function QL.SlideSideTab(b)
 		b:SetPoint("TOPLEFT", b.clip, "TOPLEFT", out - b.full, 0)
 	end
 	b.text:SetAlpha(k)
-	b.short:SetAlpha(1 - k)
 end
 
 function QL.SlidePlannerButton() if frame and frame.planner then QL.SlideSideTab(frame.planner) end end
@@ -2006,18 +1995,16 @@ local function placeTab(b, i, left, full, peek)
 	clip:ClearAllPoints()
 	if left then clip:SetPoint("TOPRIGHT", frame, "TOPLEFT", 0, y) else clip:SetPoint("TOPLEFT", frame, "TOPRIGHT", 0, y) end
 	clip:Show()
-	-- everything sits at the tab's outer edge, so the tip shows the icon and the short name
-	b.icon:ClearAllPoints(); b.text:ClearAllPoints(); b.short:ClearAllPoints(); b.stripe:ClearAllPoints()
+	-- everything sits at the tab's outer edge, so the tucked tab shows its icon
+	b.icon:ClearAllPoints(); b.text:ClearAllPoints(); b.stripe:ClearAllPoints()
 	if left then
 		b.stripe:SetPoint("TOPLEFT"); b.stripe:SetPoint("BOTTOMLEFT")
 		b.icon:SetPoint("LEFT", b, "LEFT", PEEK_PAD, 0)
 		b.text:SetPoint("LEFT", b.icon, "RIGHT", 8, 0)
-		b.short:SetPoint("LEFT", b.icon, "RIGHT", 6, 0)
 	else
 		b.stripe:SetPoint("TOPRIGHT"); b.stripe:SetPoint("BOTTOMRIGHT")
 		b.icon:SetPoint("RIGHT", b, "RIGHT", -PEEK_PAD, 0)
 		b.text:SetPoint("RIGHT", b.icon, "LEFT", -8, 0)
-		b.short:SetPoint("RIGHT", b.icon, "LEFT", -6, 0)
 	end
 	QL.SlideSideTab(b)
 	b:Show()
@@ -2033,16 +2020,14 @@ function QL.PlaceSideTabs()
 	local cx = frame.GetCenter and frame:GetCenter()
 	local sw = UIParent and UIParent.GetWidth and UIParent:GetWidth()
 	local left = type(cx) == "number" and type(sw) == "number" and (cx * (frame:GetEffectiveScale() or 1)) > (sw * (UIParent:GetEffectiveScale() or 1)) / 2
-	-- sizes: the whole tab and the tip that shows (icon + short name), the widest of the tabs
-	local fullText, shortText = 0, 0
+	-- sizes: the whole tab (the widest name) and the part that shows tucked (the icon)
+	local fullText = 0
 	for _, b in ipairs(tabs) do
 		b.text:SetText(L(b.fullKey))
-		b.short:SetText(L(b.shortKey))
 		fullText = math.max(fullText, b.text:GetStringWidth() or 90)
-		shortText = math.max(shortText, b.short:GetStringWidth() or 34)
 	end
 	local full = PEEK_PAD + 16 + 8 + fullText + PEEK_PAD + 4
-	local peek = PEEK_PAD + 16 + 6 + shortText + PEEK_PAD
+	local peek = PEEK_PAD + 16 + PEEK_PAD
 	for i, b in ipairs(tabs) do placeTab(b, i, left, full, peek) end
 end
 QL.PlacePlannerButton = QL.PlaceSideTabs

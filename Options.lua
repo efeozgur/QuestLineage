@@ -332,6 +332,8 @@ local ROWS = {
 		label = "Also while I walk", note = "Measures about once a second while you move, so your dot follows you. Off: only when you stand still (turn it off if the game stutters or the minimap arrows flicker)." },
 	{ key = "dungeonRouteToast", page = "dungeons", group = "The map window",
 		label = "Say which route was loaded", note = "A card when you go into a dungeon: its route and how many points, or that it has none yet." },
+	{ key = "serviceArriveClose", page = "where", group = "On arrival", parent = "quickBar",
+		label = "Close the arrow when I reach the place", note = "A card says you have arrived and the arrow goes away; during a route it turns back to the route's next stop. Off: the arrow stays on the place." },
 }
 
 -- The menu: pages under section headings (section = the heading a page starts). Ids stay stable

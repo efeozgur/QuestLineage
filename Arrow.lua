@@ -409,6 +409,28 @@ local function onTaxi()
 	return ok and v == true
 end
 
+-- A place picked on the "Where?" bar (QuickBar.lua, target.service): once reached it says so and the
+-- arrow goes, or turns back to the route when the route was left for this place. A short wait lets
+-- the arrival pop play first. Setting serviceArriveClose.
+local SERVICE_CLOSE_DELAY = 1.5
+local function serviceArrived(t)
+	if QL.DB().serviceArriveClose == false then return end
+	local function finish()
+		if target ~= t then return end
+		local text = L("You have reached your destination: %s"):format(t.title or "?")
+		QL.serviceMap = nil
+		if QL.RouteOff and QL.RouteOff() and QL.ResumeRoute then
+			QL.Print(text .. "\n" .. L("Back to the route."), "success")
+			QL.ResumeRoute()
+		else
+			QL.Print(text, "success")
+			QL.ClearArrow()
+		end
+		if QL.RefreshServiceMap then pcall(QL.RefreshServiceMap) end
+	end
+	if C_Timer and C_Timer.After then C_Timer.After(SERVICE_CLOSE_DELAY, finish) else finish() end
+end
+
 function QL.UpdateArrow()
 	if not frame then return end
 	local taxi = onTaxi()
@@ -514,7 +536,8 @@ function QL.UpdateArrow()
 		end
 	end
 	if loc.dist < ARRIVED and not via then
-		if mode ~= "arrived" then
+		local fresh = mode ~= "arrived"
+		if fresh then
 			arrivedAt = GetTime and GetTime() or 0
 			-- arrived: the detour drawn to this spot has done its job, whatever is left of it
 			if QL.DetourClear and loc.point then pcall(QL.DetourClear, loc.point) end
@@ -528,6 +551,8 @@ function QL.UpdateArrow()
 		if not frame.stepped then frame.glow:SetAlpha(0.55) end
 		setDistance(target.kind == "objective" and L("You are there: look around") or L("Arrived"))
 		bands()
+		-- last: it may clear the arrow (at once where C_Timer runs its function straight away)
+		if fresh and target.service then serviceArrived(target) end
 		return
 	end
 	mode = "go"
@@ -654,7 +679,7 @@ function QL.SetArrowPlace(kind, id, opts)
 	questId = nil
 	target = {
 		kind = "place", fixed = true, points = QL.SpawnPoints(kind, id),
-		title = opts.title, label = opts.label, questId = opts.questId,
+		title = opts.title, label = opts.label, questId = opts.questId, service = opts.service,
 	}
 	saved()[charKey()] = nil
 	if frame then

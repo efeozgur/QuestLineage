@@ -53,6 +53,7 @@ QL.defaults = {
 	zoneProgressAuto = true,
 	currentPlannerButton = true, -- a "Route planner" button beside the current quest window -- the zone progress window opens on a first visit, and once a quest there is done since -- a card when quests for your level (the route's planning rules) are near and not taken yet   -- a "Where?" click marks the place (and the others nearby) on the world map  -- the tip with the nearest places while hovering an icon
 	quickBarTipCount = 3, -- how many places the tip lists (1-5)
+	serviceArriveClose = true, -- a "Where?" place reached: say so and take the arrow away (or back to the route)
 	quickBarCycle = 10,   -- seconds in which a repeated click moves to the next nearest (3-30)
 	quickBar = true,      -- the "Where?" quick bar under the arrow
 	toasts = true,        -- results and errors as notification cards (off: in the chat)
@@ -368,6 +369,7 @@ function QL.Command(msg)
 		QL.Chat("/ql dungeon [area]  " .. L("what the database gives for a dungeon: entrances and quests"))
 		QL.Chat("/ql dungeon test  " .. L("inside a dungeon: position, floors, map art and the database's creatures"))
 		QL.Chat("/ql dungeon map  " .. L("the dungeon map window with your route"))
+		QL.Chat("/ql dungeon map test  " .. L("what the Dungeons tab's map and the map window each drew"))
 		QL.Chat("/ql travel [id]  " .. L("how to get to a quest in another zone or on another continent"))
 		QL.Chat("/ql here  " .. L("where you stand: map id and coordinates"))
 		QL.Chat("/ql actions  " .. L("why the quest item and target panel shows what it shows"))

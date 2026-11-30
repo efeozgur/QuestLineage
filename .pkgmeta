@@ -5,6 +5,7 @@ ignore:
   - tools
   - dist
   - CLAUDE.md
+  - .claude
   - oturumozeti.md
   - logo.md
   - logo.png

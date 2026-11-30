@@ -3,6 +3,12 @@
 ## 0.2.4 (not released yet)
 
 ### New
+- **"Where?" bar: arrival.** Reaching the place you picked on the bar (flight master, repair, inn...)
+  shows a "You have reached your destination" card and the arrow goes away; if you left a route for
+  it, the arrow turns back to the route's next stop. Off with "Close the arrow when I reach the place"
+  ("Where?" bar settings, On arrival).
+- **Side tabs: icons only.** The Route planner, Zone progress and Dungeons tabs beside the current
+  quest window show just their icon; hovering slides the tab out with its name. Their tooltips are gone.
 - **Dungeons tab.** A new button on the navigation rail lists every dungeon, raid and battleground
   (those without quests for your character too, so their maps can be opened): those in your level band first ("For your level"), then
   dungeons, raids and battlegrounds, each with its level band, done count and quests to take. Open

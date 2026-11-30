@@ -392,6 +392,7 @@ function QL.DungeonDebug(arg)
 	local word, rest = tostring(arg or ""):match("^%s*(%S*)%s*(.-)%s*$")
 	if word == "test" then return QL.DungeonProbe(rest) end
 	if word == "map" or word == "harita" then
+		if (rest == "test" or rest == "debug") and QL.DungeonMapDebug then return QL.DungeonMapDebug() end
 		if QL.ToggleDungeonMapWindow then QL.ToggleDungeonMapWindow(tonumber(rest)) end
 		return
 	end

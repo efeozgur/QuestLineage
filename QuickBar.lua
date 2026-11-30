@@ -110,7 +110,7 @@ function QL.GoToService(key)
 	local pick = list[last.index]
 	local label = (last.index == 1 and L("Nearest: ") or (L("Next nearest (%d): "):format(last.index))) .. labelOf(key)
 	if pick.sub then label = label .. "  ·  " .. pick.sub end
-	QL.SetArrowPlace(pick.kind, pick.id, { title = pick.name, label = label })
+	QL.SetArrowPlace(pick.kind, pick.id, { title = pick.name, label = label, service = key })
 	-- the world map marks the chosen one and the others nearby (below)
 	QL.serviceMap = { key = key, list = list, index = last.index, target = QL.ArrowTarget and QL.ArrowTarget() }
 	if QL.RefreshServiceMap then pcall(QL.RefreshServiceMap) end

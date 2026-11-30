@@ -1300,6 +1300,33 @@ function QL.ShowDungeonMapWindow(area)
 	return true
 end
 
+-- /ql dungeon map test: what the Dungeons tab's map and the map window each drew, side by side, to
+-- find why one shows the picture and the other does not.
+function QL.DungeonMapDebug()
+	local function n(v) return type(v) == "number" and ("%.0f"):format(v) or tostring(v) end
+	local function report(label, m)
+		if not m then QL.Chat(label .. ": not built"); return end
+		local v = m.dungeonView
+		local area = v and v.area
+		local floors = area and QL.DungeonFloors(area) or {}
+		local fl = v and floors[v.floor or 0]
+		local shown = 0
+		for _, t in ipairs(m.tiles or {}) do if t.IsShown and t:IsShown() then shown = shown + 1 end end
+		local _, files, source = QL.ZoneMapArt(m.uiMap)
+		QL.Chat(("%s: shown %s · area %s · floor %s of %d · floor map %s art %s · drawn map %s"):format(label,
+			tostring(m.frame and m.frame:IsShown()), tostring(area), tostring(v and v.floor), #floors,
+			tostring(fl and fl.map), tostring(fl and fl.art), tostring(m.uiMap)))
+		QL.Chat(("   picture: %s files from %s · tiles %d made, %d shown · frame %sx%s · box %sx%s · canvas %sx%s · zoom %s"):format(
+			type(files) == "table" and #files or 0, tostring(source), #(m.tiles or {}), shown,
+			n(m.frame and m.frame:GetWidth()), n(m.frame and m.frame:GetHeight()), n(m.w), n(m.h), n(m.cw), n(m.ch), tostring(m.zoom)))
+		QL.Chat("   note on the map: " .. tostring(m.noArt and m.noArt:GetText()))
+	end
+	report("Dungeons tab", QL.zoneMapWidget)
+	report("Map window", win and win.map)
+	if win then QL.Chat(("   window: shown %s · area %s · map box %sx%s"):format(tostring(win:IsShown()), tostring(win.area),
+		n(win.mapBox:GetWidth()), n(win.mapBox:GetHeight()))) end
+end
+
 function QL.ToggleDungeonMapWindow(area)
 	if win and win:IsShown() and (not area or win.area == area) then win:Hide(); return end
 	QL.ShowDungeonMapWindow(area)

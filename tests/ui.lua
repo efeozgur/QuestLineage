@@ -650,6 +650,10 @@ do
 	Check(dmw and dmw.shown, "the dungeon map window opens")
 	Eq(dmw.title.text, "The Deadmines  ·  Route 1", "its dungeon and route")
 	Eq(dmw.step.text, "Point 1/2", "the next point")
+	local shownTiles = 0
+	for _, t in ipairs(dmw.map.tiles) do if t.shown then shownTiles = shownTiles + 1 end end
+	Eq(shownTiles, 12, "the window draws the floor's picture")
+	Check(pcall(QL.DungeonDebug, "map test"), "/ql dungeon map test runs")
 	-- bigger in one click, and back
 	local w0 = dmw:GetWidth()
 	dmw.sizeBtn.scripts.OnClick(dmw.sizeBtn)
@@ -3396,6 +3400,54 @@ do
 	Eq(#QL.errors, before, "service marks without errors: " .. table.concat(QL.errors, " | "))
 end
 
+-- a "Where?" place reached: a card says so and the arrow goes (or back to the route)
+do
+	local before = #QL.errors
+	local oldLocate, oldPrint, oldOff, oldResume = QL.Locate, QL.Print, QL.RouteOff, QL.ResumeRoute
+	local printed
+	QL.Print = function(msg, kind) printed = { msg, kind } end
+	QL.RouteOff = function() return false end
+	local function arriveAt()
+		QL.Locate = function(t) return { dist = 3, dx = 0, dy = 0, point = t.points[1] } end
+		pcall(QL.UpdateArrow)
+		QL.Locate = oldLocate
+	end
+	local pick = QL.GoToService("repair")
+	if pick then
+		Eq(QL.ArrowTarget() and QL.ArrowTarget().service, "repair", "the bar marks its place as a service")
+		arriveAt()
+		Eq(QL.ArrowTarget(), nil, "reached: the arrow is gone")
+		Check(printed and printed[1]:find("reached your destination", 1, true), "a card says you arrived")
+		Eq(printed and printed[2], "success", "as a success card")
+		Eq(QL.serviceMap, nil, "the map marks go too")
+		-- during a route left for this place: back to the route instead
+		local resumed = false
+		QL.RouteOff = function() return true end
+		QL.ResumeRoute = function() resumed = true; return true end
+		QL.GoToService("repair")
+		arriveAt()
+		Check(resumed, "a route left for the place is taken up again")
+		QL.ResumeRoute = oldResume
+		QL.RouteOff = function() return false end
+		-- setting off: the arrow stays
+		QL.Set("serviceArriveClose", false)
+		QL.GoToService("repair")
+		arriveAt()
+		Check(QL.ArrowTarget() ~= nil, "setting off: the arrow stays on the place")
+		QL.Set("serviceArriveClose", true)
+		QL.ClearArrow()
+		-- a quest place is not a service: never closed this way
+		QL.SetArrowPlace(pick.kind, pick.id, { title = "x" })
+		arriveAt()
+		Check(QL.ArrowTarget() ~= nil, "other places keep the arrow")
+		QL.ClearArrow()
+	else
+		print("service arrival: no repair NPC near in the fixture")
+	end
+	QL.Print, QL.RouteOff, QL.ResumeRoute = oldPrint, oldOff, oldResume
+	Eq(#QL.errors, before, "service arrival without errors: " .. table.concat(QL.errors, " | "))
+end
+
 -- the class trainer window (/ql trainer)
 do
 	local slashErr = #QL.errors
@@ -3689,20 +3741,21 @@ do
 	Eq(b.shown, true, "shown with the window")
 	Eq(b.text.text, "Route planner", "named")
 	Eq(b.side, "right", "the window on the left half: the button on its right")
-	-- tucked behind the window: only its tip shows ("Route"); the mouse slides it out in full
+	-- tucked behind the window: only its icon shows; the mouse slides it out with its name
 	Check(b.peek < b.full, "only a tip of it shows while tucked")
-	Eq(b.short.text, "Route", "the tip says Route")
+	Eq(b.peek, 36, "the tip is the icon alone")
+	Eq(b.short, nil, "no word on the tip")
 	Eq(b.open, 0, "tucked at first")
 	Eq(b.text.alpha, 0, "the full name hidden while tucked")
+	QL.Tip():Hide()
 	b.scripts.OnEnter(b)
-	Eq(QL.Tip().anchor, "ANCHOR_BOTTOM", "its tooltip opens under it, not over it")
+	Check(not QL.Tip():IsShown(), "no tooltip on hover: the name slides out instead")
 	Eq(b:GetParent(), cur.plannerClip, "it slides inside a clipping strip at the window's edge")
 	b.scripts.OnUpdate(b, 0.1)
 	Check(b.open > 0 and b.open < 1, "sliding out")
 	b.scripts.OnUpdate(b, 0.3)
 	Eq(b.open, 1, "out")
 	Eq(b.text.alpha, 1, "the full name shows")
-	Eq(b.short.alpha, 0, "the tip's word faded")
 	b.scripts.OnLeave(b)
 	b.scripts.OnUpdate(b, 0.5)
 	Eq(b.open, 0, "tucked again when the mouse leaves")
@@ -3781,14 +3834,14 @@ do
 	cur:Show()
 	QL.Set("lang", "en")
 	QL.PlaceSideTabs()
-	Eq(pt.short.text, "Progress", "its tip says Progress")
 	Eq(pt.text.text, "Zone progress", "its full name")
 	Eq(pt.side, QuestLineagePlannerButton.side, "on the same side as the Route planner")
 	Eq(QuestLineagePlannerButton.clip.point[5] - pt.clip.point[5], 36, "right under the Route planner")
 	Eq(pt.full, QuestLineagePlannerButton.full, "both tabs as wide out")
 	Eq(pt.peek, QuestLineagePlannerButton.peek, "and as wide tucked")
+	QL.Tip():Hide()
 	pt.scripts.OnEnter(pt)
-	Eq(QL.Tip().anchor, "ANCHOR_BOTTOM", "its tooltip opens under it")
+	Check(not QL.Tip():IsShown(), "no tooltip on hover")
 	pt.scripts.OnUpdate(pt, 0.5)
 	Eq(pt.open, 1, "slides out on hover")
 	pt.scripts.OnLeave(pt)
@@ -3814,7 +3867,7 @@ do
 	Eq(pt.shown, false, "the setting hides it too")
 	QL.Set("currentPlannerButton", true)
 	QL.Set("lang", "tr")
-	Eq(pt.short.text, "İlerleme", "Turkish tip")
+	Eq(pt.text.text, "Bölge ilerlemesi", "Turkish name")
 	QL.Set("lang", "en")
 	end
 	-- "Open on the world map": the zone's quests come with it, even with no zone picked on the Zones tab
