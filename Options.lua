@@ -19,7 +19,8 @@ local _, QL = ...
 
 local function L(s) return QL.L(s) end
 
-local NAV_W, CONTENT_W = 150, 470
+local NAV_W, CONTENT_W = 176, 670 -- CONTENT_W follows the window's width (resizeContent)
+local SLIDER_W = 320
 local MEDIA = "Interface/AddOns/QuestLineage/Media/"
 
 local panel, root, category
@@ -28,6 +29,7 @@ local arrowUI, plateUI, fontUI, unitUI, barUI, themeUI = {}, {}, {}, {}, {}, {}
 local buildThemeBlock -- forward: the General page's theme group
 local buildSearch
 local gearUI = {} -- the Gear page's buttons (built by buildGearExtras, labelled by refresh)
+local dungeonUI = {} -- the Dungeons page's note and button
 local lineUI = {} -- the route line preview and its colour swatch (Route page)
 local buildLinePreview -- forward: the route line preview row
 local tourUI = {} -- the General page's "Start the tour" button
@@ -46,6 +48,83 @@ local function indexEntry(e)
 end
 local texts = {} -- { fontString, englishText, size, bold } re-labelled on refresh
 
+-- Flow layout. Pages are built top to bottom at planned heights (y), but a wrapped description may
+-- need more room than planned (long Turkish notes did, and ran over the next setting). Every placed
+-- part is kept with its planned y (place / track); relayout() measures the texts and pushes what
+-- lies below them down by what they overflow. It runs on every refresh (language changes rewrite the
+-- texts), when a page shows and when the window is resized.
+--   QL.FlowLayout(entries, measure) -> new y per entry (in the entries' order), extra height
+--     entries = { {y = planned y (negative, down)}, ... }; measure(entry) -> the height it needs, or
+--     nil for a part that only moves. Parts at the same y form a row and move together; a text's
+--     room is the gap to the next lower row.
+function QL.FlowLayout(entries, measure)
+	local idx = {}
+	for i = 1, #entries do idx[i] = i end
+	table.sort(idx, function(a, b)
+		local ya, yb = entries[a].y, entries[b].y
+		if ya ~= yb then return ya > yb end
+		return a < b
+	end)
+	local out, shift, i = {}, 0, 1
+	while i <= #idx do
+		local y = entries[idx[i]].y
+		local j = i
+		while j <= #idx and entries[idx[j]].y == y do j = j + 1 end
+		local nextY = idx[j] and entries[idx[j]].y
+		local over = 0
+		for k = i, j - 1 do
+			local e = entries[idx[k]]
+			out[idx[k]] = y - shift
+			local h = measure and measure(e)
+			if type(h) == "number" and nextY then
+				local room = y - nextY
+				if h > room then over = math.max(over, h - room) end
+			end
+		end
+		shift = shift + over
+		i = j
+	end
+	return out, shift
+end
+
+local flows = {} -- [page] = { entry, ..., byFrame = { [frame] = entry } }
+local function flowOf(page)
+	local list = flows[page]
+	if not list then list = { byFrame = {} }; flows[page] = list end
+	return list
+end
+
+-- a part that moves with the flow: set(y) puts it at the y it gets
+local function track(y, set, measure)
+	if not root then return end
+	local list = flowOf(root)
+	list[#list + 1] = { y = y, set = set, measure = measure }
+end
+
+-- a frame placed at (x, y) on the page (its TOPLEFT; other anchors it has stay); placing it again
+-- moves its planned place
+local function place(frame, x, y, measure)
+	local page = root
+	frame:SetPoint("TOPLEFT", page, "TOPLEFT", x, y)
+	local list = flowOf(page)
+	local e = list.byFrame[frame]
+	if e then e.x, e.y = x, y; if measure then e.measure = measure end; return end
+	e = { x = x, y = y, measure = measure }
+	e.set = function(ny) frame:SetPoint("TOPLEFT", page, "TOPLEFT", e.x, ny) end
+	list[#list + 1] = e
+	list.byFrame[frame] = e
+end
+
+local function relayout(page)
+	local list = page and flows[page]
+	if not list then return end
+	local ys, extra = QL.FlowLayout(list, function(e) return e.measure and e.measure() end)
+	for i, e in ipairs(list) do e.set(ys[i]) end
+	page.contentHeight = (page.baseHeight or 400) + extra
+	page:SetHeight(page.contentHeight)
+	if panel and panel.scroll and page:IsShown() then panel.scroll:SetContentHeight(page.contentHeight) end
+end
+
 -- Plain settings: one check with its description. parent = the setting it depends on.
 local ROWS = {
 	{ key = "lang", lang = true, page = "general", group = "Language",
@@ -61,21 +140,21 @@ local ROWS = {
 		label = "Current quest window", note = "The quest you are on with its objectives, and every other quest in your log under it." },
 	{ key = "hideGameTracker", page = "tracking", group = "Current quest window",
 		label = "Hide the game's own quest tracker", note = "Use QuestLineage's window instead of the game's list (applied after combat)." },
-	{ key = "questCard", page = "tracking", group = "At the NPC",
+	{ key = "questCard", page = "npc", group = "At the NPC",
 		label = "Quest card at NPCs", note = "QuestLineage's own window for quests: the NPC's quest list, offers with Accept and Decline, hand-ins with rewards." },
-	{ key = "hideGameQuestFrame", parent = "questCard", page = "tracking", group = "At the NPC",
+	{ key = "hideGameQuestFrame", parent = "questCard", page = "npc", group = "At the NPC",
 		label = "Hide the game's quest window while the card is open", note = "Only the card shows (also for the NPC's quest list and hand-ins); closing it ends the conversation." },
-	{ key = "acceptShow", page = "tracking", group = "At the NPC",
+	{ key = "acceptShow", page = "npc", group = "At the NPC",
 		label = "When I accept a quest", choice = {
 			{ value = "card", label = "A card about the quest" },
 			{ value = "window", label = "The QuestLineage window" },
 			{ value = "none", label = "Nothing" },
 		}, note = "The card names the quest, its objective, XP and where it stands on your route; a click shows its details. The window opens on the page it was last on." },
-	{ key = "detailButton", page = "tracking", group = "At the NPC", parentOff = "questCard",
+	{ key = "detailButton", page = "npc", group = "At the NPC", parentOff = "questCard",
 		label = "Chain button and warnings under the game's quest window", note = "Used when the quest card is off." },
-	{ key = "tooltip", page = "tracking", group = "Tooltips and the quest log",
+	{ key = "tooltip", page = "npc", group = "Tooltips and the quest log",
 		label = "Chain line on NPC tooltips", note = "Hovering a quest giver shows where its quest stands in a chain." },
-	{ key = "logButton", page = "tracking", group = "Tooltips and the quest log",
+	{ key = "logButton", page = "npc", group = "Tooltips and the quest log",
 		label = "Chain button in the quest log", note = "Opens the selected quest's chain." },
 
 	{ key = "questAreas", page = "maps", group = "Quests",
@@ -93,7 +172,7 @@ local ROWS = {
 	{ key = "corpseRoute", page = "maps", group = "When you die",
 		label = "The way to my corpse", note = "A glowing path on both maps, and the arrow points at the corpse." },
 
-	{ key = "voiceAutoplay", parent = "questCard", page = "tracking", group = "Turkish voice-over",
+	{ key = "voiceAutoplay", parent = "questCard", page = "npc", group = "Turkish voice-over",
 		label = "Read the quest aloud as soon as the card opens", note = "Off: nothing plays until you click the speaker on the card. Needs WoWTR Voices." },
 	{ key = "acceptedCurrent", page = "tracking", group = "Current quest window",
 		label = "A quest I accept becomes the current quest", note = "The arrow turns to it (not while a route runs)." },
@@ -101,32 +180,33 @@ local ROWS = {
 		slider = { min = 1, max = 8, text = "Visible quest rows: %d" }, note = "Sets the list height; scroll to see the remaining quests." },
 	{ key = "questsHideChains", page = "general", group = "Quest lists",
 		label = "Leave chain quests out of the Quests tab", note = "The Quests tab lists standalone quests; chains have their own tab." },
-	{ key = "nearbyTarget", page = "tracking", group = "Other quests nearby",
+	{ key = "nearbyTarget", page = "nearby", group = "Cards about other quests",
 		label = "When I target a creature of another quest", note = "A card names the quest; a click on it makes that quest current." },
-	{ key = "nearbyPlates", page = "tracking", group = "Other quests nearby",
+	{ key = "nearbyPlates", page = "nearby", group = "Cards about other quests",
 		label = "When such a creature comes into view", note = "From its nameplate (the game's nameplates have to be on)." },
-	{ key = "nearbyAreas", page = "tracking", group = "Other quests nearby",
+	{ key = "nearbyAreas", page = "nearby", group = "Cards about other quests",
 		label = "When I walk into another quest's area", note = "The areas the map rings show, for every quest in your log." },
-	{ key = "nearbyCooldown", page = "tracking", group = "Other quests nearby",
+	{ key = "nearbyCooldown", page = "nearby", group = "Cards about other quests",
 		slider = { min = 1, max = 15, text = "The same quest's card again after %d min" }, note = "However it came up: target, nameplate or area." },
 	{ key = "questAreasOthers", page = "maps", group = "Quests", parent = "questAreas",
 		label = "Other quests' areas too", note = "Softer rings, one colour per quest; the current quest's stay bright on top." },
-	{ key = "currentScale", page = "tracking", group = "Text and size", parent = "currentQuest",
+	{ key = "currentScale", page = "appearance", group = "Window size", parent = "currentQuest",
 		slider = { min = 60, max = 160, step = 5, text = "Current quest window size: %d%%" }, note = "Makes the whole window, its text included, smaller or larger." },
-	{ key = "cardScale", page = "tracking", group = "Text and size", parent = "questCard",
+	{ key = "cardScale", page = "appearance", group = "Window size", parent = "questCard",
 		slider = { min = 60, max = 160, step = 5, text = "Quest card size: %d%%" }, note = "The window that opens at quest givers." },
 	{ key = "currentZoneTab", page = "tracking", group = "Current quest window", parent = "currentQuest",
 		label = "Zone and its level range above the window", note = "A small tab with the zone you are in and the levels of its quests, coloured by how they suit your level." },
 	{ key = "quickBar", page = "where", group = "The bar",
 		label = "\"Where?\" bar", note = "Icons that point the arrow at the nearest trainer, vendor or service." },
-	{ key = "nearbyCurrent", page = "tracking", group = "Other quests nearby", parent = "nearbyAreas",
+	{ key = "nearbyCurrent", page = "nearby", group = "Cards about other quests", parent = "nearbyAreas",
 		label = "Remind me when I reach the current quest's area", note = "A card when you walk into the area where the current quest's objectives are." },
 	{ key = "quickBarVertical", page = "where", group = "The bar", parent = "quickBar",
 		label = "Vertical bar", note = "Lay the icons out in a column instead of a row. The bar's turn button does the same." },
 	{ key = "mapPaths", page = "route", group = "Your own routes",
 		label = "\"My route\" panel on the world map", note = "Put stops on the world map yourself (Shift+click while editing), save the route by name and let the arrow follow it." },
-	{ key = "nextQuestOffer", page = "tracking", group = "Other quests nearby",
-		label = "Offer the next quest when the current one is handed in", note = "A small card for five seconds; a click switches to that quest, otherwise nothing changes." },	{ key = "worldMapPins", page = "maps", group = "Quests",
+	{ key = "nextQuestOffer", page = "nearby", group = "After a hand-in",
+		label = "Offer the next quest when the current one is handed in", note = "A small card for five seconds; a click switches to that quest, otherwise nothing changes." },
+	{ key = "worldMapPins", page = "maps", group = "Quests",
 		label = "The picked zone's quests on the world map", note = "The zone open on the Zones tab: its quest pins also on the game's world map, on that zone and on its continent." },
 	{ key = "currentLocked", parent = "currentQuest", page = "tracking", group = "Current quest window",
 		label = "Lock the current quest window", note = "It stays where it stands; the lock in its corner does the same." },
@@ -152,9 +232,9 @@ local ROWS = {
 		label = "Count the hearthstone", note = "When it is ready and the inn it is bound to is nearer to the quest. Bind it again once so the spot is known." },
 	{ key = "questActions", page = "tracking", group = "Current quest window",
 		label = "Quest item buttons and creatures to target", note = "A small panel: click to use the current quest's item or to target a creature it still needs. Both can be bound to keys (Key Bindings > AddOns). Shift+drag moves it." },
-	{ key = "itemTooltip", page = "tracking", group = "Quest items",
+	{ key = "itemTooltip", page = "npc", group = "Quest items",
 		label = "Name the quests that need an item in its tooltip", note = "Each logged quest that needs it, with your count, so it is not sold by mistake." },
-	{ key = "bagMarks", page = "tracking", group = "Quest items",
+	{ key = "bagMarks", page = "npc", group = "Quest items",
 		label = "Mark quest items in the bags", note = "A small quest mark on the slot: amber while the quest still needs it, green when that objective is done." },
 	-- route planning (My adventure, "Suggest nearby quests" and the region suggestions)
 	{ key = "adventureAvailable", page = "route", group = "Planning",
@@ -215,7 +295,7 @@ local ROWS = {
 		label = "Show gear upgrades beside the auction house", note = "A \"For you\" panel: one click scans usable weapons and armour around your level and lists those that beat what you wear, with their price. It never buys: a click finds the item in the auction house." },
 	{ key = "ahBudget", page = "gear", group = "Auction house", parent = "ahPanel",
 		slider = { min = 10, max = 100, step = 10, text = "Budget: %d%% of your money" }, note = "Dearer upgrades are greyed and marked \"over budget\"; those you cannot pay are red." },
-	{ key = "nearbyOffers", page = "tracking", group = "Other quests nearby",
+	{ key = "nearbyOffers", page = "nearby", group = "New quests nearby",
 		label = "Tell me about new quests nearby", note = "While you travel: quests you have not taken that My adventure would plan (your level limit, grey quests and the search radius on the Route page) come as a card, each once per session. A click shows them in a window with their details." },
 	{ key = "quickBarMap", page = "where", group = "Tips and clicks",
 		label = "Mark the place on the world map", note = "After a click on an icon: the chosen one large with its icon, the others of that kind nearby small (click one to point the arrow there). The marks go when the arrow points elsewhere." },
@@ -244,30 +324,43 @@ local ROWS = {
 		label = "Buttons beside the window (Route planner, Zone progress)", note = "Route planner opens My adventure, the plan for the quests around you; Zone progress shows how much of your zone is done. They sit tucked on the side of the window with room and slide out under the mouse." },
 	{ key = "turninWaitArrow", page = "route", group = "Planning",
 		label = "The arrow waits with turn-ins too", note = "Without a route: when the arrow's quest is ready to hand in but another quest's work is nearer (by the turn-in setting above), the arrow goes to that work first; with only turn-ins left, to the nearest one." },
-	{ key = "dungeonMapAuto", page = "route", group = "Dungeons",
+	{ key = "dungeonMapAuto", page = "dungeons", group = "The map window",
 		label = "Open the dungeon map when I go into a dungeon", note = "A small map window with the dungeon's floor and your route for it (drawn on the Dungeons tab's map)." },
-	{ key = "dungeonLocate", page = "route", group = "Dungeons",
+	{ key = "dungeonLocate", page = "dungeons", group = "Your place inside",
 		label = "Find my place inside dungeons", note = "The game hides your position in dungeons. While the dungeon map window is open and you stand still, QuestLineage has the game track a few flight masters in turn and works out your place from their distances (ForeverDungeonRoutes' locator); your tracked quest or pin comes back right after. A game patch may stop this." },
-	{ key = "dungeonLocateMoving", page = "route", group = "Dungeons", parent = "dungeonLocate",
+	{ key = "dungeonLocateMoving", page = "dungeons", group = "Your place inside", parent = "dungeonLocate",
 		label = "Also while I walk", note = "Measures about once a second while you move, so your dot follows you. Off: only when you stand still (turn it off if the game stutters or the minimap arrows flicker)." },
-	{ key = "dungeonRouteToast", page = "route", group = "Dungeons",
+	{ key = "dungeonRouteToast", page = "dungeons", group = "The map window",
 		label = "Say which route was loaded", note = "A card when you go into a dungeon: its route and how many points, or that it has none yet." },
 }
 
+-- The menu: pages under section headings (section = the heading a page starts). Ids stay stable
+-- (QL.OpenOptions("gear") and the saved optionsPage use them); `info` is a longer note under the
+-- page's one-line hint.
 local PAGES = {
-	{ id = "general", title = "General", hint = "Language, notifications and the addon's buttons." },
-	{ id = "tracking", title = "Quest tracking", hint = "The current quest window, quests offered by NPCs, tooltips." },
-	{ id = "maps", title = "Maps", hint = "What QuestLineage draws on the minimap and the world map." },
-	{ id = "route", title = "Route", hint = "How routes are planned and shown: level range, plan size, maps, getting there.",
-		groups = { "Planning", "Forecast", "On the maps", "Route line", "Getting there", "Your own routes", "Dungeons" } },
+	{ id = "general", section = "General", title = "General", hint = "Language, notifications, the addon's buttons and quest lists." },
+	{ id = "appearance", title = "Appearance", hint = "Colours, text font, window sizes and the length unit." },
+	{ id = "tracking", section = "Quests", title = "Quest window", hint = "The current quest window and the quest list under it." },
+	{ id = "npc", title = "At the NPC", hint = "The quest card at quest givers, tooltips, the quest log and quest items.",
+		groups = { "At the NPC", "Turkish voice-over", "Tooltips and the quest log", "Quest items" } },
+	{ id = "nearby", title = "Nearby quests", hint = "Cards about other quests around you.",
+		groups = { "Cards about other quests", "New quests nearby", "After a hand-in" } },
+	{ id = "maps", section = "Maps and routes", title = "Maps", hint = "What QuestLineage draws on the minimap and the world map." },
+	{ id = "route", title = "Route", hint = "How routes are planned and shown.",
+		groups = { "Planning", "Forecast", "On the maps", "Route line", "Getting there", "Your own routes" } },
 	{ id = "arrow", title = "Arrow", hint = "The arrow's look, size and position." },
-	{ id = "gather", title = "Gathering", hint = "Ore veins and herbs around you on the maps, coloured by what they do for your skill. /ql maden and /ql ot show what the database knows.",
-		groups = { "On the maps", "What to mark" } },
-	{ id = "trainer", title = "Level up", hint = "After a level up: the skills your class trainer now has, their cost, and the way there. Known after you open your class trainer once (/ql trainer lists them).",
-		groups = { "The card", "Going to the trainer" } },
-	{ id = "gear", title = "Gear", hint = "Your gear against your level, quest rewards that beat it, and upgrades to buy at the auction house. Level and quality are compared, not stats: an estimate.",
-		groups = { "Quests", "Gear window", "Auction house" } },
 	{ id = "where", title = "\"Where?\" bar", hint = "Icons that point the arrow at the nearest trainer, vendor or service." },
+	{ id = "dungeons", section = "Dungeons", title = "Dungeons", hint = "Dungeon maps, your routes on them and your place inside.",
+		groups = { "The map window", "Your place inside" } },
+	{ id = "gather", section = "Tools", title = "Gathering", hint = "Ore veins and herbs around you on the maps.",
+		info = "Coloured by what they do for your skill. /ql maden and /ql ot show what the database knows.",
+		groups = { "On the maps", "What to mark" } },
+	{ id = "trainer", title = "Level up", hint = "Your class trainer's new skills after a level up.",
+		info = "Their cost and the way there. Known after you open your class trainer once (/ql trainer lists them).",
+		groups = { "The card", "Going to the trainer" } },
+	{ id = "gear", title = "Gear", hint = "Your gear against your level, and upgrades.",
+		info = "Quest rewards that beat it, and upgrades to buy at the auction house. Level and quality are compared, not stats: an estimate.",
+		groups = { "Quests", "Gear window", "Auction house" } },
 	{ id = "plates", title = "Nameplates", hint = "A quest badge and counter beside the creatures your quests need." },
 }
 
@@ -339,7 +432,7 @@ QL.PickColor = pickColor
 local function text(y, english, size, color, x, bold)
 	local T = QL.Theme
 	local fs = T.Text(root, size, color or T.C.text, nil, bold)
-	fs:SetPoint("TOPLEFT", x or 16, y)
+	place(fs, x or 16, y, function() return (fs:GetStringHeight() or 0) + 3 end)
 	fs:SetPoint("RIGHT", root, "RIGHT", -16, 0)
 	if fs.SetWordWrap then fs:SetWordWrap(true) end
 	texts[#texts + 1] = { fs = fs, en = english, size = size, bold = bold }
@@ -354,7 +447,9 @@ local function endCard(y)
 	if not card then return end
 	local T, C = QL.Theme, QL.Theme.C
 	local bottom = y + 2
-	card.bg:SetPoint("BOTTOMRIGHT", root, "TOPLEFT", CONTENT_W - 8, bottom)
+	local bg, page = card.bg, root
+	bg:SetPoint("BOTTOMRIGHT", page, "TOPRIGHT", -8, bottom)
+	track(bottom, function(ny) bg:SetPoint("BOTTOMRIGHT", page, "TOPRIGHT", -8, ny) end)
 	for _, e in ipairs(card.edges) do T.Color(e, C.lineSoft) end
 	card.edges[1]:SetPoint("TOPLEFT", card.bg, "TOPLEFT"); card.edges[1]:SetPoint("TOPRIGHT", card.bg, "TOPRIGHT"); card.edges[1]:SetHeight(1)
 	card.edges[2]:SetPoint("BOTTOMLEFT", card.bg, "BOTTOMLEFT"); card.edges[2]:SetPoint("BOTTOMRIGHT", card.bg, "BOTTOMRIGHT"); card.edges[2]:SetHeight(1)
@@ -371,7 +466,7 @@ local function groupHeading(y, english)
 	card = { bg = root:CreateTexture(nil, "BACKGROUND"), edges = {} }
 	card.bg:SetTexture(T.WHITE)
 	card.bg:SetVertexColor(QL.Theme.Wash(0.03))
-	card.bg:SetPoint("TOPLEFT", root, "TOPLEFT", 8, top)
+	place(card.bg, 8, top)
 	for i = 1, 4 do
 		card.edges[i] = root:CreateTexture(nil, "BORDER")
 		card.edges[i]:SetTexture(T.WHITE)
@@ -384,7 +479,7 @@ local function groupHeading(y, english)
 	local line = root:CreateTexture(nil, "BORDER")
 	line:SetTexture(T.WHITE)
 	line:SetHeight(1)
-	line:SetPoint("TOPLEFT", 20, y - 16)
+	place(line, 20, y - 16)
 	line:SetPoint("RIGHT", root, "RIGHT", -20, 0)
 	T.Color(line, C.lineSoft)
 	return y - 26
@@ -393,7 +488,7 @@ end
 -- the old helpers the Arrow and Nameplates pages use
 local function label(y)
 	local fs = QL.Theme.Text(root, 12, QL.Theme.C.text)
-	fs:SetPoint("TOPLEFT", 20, y)
+	place(fs, 20, y)
 	return fs
 end
 
@@ -422,9 +517,10 @@ end
 local function check(name, x, y, onClick, kind)
 	local T, C = QL.Theme, QL.Theme.C
 	local c = CreateFrame("CheckButton", name, root)
-	c:SetPoint("TOPLEFT", x, y)
+	place(c, x, y)
+	c:SetPoint("RIGHT", root, "RIGHT", -20, 0)
 	indexEntry({ frame = c, y = y, kind = "setting" })
-	c:SetSize(CONTENT_W - x - 20, 24)
+	c:SetHeight(24)
 	c:SetScript("OnClick", function(self, ...)
 		onClick(self, ...)
 		paintCheck(self)
@@ -528,8 +624,8 @@ local function slider(name, key, min, max, y, sizeLabel, opts)
 	local ends = opts.ends or percent
 	local s = CreateFrame("Slider", name, root)
 	s:SetOrientation("HORIZONTAL")
-	s:SetSize(240, 16)
-	s:SetPoint("TOPLEFT", 26, y)
+	s:SetSize(SLIDER_W, 16)
+	place(s, 26, y)
 	s:SetMinMaxValues(min, max)
 	s:SetValueStep(step)
 	if s.SetObeyStepOnDrag then s:SetObeyStepOnDrag(true) end
@@ -554,7 +650,7 @@ local function slider(name, key, min, max, y, sizeLabel, opts)
 	if s.SetHitRectInsets then s:SetHitRectInsets(0, 0, -8, -8) end
 	local function paintFill(v)
 		local frac = (max > min) and math.max(0, math.min(1, (v - min) / (max - min))) or 0
-		s.fill:SetWidth(math.max(1, 240 * frac))
+		s.fill:SetWidth(math.max(1, SLIDER_W * frac))
 	end
 	s.paintFill = paintFill
 	s.low = T.Text(root, 10, T.C.dim)
@@ -617,7 +713,17 @@ local function showPage(id)
 		-- back to the top only when the page changes: a refresh (a slider moving) keeps the place
 		if panel.shownPage ~= id then panel.scroll:SetVerticalScroll(0) end
 		panel.shownPage = id
+		relayout(page)
 		panel.scroll:SetContentHeight(page.contentHeight or 400)
+		-- the client sizes wrapped texts once they are drawn: measure again a moment later
+		if C_Timer and C_Timer.After then
+			C_Timer.After(0.05, function()
+				if panel.shownPage == id and page:IsShown() then
+					relayout(page)
+					panel.scroll:SetContentHeight(page.contentHeight or 400)
+				end
+			end)
+		end
 	end
 end
 
@@ -635,6 +741,10 @@ local function refresh()
 		t.fs:SetText(L(t.en))
 	end
 	for _, b in ipairs(navButtons) do b.label:SetText(L(b.title)) end
+	for _, h in ipairs(panel.sectionHeads or {}) do h.fs:SetText(L(h.en):upper()) end
+	if themeUI.previewButton then themeUI.previewButton:SetLabel(L("Point")) end
+	if dungeonUI.open then dungeonUI.open:SetLabel(L("Open the dungeon map")) end
+	if barUI.previewUpdate then barUI.previewUpdate() end
 	for i, row in ipairs(ROWS) do
 		local c = checks[i]
 		if row.build then
@@ -656,7 +766,7 @@ local function refresh()
 			c.label:SetTextColor(unpack(on and C.text or C.dim))
 			c.note:SetTextColor(unpack(on and C.muted or C.dim))
 		else
-		local fs = setLabel(c, L(row.label))
+		local fs = setLabel(c, L(row.label), 13)
 		if row.lang then
 			c:SetChecked(db.lang == "tr")
 			c:SetEnabled(QL.HasWoWTR())
@@ -779,7 +889,9 @@ local function refresh()
 	if panel.searchText and panel.searchText ~= "" and QL.RenderOptionsSearch then
 		QL.RenderOptionsSearch(panel.searchText)
 	else
-		showPage(db.optionsPage or "general")
+		local id = db.optionsPage
+		if not pages[id] then id = "general" end
+		showPage(id)
 	end
 end
 QL.RefreshOptions = refresh
@@ -827,7 +939,7 @@ local function buildRows(pageId, y)
 			elseif row.choice then
 				-- one radio per value under a label, then the note
 				local lbl = label(y)
-				lbl:SetPoint("TOPLEFT", x + 4, y)
+				place(lbl, x + 4, y)
 				y = y - 24
 				local list = { label = lbl }
 				for n, ch in ipairs(row.choice) do
@@ -846,11 +958,10 @@ local function buildRows(pageId, y)
 			elseif row.slider then
 				local sl = row.slider
 				local lbl = label(y)
-				lbl:SetPoint("TOPLEFT", x + 4, y)
+				place(lbl, x + 4, y)
 				local s = slider("QuestLineageOption" .. i, row.key, sl.min, sl.max, y - 22, lbl,
 					{ step = sl.step or 1, text = function(v) return L(sl.text):format(math.floor(v + 0.5)) end, ends = function(v) return tostring(v) end })
-				s:ClearAllPoints()
-				s:SetPoint("TOPLEFT", x + 10, y - 22)
+				place(s, x + 10, y - 22)
 				s.label = lbl
 				s.note = text(y - 56, row.note, 11, QL.Theme.C.muted, x + 4)
 				checks[i] = s
@@ -867,6 +978,15 @@ local function buildRows(pageId, y)
 				refresh()
 			end)
 			c.note = text(y - 24, row.note, 11, QL.Theme.C.muted, x + 42)
+			-- a setting that depends on another: a thin line on its left, from its switch to its note
+			if row.parent or row.parentOff then
+				local guide = root:CreateTexture(nil, "BORDER")
+				guide:SetTexture(QL.Theme.WHITE)
+				guide:SetWidth(2)
+				guide:SetPoint("TOPLEFT", c, "TOPLEFT", -12, -2)
+				guide:SetPoint("BOTTOMLEFT", c.note, "BOTTOMLEFT", -54, 0)
+				QL.Theme.Color(guide, QL.Theme.C.lineSoft)
+			end
 			checks[i] = c
 			if entryOf[c] then entryOf[c].en = row.label end
 			if entryOf[c.note] then entryOf[c.note].owner = entryOf[c] end
@@ -949,7 +1069,7 @@ local function buildArrowPage(y)
 	text(y, "Puts the arrow and the \"Where?\" bar back at the top of the screen.", 11, QL.Theme.C.muted, 20)
 	y = y - 24
 	local r = QL.Theme.Button(root, 170, 26)
-	r:SetPoint("TOPLEFT", 20, y)
+	place(r, 20, y)
 	r:SetScript("OnClick", function()
 		if QL.ResetArrowPosition then QL.ResetArrowPosition() end
 		if QL.ResetQuickBarPosition then QL.ResetQuickBarPosition() end
@@ -1032,8 +1152,9 @@ end
 buildLinePreview = function(y, x, i)
 	local T, C = QL.Theme, QL.Theme.C
 	local box = CreateFrame("Frame", "QuestLineageRouteLinePreview", root)
-	box:SetPoint("TOPLEFT", root, "TOPLEFT", x + 4, y - 4)
-	box:SetSize(CONTENT_W - x - 40, 60)
+	place(box, x + 4, y - 4)
+	box:SetPoint("RIGHT", root, "RIGHT", -24, 0)
+	box:SetHeight(60)
 	T.Fill(box, C.canvas)
 	T.Border(box, C.line)
 	box.caption = T.Text(box, 9, C.dim, nil, true)
@@ -1080,6 +1201,58 @@ buildLinePreview = function(y, x, i)
 end
 QL.DrawRouteLinePreview = function() if lineUI.box then pcall(drawLinePreview, lineUI.box) end end
 
+-- Appearance: a small QuestLineage card drawn with the theme, the font and the window size you pick
+-- (it changes as you click: the theme repaints every QuestLineage frame, this one too).
+local function buildThemePreview(y)
+	local T, C = QL.Theme, QL.Theme.C
+	local box = CreateFrame("Frame", "QuestLineageThemePreview", root)
+	place(box, 28, y - 2)
+	box:SetPoint("RIGHT", root, "RIGHT", -28, 0)
+	box:SetHeight(86)
+	T.Fill(box, C.bg)
+	T.Border(box, C.line)
+	local stripe = box:CreateTexture(nil, "ARTWORK")
+	stripe:SetTexture(T.WHITE)
+	stripe:SetPoint("TOPLEFT", 1, -1); stripe:SetPoint("TOPRIGHT", -1, -1)
+	stripe:SetHeight(3)
+	T.Gradient(stripe, "HORIZONTAL", C.accent, C.accent2)
+	local kicker = T.Text(box, 10, C.accent, nil, true)
+	kicker:SetPoint("TOPLEFT", 14, -14)
+	local title = T.Text(box, 15, C.text, nil, true)
+	title:SetPoint("TOPLEFT", kicker, "BOTTOMLEFT", 0, -3)
+	local sub = T.Text(box, 11, C.muted)
+	sub:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -4)
+	texts[#texts + 1] = { fs = kicker, en = "DO NOW", size = 10, bold = true }
+	texts[#texts + 1] = { fs = title, en = "The Gathering", size = 15, bold = true }
+	texts[#texts + 1] = { fs = sub, en = "Lv 5  ·  2/3 objectives  ·  450 XP", size = 11 }
+	local bar = T.Bar(box, 4)
+	bar:SetPoint("BOTTOMLEFT", 14, 12)
+	bar:SetPoint("BOTTOMRIGHT", box, "BOTTOMRIGHT", -124, 12)
+	bar:SetValue(0.66)
+	local b = T.Button(box, 96, 24)
+	b:SetPoint("BOTTOMRIGHT", -12, 8)
+	b:SetActive(true)
+	themeUI.preview, themeUI.previewButton = box, b
+	return y - 100
+end
+
+-- Dungeons: what finding your place does, and the dungeon map window.
+local function buildDungeonExtras(y)
+	local T, C = QL.Theme, QL.Theme.C
+	y = groupHeading(y - 4, "The dungeon map")
+	dungeonUI.note = text(y, "To find your place, QuestLineage has the game track a few flight masters for a moment and works it out from their distances; your tracked quest or pin comes back right after. Draw your routes on the Dungeons tab's map.", 11, C.muted, 20)
+	y = y - 42
+	local b = T.Button(root, 190, 26)
+	place(b, 20, y)
+	b:SetActive(true)
+	b:SetScript("OnClick", function()
+		if QL.ShowDungeonMapWindow then QL.ShowDungeonMapWindow() end
+	end)
+	dungeonUI.open = b
+	_G.QuestLineageDungeonMapButton = b
+	return y - 44
+end
+
 -- The gear page's buttons: open the gear window, put the auction panel back beside the auction house.
 
 local function buildGearExtras(y)
@@ -1087,7 +1260,7 @@ local function buildGearExtras(y)
 	gearUI.note = text(y, "The gear window lists every slot, the quest rewards and the last auction scan (also /ql gear). The \"For you\" panel can be dragged; this puts it back beside the auction house.", 11, QL.Theme.C.muted, 20)
 	y = y - 40
 	local open = QL.Theme.Button(root, 170, 26)
-	open:SetPoint("TOPLEFT", 20, y)
+	place(open, 20, y)
 	open:SetScript("OnClick", function()
 		if QL.ShowGearWindow then QL.ShowGearWindow() end
 	end)
@@ -1107,6 +1280,53 @@ end
 -- settings below it: side, shift, colour, size, counter. Positions as Plates.lua's placeBadge.
 local function buildBarExtras(y)
 	local T = QL.Theme
+	-- a sample of the bar: the icons picked below, at the size, opacity and direction set above
+	y = groupHeading(y, "Preview")
+	local box = CreateFrame("Frame", "QuestLineageBarPreview", root)
+	place(box, 20, y)
+	box:SetPoint("RIGHT", root, "RIGHT", -20, 0)
+	box:SetHeight(110)
+	T.Fill(box, T.C.canvas)
+	T.Border(box, T.C.line)
+	local barF = CreateFrame("Frame", nil, box)
+	barF.bg = T.Fill(barF, T.C.card)
+	T.Border(barF, T.C.line)
+	barF.icons = {}
+	barUI.preview = barF
+	barUI.previewUpdate = function()
+		local db = QL.DB()
+		local active = QL.QuickBarActive and QL.QuickBarActive() or {}
+		local list = {}
+		for _, svc in ipairs(QL.SERVICES or {}) do if active[svc.key] then list[#list + 1] = svc end end
+		local vertical = db.quickBarVertical == true
+		local scale = (tonumber(db.quickBarScale) or 100) / 100
+		local alpha = (tonumber(db.quickBarAlpha) or 100) / 100
+		local size, gap = 24, 4
+		local n = math.min(#list, vertical and 3 or 12)
+		for i, svc in ipairs(list) do
+			local ic = barF.icons[i]
+			if not ic then
+				ic = barF:CreateTexture(nil, "ARTWORK")
+				ic:SetSize(size, size)
+				barF.icons[i] = ic
+			end
+			ic:SetTexture("Interface\\AddOns\\QuestLineage\\Media\\svc_" .. (svc.icon or "more"))
+			ic:ClearAllPoints()
+			if vertical then ic:SetPoint("TOP", barF, "TOP", 0, -6 - (i - 1) * (size + gap))
+			else ic:SetPoint("LEFT", barF, "LEFT", 6 + (i - 1) * (size + gap), 0) end
+			ic:SetShown(i <= n)
+		end
+		for i = #list + 1, #barF.icons do barF.icons[i]:Hide() end
+		local len = 12 + math.max(1, n) * (size + gap) - gap
+		if vertical then barF:SetSize(size + 12, len) else barF:SetSize(len, size + 12) end
+		barF:SetScale(scale)
+		barF.bg:SetAlpha(alpha)
+		barF:ClearAllPoints()
+		barF:SetPoint("CENTER", box, "CENTER", 0, 0)
+		box:SetAlpha(db.quickBar ~= false and 1 or 0.4)
+	end
+	barUI.previewUpdate()
+	y = y - 122
 	y = groupHeading(y, "Icons on the bar")
 	text(y, "Pick up to 12 icons. They keep this order; the \"...\" button always shows every category.", 11, T.C.muted, 20)
 	y = y - 34
@@ -1122,7 +1342,7 @@ local function buildBarExtras(y)
 	text(y, "Puts the bar back at the top of the screen.", 11, T.C.muted, 20)
 	y = y - 24
 	local r = T.Button(root, 170, 26)
-	r:SetPoint("TOPLEFT", 20, y)
+	place(r, 20, y)
 	r:SetScript("OnClick", function() if QL.ResetQuickBarPosition then QL.ResetQuickBarPosition() end end)
 	barUI.reset = r
 	_G.QuestLineageBarReset = r
@@ -1133,8 +1353,9 @@ local function buildPlatePreview(y)
 	local T, C = QL.Theme, QL.Theme.C
 	y = groupHeading(y, "Preview")
 	local box = CreateFrame("Frame", nil, root)
-	box:SetSize(CONTENT_W - 40, 100)
-	box:SetPoint("TOPLEFT", 20, y)
+	place(box, 20, y)
+	box:SetPoint("RIGHT", root, "RIGHT", -20, 0)
+	box:SetHeight(100)
 	T.Fill(box, C.canvas)
 	T.Border(box, C.line)
 	local samples = {}
@@ -1244,16 +1465,16 @@ end
 
 -- each page's icon in the menu (white textures, tinted like the label)
 local PAGE_ICONS = {
-	general = "svc_general", tracking = "nav_quests", maps = "nav_zones", route = "nav_chains",
-	arrow = "arrow", gather = "gather_ore", trainer = "nav_class", gear = "svc_armor",
-	where = "nav_search", plates = "quest_mark",
+	general = "svc_general", appearance = "gear", tracking = "nav_quests", npc = "quest_mark", nearby = "nav_search",
+	maps = "nav_zones", route = "nav_chains", arrow = "arrow", where = "svc_more", dungeons = "nav_dungeons",
+	gather = "gather_ore", trainer = "nav_class", gear = "svc_armor", plates = "quest_mark",
 }
 
-local function navButton(i, def)
+local function navButton(i, def, y)
 	local T, C = QL.Theme, QL.Theme.C
 	local b = CreateFrame("Button", "QuestLineageOptionsPage" .. i, panel)
-	b:SetSize(NAV_W - 16, 30)
-	b:SetPoint("TOPLEFT", 8, -100 - (i - 1) * 34)
+	b:SetSize(NAV_W - 16, 26)
+	b:SetPoint("TOPLEFT", 8, y)
 	b.bg = T.Fill(b, { 0, 0, 0, 0 })
 	b.bar = b:CreateTexture(nil, "OVERLAY")
 	b.bar:SetTexture(T.WHITE)
@@ -1283,12 +1504,30 @@ end
 -- our own, dragged anywhere (optionsPoint), Escape closes it. The game's options only keep a small
 -- page with a button that opens it (and opening that page opens the window by itself).
 local win
-local WIN_W, WIN_H = NAV_W + CONTENT_W + 34, 600
+local WIN_W, WIN_H = NAV_W + CONTENT_W + 34, 660
+local MIN_W, MIN_H = 760, 640
+
+-- the pages follow the window's width: wider pages wrap their texts less; then the shown page is
+-- laid out again
+local function resizeContent()
+	if not (win and panel and panel.scroll) then return end
+	CONTENT_W = math.max(400, (win:GetWidth() or WIN_W) - NAV_W - 34)
+	panel.scroll.child:SetWidth(CONTENT_W)
+	for _, page in pairs(pages) do page:SetWidth(CONTENT_W) end
+	local id = panel.shownPage
+	if id and pages[id] and pages[id]:IsShown() then
+		relayout(pages[id])
+		panel.scroll:SetContentHeight(pages[id].contentHeight or 400)
+	end
+end
 
 local function buildWindow()
 	local T, C = QL.Theme, QL.Theme.C
 	win = CreateFrame("Frame", "QuestLineageSettings", UIParent)
-	win:SetSize(WIN_W, WIN_H)
+	local size = QL.DB().optionsSize
+	local w = type(size) == "table" and tonumber(size[1]) or WIN_W
+	local h = type(size) == "table" and tonumber(size[2]) or WIN_H
+	win:SetSize(math.max(MIN_W, w), math.max(MIN_H, h))
 	local pt = QL.DB().optionsPoint
 	if type(pt) == "table" and tonumber(pt[1]) and tonumber(pt[2]) then
 		win:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", pt[1], pt[2])
@@ -1319,6 +1558,36 @@ local function buildWindow()
 	stripe:SetPoint("TOPLEFT", 1, -1); stripe:SetPoint("TOPRIGHT", -1, -1)
 	stripe:SetHeight(3)
 	T.Gradient(stripe, "HORIZONTAL", C.accent, C.accent2)
+	-- sized from the corner (optionsSize); the pages follow
+	if win.SetResizable then win:SetResizable(true) end
+	local sw = UIParent and UIParent.GetWidth and UIParent:GetWidth() or 1600
+	local sh = UIParent and UIParent.GetHeight and UIParent:GetHeight() or 1000
+	if win.SetResizeBounds then pcall(win.SetResizeBounds, win, MIN_W, MIN_H, math.max(MIN_W, sw), math.max(MIN_H, sh))
+	elseif win.SetMinResize then pcall(win.SetMinResize, win, MIN_W, MIN_H) end
+	local grip = CreateFrame("Button", "QuestLineageSettingsGrip", win)
+	grip:SetSize(16, 16)
+	grip:SetPoint("BOTTOMRIGHT", -2, 2)
+	grip:SetFrameLevel((win:GetFrameLevel() or 1) + 40)
+	for k = 1, 3 do
+		local l = grip:CreateTexture(nil, "OVERLAY")
+		l:SetTexture(T.WHITE)
+		l:SetSize(2 + k * 4, 2)
+		l:SetPoint("BOTTOMRIGHT", -2, 2 + (k - 1) * 4)
+		T.Color(l, { C.accent[1], C.accent[2], C.accent[3], 0.5 })
+	end
+	grip:SetScript("OnMouseDown", function() if win.StartSizing then win:StartSizing("BOTTOMRIGHT") end end)
+	grip:SetScript("OnMouseUp", function()
+		win:StopMovingOrSizing()
+		QL.DB().optionsSize = { win:GetWidth(), win:GetHeight() }
+		local left, top = win:GetLeft(), win:GetTop()
+		if left and top then
+			QL.DB().optionsPoint = { left, top }
+			win:ClearAllPoints()
+			win:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
+		end
+		resizeContent()
+	end)
+	win:SetScript("OnSizeChanged", function() resizeContent() end)
 	win:Hide()
 	if T.RewriteOnFirstShow then T.RewriteOnFirstShow(win) end
 	if UISpecialFrames then table.insert(UISpecialFrames, "QuestLineageSettings") end
@@ -1582,7 +1851,20 @@ local function build()
 	panel.title:SetPoint("LEFT", logo, "RIGHT", 8, 5)
 	panel.version = T.Text(nav, 10, C.dim)
 	panel.version:SetPoint("TOPLEFT", panel.title, "BOTTOMLEFT", 0, -2)
-	for i, def in ipairs(PAGES) do navButton(i, def) end
+	-- the menu: section headings, a button per page under them
+	panel.sectionHeads = {}
+	local ny = -98
+	for i, def in ipairs(PAGES) do
+		if def.section then
+			if i > 1 then ny = ny - 6 end
+			local h = T.Text(nav, 9, C.dim, nil, true)
+			h:SetPoint("TOPLEFT", 14, ny - 4)
+			panel.sectionHeads[#panel.sectionHeads + 1] = { fs = h, en = def.section }
+			ny = ny - 18
+		end
+		navButton(i, def, ny)
+		ny = ny - 28
+	end
 	if QL.Brand then
 		panel.brand = QL.Brand.Badge(nav)
 		panel.brand:SetPoint("BOTTOMLEFT", 12, 12)
@@ -1600,23 +1882,34 @@ local function build()
 		page:SetHeight(1)
 		root = page
 		buildingPage, buildingGroup = def.id, nil
-		text(-14, def.title, 16, C.text, 16, true)
-		text(-36, def.hint, 11, C.muted, 16)
-		local y = -66
+		page.id = def.id
+		text(-14, def.title, 17, C.text, 16, true)
+		text(-38, def.hint, 11, C.muted, 16)
+		local y = -62
+		if def.info then
+			text(y, def.info, 11, C.dim, 16)
+			y = y - 22
+		end
 		if def.id == "arrow" then
 			y = buildArrowPage(y)
 		elseif def.id == "plates" then
 			y = buildPlatePage(y)
 		else
+			if def.id == "appearance" then
+				y = buildThemeBlock(y)
+				y = buildThemePreview(y)
+				y = buildFontBlock(y)
+			end
 			y = buildRows(def.id, y)
+			if def.id == "appearance" then y = buildUnitBlock(y) end
+			if def.id == "dungeons" then y = buildDungeonExtras(y) end
 			if def.id == "general" then
-				y = buildUnitBlock(y); y = buildThemeBlock(y)
 				-- the tour (Tour.lua): start it again
 				y = groupHeading(y - 4, "Tour")
 				tourUI.note = text(y, "A short walk through QuestLineage: a few choices, then every window explained beside it.", 11, QL.Theme.C.muted, 20)
 				y = y - 36
 				local tb = QL.Theme.Button(root, 170, 26)
-				tb:SetPoint("TOPLEFT", 20, y)
+				place(tb, 20, y)
 				tb:SetActive(true)
 				tb:SetScript("OnClick", function()
 					local w = rawget(_G, "QuestLineageSettings")
@@ -1631,7 +1924,8 @@ local function build()
 			if def.id == "gear" then y = buildGearExtras(y) end
 		end
 		endCard(y)
-		page.contentHeight = -y + 20
+		page.baseHeight = -y + 20
+		page.contentHeight = page.baseHeight
 		page:SetHeight(page.contentHeight)
 		page:Hide()
 		pages[def.id] = page

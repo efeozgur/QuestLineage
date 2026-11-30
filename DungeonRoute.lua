@@ -1129,7 +1129,10 @@ local function build()
 	else
 		f:SetPoint("RIGHT", UIParent, "RIGHT", -60, 40)
 	end
-	f:SetFrameStrata("MEDIUM")
+	-- above the current quest window (MEDIUM): on the same strata their frame levels interleaved and
+	-- the map's parts showed through it; a click brings it to the front among HIGH windows
+	f:SetFrameStrata("HIGH")
+	if f.SetToplevel then f:SetToplevel(true) end
 	f:EnableMouse(true)
 	f:SetMovable(true)
 	if f.SetResizable then f:SetResizable(true) end

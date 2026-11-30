@@ -1374,12 +1374,41 @@ QuestLineageArrowGlow.checked = true
 QuestLineageArrowGlow.scripts.OnClick(QuestLineageArrowGlow)
 Eq(arrow.glow.shown, true, "glow on")
 -- the menu: one page at a time, remembered
-QuestLineageOptionsPage2.scripts.OnClick(QuestLineageOptionsPage2)
-Eq(QL.DB().optionsPage, "tracking", "Quest tracking page chosen")
+QuestLineageOptionsPage4.scripts.OnClick(QuestLineageOptionsPage4)
+Eq(QL.DB().optionsPage, "npc", "the At the NPC page chosen")
 Eq(QuestLineageOption7:GetParent().shown, true, "its page shows (the quest card setting)")
 Eq(QuestLineageOption1:GetParent().shown, false, "the General page is hidden")
-Eq(QuestLineageOptionsPage2.active, true, "its menu entry is lit")
+Eq(QuestLineageOptionsPage4.active, true, "its menu entry is lit")
 Eq(QuestLineageOption7.note.text, "QuestLineage's own window for quests: the NPC's quest list, offers with Accept and Decline, hand-ins with rewards.", "every setting says what it does")
+-- a description that wraps to more lines than planned pushes the next setting down (no overlap)
+do
+	local y8 = QuestLineageOption8.point[5]
+	local note = QuestLineageOption7.note
+	note.GetStringHeight = function() return 60 end
+	QL.RefreshOptions()
+	local y8b = QuestLineageOption8.point[5]
+	Check(y8b < y8 - 20, "the next setting moved below the long note: " .. tostring(y8) .. " -> " .. tostring(y8b))
+	local noteTop = note.point[5]
+	Check(noteTop - 60 >= y8b, "the note ends above the next setting")
+	note.GetStringHeight = nil
+	QL.RefreshOptions()
+	Eq(QuestLineageOption8.point[5], y8, "back in place when it fits again")
+end
+-- the menu's section headings, and the moved settings on their new pages
+do
+local panelObj = QuestLineageOptionsPanel
+Check(panelObj.sectionHeads and #panelObj.sectionHeads == 5, "five section headings in the menu")
+Eq(panelObj.sectionHeads[3].fs.text, "MAPS AND ROUTES", "a heading in capitals")
+QL.OpenOptions("dungeons")
+Eq(QL.DB().optionsPage, "dungeons", "the Dungeons page")
+Check(QuestLineageDungeonMapButton and QuestLineageDungeonMapButton:GetParent().shown, "its button to open the dungeon map")
+QL.OpenOptions("appearance")
+Check(QuestLineageFont1 and QuestLineageFont1:GetParent().shown, "the font choice on the Appearance page")
+Check(QuestLineageThemePreview and QuestLineageThemePreview:GetParent().shown, "a theme preview on it")
+QL.OpenOptions("where")
+Check(QuestLineageBarPreview and QuestLineageBarPreview:GetParent().shown, "a bar preview on the Where? page")
+QL.OpenOptions("npc")
+end
 -- a setting that depends on another is dimmed while that one is off
 QL.Set("questCard", false)
 Eq(QuestLineageOption8.enabled, false, "hiding the game's window needs the card")
@@ -1393,7 +1422,7 @@ Eq(QuestLineagePlateCount.enabled, false, "plate options dim when off")
 QL.Set("nameplates", true)
 -- Turkish labels
 QL.Set("lang", "tr")
-Eq(QuestLineageOptionsPage2.label.text, "Görev takibi", "menu in Turkish")
+Eq(QuestLineageOptionsPage3.label.text, "Görev penceresi", "menu in Turkish")
 Eq(QuestLineageOption7.note.text, "QuestLineage'ın görev penceresi: NPC'nin görev listesi, Kabul et / Reddet ile görev alma, ödüllerle görev teslimi.", "descriptions in Turkish")
 QL.Set("lang", "en")
 QuestLineageOptionsPage1.scripts.OnClick(QuestLineageOptionsPage1)

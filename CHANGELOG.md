@@ -44,6 +44,12 @@
   and the boss list from the game's encounters, in its order; a killed boss moves your route past its
   point even without a position. Your dot also follows you while you walk (measured about once a
   second, gliding between measurements); "Also while I walk" turns that off if the game stutters.
+- **A tidier settings window.** Descriptions never run over the next setting any more: every page is
+  laid out by measuring its texts (also in Turkish and after a language switch). The window is wider
+  and can be sized from its corner; the menu is grouped under headings (General, Quests, Maps and
+  routes, Dungeons, Tools) with new pages: Appearance (theme with a live sample, font, window sizes,
+  length unit), At the NPC, Nearby quests and Dungeons. The "Where?" bar page shows a sample of the
+  bar; dependent settings have a guide line.
 - **Zoom on dungeon maps.** Mouse wheel zooms at the cursor (up to 6x), dragging moves the map,
   buttons in the corner zoom in, out and back to the whole floor, and "Follow" keeps your dot in the
   middle while zoomed (a drag leaves the map where you put it for a few seconds). The dungeon map
