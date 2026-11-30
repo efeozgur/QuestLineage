@@ -120,6 +120,7 @@ end
 local function hideGameFrame()
 	local f = hostFrame()
 	if not f then return end
+	if QL.Trace then QL.Trace("quest card hides " .. tostring(f.GetName and f:GetName())) end
 	if hidden and hidden.frame ~= f then restoreGameFrame() end
 	if not hidden then
 		local points = {}
@@ -466,11 +467,13 @@ function QL.CardPrimary()
 	local mode = card.mode
 	if mode == "detail" then
 		card.answered = true
+		if QL.Trace then QL.Trace("quest card AcceptQuest") end
 		call(rawget(_G, "AcceptQuest"))
 		QL.HideQuestCard()
 	elseif mode == "progress" then
 		if not completable() then return end
 		card.answered = true
+		if QL.Trace then QL.Trace("quest card CompleteQuest") end
 		call(rawget(_G, "CompleteQuest")) -- the reward screen follows (QUEST_COMPLETE)
 	elseif mode == "complete" then
 		local n = choiceCount()
@@ -480,6 +483,7 @@ function QL.CardPrimary()
 			return
 		end
 		card.answered = true
+		if QL.Trace then QL.Trace("quest card GetQuestReward") end
 		call(rawget(_G, "GetQuestReward"), pick)
 		QL.HideQuestCard()
 	end

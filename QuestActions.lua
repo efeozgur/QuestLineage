@@ -534,6 +534,7 @@ function QL.RefreshActionFaces()
 end
 
 function QL.RefreshQuestActions()
+	if QL.Trace then QL.Trace("quest action buttons refreshed") end
 	if inCombat() then pending = true; return end
 	pending = false
 	local ok, err = pcall(layout)

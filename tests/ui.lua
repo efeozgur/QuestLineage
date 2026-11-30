@@ -118,6 +118,8 @@ function strsplit(sep, s)
 end
 function hooksecurefunc() end
 function UnitLevel() return 5 end
+-- the clock (ForeverDungeonRoutes' locator reads it in its frame loop)
+GetTime = GetTime or function() return os.clock() end
 function UnitFactionGroup() return "Horde" end
 function UnitRace() return "Human", "Human", 1 end
 function UnitClass() return "Warrior", "WARRIOR", 1 end
@@ -147,7 +149,7 @@ Settings = { RegisterCanvasLayoutCategory = function() return { GetID = function
 -- Load ------------------------------------------------------------------------------
 QuestLineageDB = nil
 local QL = {}
-for _, file in ipairs({ "Core.lua", "Locale.lua", "Data.lua", "Zone.lua", "State.lua", "Chain.lua", "Details.lua", "Nav.lua", "Theme.lua", "Brand.lua", "Tree.lua", "Inspector.lua", "ZoneMap.lua", "Window.lua", "Adventure.lua", "Arrow.lua", "Route.lua", "Plan.lua", "MapRoute.lua", "Services.lua", "Travel.lua", "QuickBar.lua", "Toast.lua", "Current.lua", "ZoneProgress.lua", "QuestActions.lua", "Plates.lua", "QuestAreas.lua", "Corpse.lua", "Paths.lua", "DungeonMap.lua", "DungeonRoute.lua", "Nearby.lua", "Trainer.lua", "Gather.lua", "Gear.lua", "Auction.lua", "QuestCard.lua", "MinimapButton.lua", "Hooks.lua", "Items.lua", "Options.lua", "Tour.lua" }) do
+for _, file in ipairs({ "Core.lua", "Locale.lua", "Data.lua", "Zone.lua", "State.lua", "Chain.lua", "Details.lua", "Nav.lua", "Theme.lua", "Brand.lua", "Tree.lua", "Inspector.lua", "ZoneMap.lua", "Window.lua", "Adventure.lua", "Arrow.lua", "Route.lua", "Plan.lua", "MapRoute.lua", "Services.lua", "Travel.lua", "QuickBar.lua", "Toast.lua", "Current.lua", "ZoneProgress.lua", "QuestActions.lua", "Plates.lua", "QuestAreas.lua", "Corpse.lua", "Paths.lua", "FDRDungeons.lua", "FDRFloors.lua", "FDREncounters.lua", "FDRTaxiNodes.lua", "DungeonLocator.lua", "DungeonMap.lua", "DungeonRoute.lua", "Nearby.lua", "Trainer.lua", "Gather.lua", "Gear.lua", "Auction.lua", "QuestCard.lua", "MinimapButton.lua", "Hooks.lua", "Items.lua", "Options.lua", "Tour.lua" }) do
 	assert(loadfile(file))("QuestLineage", QL)
 end
 for _, fn in ipairs(QL.events.PLAYER_LOGIN) do fn("PLAYER_LOGIN") end
@@ -550,15 +552,30 @@ do
 	Eq(zm.frame.shown, true, "the dungeon's map shows in the middle")
 	Eq(zm.kicker.text, "Dungeon map", "headed as a dungeon map")
 	Eq(zm.title.text, "The Deadmines", "its name")
-	Eq(zm.sub.text, "Floor 1 of 2", "the first floor")
+	Eq(zm.sub.text, "Floor 1 of 2  ·  Deadmines", "the first floor, named by the game's tables")
 	Eq(f.canvasScroll.shown, false, "no tree behind it")
 	local floorBtn
 	for _, b in ipairs(zm.mapButtons or {}) do if b.shown and b.floor == 2 then floorBtn = b end end
 	Check(floorBtn, "a button for floor 2")
 	floorBtn.scripts.OnClick(floorBtn)
-	Eq(zm.sub.text, "Floor 2 of 2", "floor 2 shown")
+	Eq(zm.sub.text, "Floor 2 of 2  ·  Ironclad Cove", "floor 2 shown")
 	Eq(zm.uiMap, 292, "on its map")
 	Eq(dp.mapBtn.shown, true, "a Map button on the dungeon's page")
+	-- zoom: buttons in the corner, the canvas grows, the whole floor again
+	Check(zm.zoomBar and zm.zoomBar.shown, "zoom buttons on a dungeon map")
+	zm.zoomBar.zin.scripts.OnClick(zm.zoomBar.zin)
+	Eq(zm.dungeonView.zoom, 1.5, "zoomed in")
+	Check(math.abs(zm.cw - zm.w * 1.5) < 1e-6, "the canvas is larger than the box")
+	zm:SetZoom(9)
+	Eq(zm.dungeonView.zoom, 6, "at most 6x")
+	Check(zm.dungeonView.panX >= 0 and zm.dungeonView.panX <= zm.cw - zm.w, "kept inside the map")
+	zm.zoomBar.follow.scripts.OnClick(zm.zoomBar.follow)
+	Eq(zm.dungeonView.follow, false, "follow off")
+	zm.zoomBar.follow.scripts.OnClick(zm.zoomBar.follow)
+	Eq(zm.dungeonView.follow, true, "and on")
+	zm.zoomBar.reset.scripts.OnClick(zm.zoomBar.reset)
+	Eq(zm.dungeonView.zoom, 1, "the whole floor")
+	Eq(zm.cw, zm.w, "canvas back to the box")
 	-- your own route on it: the bar, editing by clicks, the badges, the window for playing
 	local bar = zm.routeBar
 	Check(bar and bar.shown, "the route bar under the map")
@@ -581,17 +598,47 @@ do
 	local picker = QL.bossPicker
 	Check(picker and picker.shown, "the boss list opens")
 	Eq(picker.rows[1].title.text, "No boss", "first: no boss")
-	Eq(picker.rows[2].title.text, "Pirate Captain", "then the dungeon's creatures")
+	Eq(picker.rows[2].title.text, "Rhahk'Zor", "then the game's bosses, in its order (ForeverDungeonRoutes' table)")
+	local pirate
+	for _, r in ipairs(picker.rows) do if r.shown and r.title.text == "Pirate Captain" then pirate = r end end
+	Check(pirate, "then the dungeon's other creatures")
+	-- a game boss: its encounter is kept, its kill moves the route on
 	picker.rows[2].scripts.OnClick(picker.rows[2])
 	Eq(picker.shown, false, "closed after the pick")
-	Eq(QL.DRoutePoints(1581)[1][4], 103, "linked to point 1")
-	Eq(zm.dungeonDrawn.bosses, 1, "one boss face on the map")
+	local enc = QL.DRoutePoints(1581)[1][5]
+	Check(type(enc) == "number", "the encounter linked to point 1")
+	Eq(zm.dungeonDrawn.bosses, 1, "one boss on the map")
 	badge = zm.droute.badges[1]
-	Eq(badge.name.text, "Pirate Captain", "its name under it")
-	Eq(badge.face.shown, true, "its face shown")
+	Eq(badge.name.text, "Rhahk'Zor", "its name under it")
+	Eq(badge.face.skull.shown, true, "the skull where the database has no creature for its face")
 	Eq(badge.chip.text.text, "1", "its number in the corner")
 	badge.scripts.OnEnter(badge)
 	badge.scripts.OnLeave(badge)
+	-- a creature of the database: its face
+	badge.scripts.OnClick(badge, "LeftButton")
+	for _, r in ipairs(picker.rows) do if r.shown and r.title.text == "Pirate Captain" then pirate = r end end
+	pirate.scripts.OnClick(pirate)
+	Eq(QL.DRoutePoints(1581)[1][4], 103, "the creature linked to point 1")
+	badge = zm.droute.badges[1]
+	Eq(badge.name.text, "Pirate Captain", "its name")
+	-- back to the game's boss for the kill below
+	badge.scripts.OnClick(badge, "LeftButton")
+	picker.rows[2].scripts.OnClick(picker.rows[2])
+	-- a boss learned from your kills shows by itself; while editing, a click puts a route point there
+	QL.DungeonBossSpots(1581)[2742] = { 2, 0.5, 0.5, 3 }
+	QL.RenderWindow(false)
+	Eq(zm.dungeonDrawn.learned, 1, "Sneed's learned place on the map")
+	local pin = zm.droute.bossPins[1]
+	Eq(pin.name.text, "Sneed", "with its name")
+	pin.scripts.OnEnter(pin)
+	pin.scripts.OnLeave(pin)
+	local before = #QL.DRoutePoints(1581)
+	pin.scripts.OnClick(pin)
+	Eq(#QL.DRoutePoints(1581), before + 1, "a click while editing adds a point there")
+	Eq(QL.DRoutePoints(1581)[before + 1][5], 2742, "with that boss")
+	Eq(zm.dungeonDrawn.learned, 0, "the pin gives way to the route point")
+	QL.DRouteRemove(1581, before + 1)
+	QL.DungeonBossSpots(1581)[2742] = nil
 	-- back to floor 1: the route's points are on floor 2, so none drawn here
 	for _, b in ipairs(zm.mapButtons) do if b.shown and b.floor == 1 then b.scripts.OnClick(b) end end
 	Eq(zm.dungeonDrawn.badges, 0, "no points on floor 1")
@@ -603,6 +650,13 @@ do
 	Check(dmw and dmw.shown, "the dungeon map window opens")
 	Eq(dmw.title.text, "The Deadmines  ·  Route 1", "its dungeon and route")
 	Eq(dmw.step.text, "Point 1/2", "the next point")
+	-- bigger in one click, and back
+	local w0 = dmw:GetWidth()
+	dmw.sizeBtn.scripts.OnClick(dmw.sizeBtn)
+	Check(dmw.bigFrom ~= nil, "made bigger")
+	Eq(dmw.sizeBtn.label.text, "Smaller", "the button says Smaller")
+	dmw.sizeBtn.scripts.OnClick(dmw.sizeBtn)
+	Eq(dmw:GetWidth(), w0, "back to its size")
 	dmw.fwd.scripts.OnClick(dmw.fwd)
 	Eq(dmw.step.text, "Point 2/2", "› moves it on")
 	Check(dmw.note.text:find("not in this dungeon", 1, true), "outside the dungeon, said so: " .. dmw.note.text)

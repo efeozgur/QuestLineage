@@ -56,7 +56,7 @@ local progress = {}   -- [area] = index of the next point, this session
 
 local function copyPoints(points)
 	local out = {}
-	for i, p in ipairs(points or {}) do out[i] = { p[1], p[2], p[3], p[4] } end
+	for i, p in ipairs(points or {}) do out[i] = { p[1], p[2], p[3], p[4], p[5] } end
 	return out
 end
 
@@ -191,20 +191,89 @@ function QL.DRouteMove(area, i, floor, x, y)
 	local r, name = activeRoute(area)
 	if not r.points[i] then return false end
 	remember(area, r, name)
-	r.points[i] = { floor or r.points[i][1], clamp(x), clamp(y), r.points[i][4] }
+	r.points[i] = { floor or r.points[i][1], clamp(x), clamp(y), r.points[i][4], r.points[i][5] }
 	changed(area)
 	return true
 end
 
--- link a boss (a creature id) to a point of the active route, or unlink it (npc nil)
-function QL.DRouteSetBoss(area, i, npc)
+-- link a boss to a point of the active route: a creature id (its face) and/or the game's encounter id
+-- (its kill moves the route on); both nil unlink it
+function QL.DRouteSetBoss(area, i, npc, encounter)
 	local r, name = activeRoute(area)
 	local p = r.points[i]
 	if not p then return false end
 	remember(area, r, name)
 	p[4] = tonumber(npc)
+	p[5] = tonumber(encounter)
 	changed(area)
 	return true
+end
+
+-- The game's boss list of a dungeon (ForeverDungeonRoutes' copy of the DungeonEncounter table,
+-- FDREncounters.lua), in the game's order; each with the creature of the same name when the database
+-- knows one (for its face).
+--   QL.DungeonEncounters(area) -> { {id, ids, name, npc}, ... }
+local encounterCache = {}
+function QL.DungeonEncounters(area)
+	if encounterCache[area] then return encounterCache[area] end
+	local d = QL.FDRDungeon and QL.FDRDungeon(area)
+	local list = d and QL.FDR and QL.FDR.Encounters and QL.FDR.Encounters[d.instanceID]
+	local byName = {}
+	for _, c in ipairs(QL.DungeonCreatures(area)) do byName[c.name:lower()] = c.npc end
+	local out = {}
+	for _, e in ipairs(type(list) == "table" and list or {}) do
+		if type(e.ids) == "table" and e.ids[1] and type(e.name) == "string" then
+			out[#out + 1] = { id = e.ids[1], ids = e.ids, name = e.name, npc = byName[e.name:lower()] }
+		end
+	end
+	if QL.index then encounterCache[area] = out end
+	return out
+end
+
+-- a point's boss name: the creature's, else the encounter's
+function QL.DRouteBossName(area, p)
+	if not p then return nil end
+	if p[4] then
+		local n = QL.N(p[4], "name")
+		if type(n) == "string" then return n end
+	end
+	if p[5] then
+		for _, e in ipairs(QL.DungeonEncounters(area)) do
+			for _, id in ipairs(e.ids) do if id == p[5] then return e.name end end
+		end
+	end
+	return nil
+end
+
+-- A boss died (ENCOUNTER_END with success, or a linked creature's death): the first point not yet passed
+-- that holds it is reached, the route moves on past it. Returns the point's index or nil.
+--   what = { encounter = id, npc = id, name = text }
+function QL.DungeonBossKilled(area, what)
+	local points = QL.DRoutePoints(area)
+	local groups = {}
+	for _, e in ipairs(QL.DungeonEncounters(area)) do
+		for _, id in ipairs(e.ids) do groups[id] = e end
+	end
+	local killedGroup = what.encounter and groups[what.encounter]
+	local name = what.name and what.name:lower()
+	for j, p in ipairs(points) do
+		local hit = false
+		if p[5] and killedGroup and groups[p[5]] == killedGroup then hit = true end
+		if p[4] and what.npc and p[4] == what.npc then hit = true end
+		if not hit and name and (p[4] or p[5]) then
+			local pn = QL.DRouteBossName(area, p)
+			hit = pn ~= nil and pn:lower() == name
+		end
+		if hit then
+			if QL.DRouteProgress(area) <= j then
+				progress[area] = math.min(#points, j + 1)
+				if j == #points then progress[area] = #points end
+				changed(area)
+			end
+			return j
+		end
+	end
+	return nil
 end
 
 function QL.DRouteRemove(area, i)
@@ -291,15 +360,96 @@ function QL.DRouteNext(area, floor, x, y)
 	return i
 end
 
+-- Bosses learned from your kills ----------------------------------------------------------------------
+-- No database has boss places inside dungeons, but the game says which boss died (ENCOUNTER_END) and
+-- the locator says where you stand: the first measured place within LEARN_WAIT seconds after a kill
+-- (you stand at the corpse to loot) becomes that boss's spot; without one, the last place measured
+-- before the pull (ENCOUNTER_START). Kept account wide, averaged over kills that agree.
+--   QuestLineageDB.dungeonBossSpots[area][encounterID] = { floor, x, y, n }
+--   QL.DungeonBossSpots(area) -> that table     QL.LearnBossSpot(area, encounter, floor, x, y)
+--   QL.DungeonBossesKilled(area) -> { [encounterID] = true } this entry
+--   QL.DungeonLearnTick(area)   (the map window's refresh: takes the place after a kill)
+local LEARN_WAIT = 45
+local AGREE = 0.08 -- map units: a new kill farther than this from a spot known twice is not averaged in
+local killed = {}       -- [area] = { [encounter] = true } since entering
+local pendingKill       -- { area, encounter, t, before = { floor, x, y } }
+local pullSpot = {}     -- [encounter] = { floor, x, y } at ENCOUNTER_START
+
+local function nowTime() return GetTime and GetTime() or 0 end
+
+function QL.DungeonBossSpots(area)
+	local db = QL.DB()
+	if type(db.dungeonBossSpots) ~= "table" then db.dungeonBossSpots = {} end
+	local t = db.dungeonBossSpots[area]
+	if type(t) ~= "table" then t = {}; db.dungeonBossSpots[area] = t end
+	return t
+end
+
+function QL.LearnBossSpot(area, encounter, floor, x, y)
+	if not (area and encounter and floor and x and y) then return false end
+	local spots = QL.DungeonBossSpots(area)
+	local s = spots[encounter]
+	if s and s[1] == floor then
+		local d = math.sqrt((s[2] - x) ^ 2 + (s[3] - y) ^ 2)
+		if d > AGREE and (s[4] or 1) >= 2 then return false end
+		local n = s[4] or 1
+		s[2], s[3], s[4] = (s[2] * n + x) / (n + 1), (s[3] * n + y) / (n + 1), n + 1
+	else
+		spots[encounter] = { floor, x, y, 1 }
+	end
+	changed(area)
+	return true
+end
+
+function QL.DungeonBossesKilled(area)
+	killed[area] = killed[area] or {}
+	return killed[area]
+end
+
+local function spotNow(area, allowHeld)
+	if not QL.DungeonPlayerSpot then return nil end
+	local floor, x, y, held = QL.DungeonPlayerSpot(area)
+	if floor and (allowHeld or not held) then return { floor, x, y } end
+	return nil
+end
+
+function QL.DungeonEncounterStart(area, encounter)
+	if area and encounter then pullSpot[encounter] = spotNow(area, true) end
+end
+
+function QL.DungeonEncounterKilled(area, encounter)
+	if not (area and encounter) then return end
+	QL.DungeonBossesKilled(area)[encounter] = true
+	pendingKill = { area = area, encounter = encounter, t = nowTime(), before = pullSpot[encounter] }
+	QL.DungeonLearnTick(area)
+	changed(area)
+end
+
+function QL.DungeonLearnTick(area)
+	local p = pendingKill
+	if not p or p.area ~= area then return end
+	local s = spotNow(area, false)
+	if s then
+		pendingKill = nil
+		QL.LearnBossSpot(area, p.encounter, s[1], s[2], s[3])
+	elseif nowTime() - p.t > LEARN_WAIT then
+		pendingKill = nil
+		if p.before then QL.LearnBossSpot(area, p.encounter, p.before[1], p.before[2], p.before[3]) end
+	end
+end
+
 function QL.ResetDungeonRouteSession()
-	undo, progress = {}, {}
+	undo, progress, killed, pendingKill, pullSpot = {}, {}, {}, nil, {}
 end
 
 -- The dungeon you are in (inside an instance only): the instance's name, else the map's area.
 function QL.PlayerDungeon()
 	local okI, inside = pcall(IsInInstance or function() return false end)
 	if not (okI and (inside == true or inside == 1)) then return nil end
-	local okN, name = pcall(GetInstanceInfo or function() return nil end)
+	local okN, name, _, _, _, _, _, _, instanceID = pcall(GetInstanceInfo or function() return nil end)
+	-- the instance's id first (the game's tables know which dungeon it is), then its name
+	local byId = okN and QL.DungeonOfInstance and QL.DungeonOfInstance(instanceID)
+	if byId then return byId end
 	if okN and type(name) == "string" then
 		local low = name:lower()
 		for _, d in ipairs(QL.DungeonList and QL.DungeonList() or {}) do
@@ -315,9 +465,10 @@ end
 
 local function parts(map)
 	if map.droute then return map.droute end
-	local dr = { lines = {}, dots = {}, arrows = {}, badges = {}, marks = {} }
+	local dr = { lines = {}, dots = {}, arrows = {}, badges = {}, marks = {}, bossPins = {} }
 	dr.layer = CreateFrame("Frame", nil, map.pinLayer)
-	dr.layer:SetAllPoints(map.pinLayer)
+	-- on the canvas (ZoneMap.lua): it is the box's size, or larger and moved while zoomed
+	dr.layer:SetAllPoints(map.canvas or map.pinLayer)
 	dr.layer:SetFrameLevel(map.pinLayer:GetFrameLevel() + 2)
 	map.droute = dr
 	return dr
@@ -353,7 +504,11 @@ function QL.DungeonMapCursor(map)
 	local s = map.box:GetEffectiveScale() or 1
 	local left, top = map.box:GetLeft(), map.box:GetTop()
 	if not (cx and left and top) then return nil end
-	local x, y = (cx / s - left) / map.w, (top - cy / s) / map.h
+	local panX = map.dungeonView and map.dungeonView.panX or 0
+	local panY = map.dungeonView and map.dungeonView.panY or 0
+	local bx, by = cx / s - left, top - cy / s
+	if bx < 0 or bx > map.w or by < 0 or by > map.h then return nil end
+	local x, y = (bx + panX) / (map.cw or map.w), (by + panY) / (map.ch or map.h)
 	if x < 0 or x > 1 or y < 0 or y > 1 then return nil end
 	return x, y
 end
@@ -446,16 +601,16 @@ local function badgeOf(map, dr, n)
 		local x, y = QL.DungeonMapCursor(map)
 		if x then
 			self:ClearAllPoints()
-			self:SetPoint("CENTER", dr.layer, "TOPLEFT", x * map.w, -y * map.h)
+			self:SetPoint("CENTER", dr.layer, "TOPLEFT", x * (map.cw or map.w), -y * (map.ch or map.h))
 		end
 	end)
 	b:SetScript("OnEnter", function(self)
 		local tip = QL.Tip()
 		tip:SetOwner(self, "ANCHOR_RIGHT")
-		if self.npc then
-			if tip.SetPortrait then pcall(tip.SetPortrait, tip, self.npc) end
-			tip:AddLine(self.bossName or "?", 1, 1, 1)
-			local lv = tonumber(QL.N(self.npc, "maxLevel"))
+		if self.bossName then
+			if self.npc and tip.SetPortrait then pcall(tip.SetPortrait, tip, self.npc) end
+			tip:AddLine(self.bossName, 1, 1, 1)
+			local lv = self.npc and tonumber(QL.N(self.npc, "maxLevel"))
 			tip:AddLine(L("Point %d"):format(self.index) .. (lv and ("  ·  " .. L("Lv %d"):format(lv)) or ""), 0.8, 0.8, 0.8)
 		else
 			tip:AddLine(L("Point %d"):format(self.index), 1, 1, 1)
@@ -484,14 +639,14 @@ function QL.DungeonMapClick(map, x, y, button, shift)
 	return true
 end
 
+-- a click on the map (not a drag: ZoneMap.lua's Map:EnableZoom tells them apart)
 local function hookClicks(map)
 	if map.dungeonClicks or not map.box then return end
 	map.dungeonClicks = true
-	map.box:EnableMouse(true)
-	map.box:SetScript("OnMouseUp", function(_, button)
+	map.onMapClick = function(button)
 		local x, y = QL.DungeonMapCursor(map)
 		QL.DungeonMapClick(map, x, y, button, IsShiftKeyDown and IsShiftKeyDown())
-	end)
+	end
 end
 
 function QL.HideDungeonRoute(map)
@@ -502,6 +657,7 @@ function QL.HideDungeonRoute(map)
 	for _, t in ipairs(dr.arrows) do t:Hide() end
 	for _, b in ipairs(dr.badges) do b:Hide() end
 	for _, m in ipairs(dr.marks) do m:Hide() end
+	for _, p in ipairs(dr.bossPins) do p:Hide() end
 	dr.layer:Hide()
 end
 
@@ -529,7 +685,7 @@ function QL.DrawDungeonRoute(map, view)
 	dr.layer:Show()
 	local points = QL.DRoutePoints(view.area)
 	local nextIndex = QL.DRouteProgress(view.area)
-	local w, h = map.w, map.h
+	local w, h = map.cw or map.w, map.ch or map.h
 	local style, width = "glow", 1
 	if QL.RouteLineLook then style, width = QL.RouteLineLook() end
 	local nl, nd, na, nb, nm = 0, 0, 0, 0, 0
@@ -570,13 +726,13 @@ function QL.DrawDungeonRoute(map, view)
 			local c = i == nextIndex and C.accent or (i < nextIndex and T.STATUS.done or C.accent2)
 			local boss = tonumber(p[4])
 			b.npc = boss
-			if boss then
+			if boss or p[5] then
 				-- a boss: its face, larger, with its name; passed ones dimmed
 				local size = map.compact and 40 or 46
 				b:SetSize(size, size)
 				b.disc:Hide(); b.ring:Hide(); b.text:Hide()
 				b.face:Show()
-				local face = b.face.model and QL.SetCreatureModel and QL.SetCreatureModel(b.face.model, boss, 1.05, true)
+				local face = boss and b.face.model and QL.SetCreatureModel and QL.SetCreatureModel(b.face.model, boss, 1.05, true)
 				if not face and b.face.model then b.face.model:Hide(); b.face.model.npcId = nil end
 				b.face.skull:SetShown(not face)
 				for _, ln in ipairs(b.face.lines) do T.Color(ln, { c[1], c[2], c[3], 1 }) end
@@ -584,8 +740,7 @@ function QL.DrawDungeonRoute(map, view)
 				b.chip:Show()
 				b.chip.disc:SetVertexColor(c[1], c[2], c[3], 1)
 				b.chip.text:SetText(tostring(i))
-				local name = QL.N(boss, "name")
-				b.bossName = type(name) == "string" and name or ("#" .. boss)
+				b.bossName = QL.DRouteBossName(view.area, p) or ("#" .. tostring(boss or p[5]))
 				b.name:SetText(b.bossName)
 				b.name:Show()
 				b.halo:SetSize(size + 26, size + 26)
@@ -627,8 +782,93 @@ function QL.DrawDungeonRoute(map, view)
 	for i = nb + 1, #dr.badges do dr.badges[i]:Hide() end
 	for i = nm + 1, #dr.marks do dr.marks[i]:Hide() end
 	local bosses = 0
-	for k = 1, nb do if dr.badges[k].npc then bosses = bosses + 1 end end
-	map.dungeonDrawn = { badges = nb, lines = nl, marks = nm, next = nextIndex, total = #points, bosses = bosses }
+	for k = 1, nb do if dr.badges[k].bossName then bosses = bosses + 1 end end
+	-- the bosses learned from your kills, on this floor, unless a route point already holds them
+	local onRoute = {}
+	for _, p in ipairs(points) do if p[5] then onRoute[p[5]] = true end end
+	local spots = QL.DungeonBossSpots(view.area)
+	local dead = QL.DungeonBossesKilled(view.area)
+	local np = 0
+	for _, e in ipairs(QL.DungeonEncounters(view.area)) do
+		local s
+		for _, id in ipairs(e.ids) do s = s or spots[id] end
+		local held = false
+		for _, id in ipairs(e.ids) do if onRoute[id] then held = true end end
+		if s and s[1] == view.floor and not held then
+			np = np + 1
+			local pin = QL.DungeonBossPin(map, dr, np)
+			local isDead = false
+			for _, id in ipairs(e.ids) do if dead[id] then isDead = true end end
+			pin.encounter, pin.npc, pin.bossName, pin.learned, pin.dead = e.id, e.npc, e.name, s[4] or 1, isDead
+			local face = e.npc and pin.model and QL.SetCreatureModel and QL.SetCreatureModel(pin.model, e.npc, 1.05, true)
+			if not face and pin.model then pin.model:Hide(); pin.model.npcId = nil end
+			pin.skull:SetShown(not face)
+			pin.name:SetText(e.name)
+			pin.check:SetShown(isDead)
+			pin.body:SetAlpha(isDead and 0.45 or 1)
+			pin:ClearAllPoints()
+			pin:SetPoint("CENTER", dr.layer, "TOPLEFT", s[2] * w, -s[3] * h)
+			pin:Show()
+		end
+	end
+	for i = np + 1, #dr.bossPins do dr.bossPins[i]:Hide() end
+	map.dungeonDrawn = { badges = nb, lines = nl, marks = nm, next = nextIndex, total = #points, bosses = bosses, learned = np }
+end
+
+-- A boss learned from your kills: its face (the skull without a creature), its name, a tick once
+-- killed this entry. While editing, a click puts a route point there with that boss.
+function QL.DungeonBossPin(map, dr, n)
+	local pin = dr.bossPins[n]
+	if pin then return pin end
+	local T, C = QL.Theme, QL.Theme.C
+	local size = map.compact and 32 or 38
+	pin = CreateFrame("Button", nil, dr.layer)
+	pin:SetSize(size, size)
+	pin:SetFrameLevel(dr.layer:GetFrameLevel() + 3)
+	pin.body = CreateFrame("Frame", nil, pin)
+	pin.body:SetAllPoints(pin)
+	pin.bg = T.Fill(pin.body, C.canvas)
+	pin.skull = pin.body:CreateTexture(nil, "ARTWORK")
+	pin.skull:SetTexture("Interface\\TargetingFrame\\UI-TargetingFrame-Skull")
+	pin.skull:SetPoint("CENTER")
+	pin.skull:SetSize(size - 12, size - 12)
+	pin.model = QL.NewCreatureModel and QL.NewCreatureModel(pin.body)
+	if pin.model then pin.model:SetPoint("TOPLEFT", 2, -2); pin.model:SetPoint("BOTTOMRIGHT", -2, 2) end
+	local edge = CreateFrame("Frame", nil, pin.body)
+	edge:SetAllPoints(pin.body)
+	edge:SetFrameLevel(pin.body:GetFrameLevel() + 3)
+	for _, side in ipairs({ "TOP", "BOTTOM", "LEFT", "RIGHT" }) do T.Line(edge, { 0.86, 0.27, 0.27, 1 }, side, 2) end
+	pin.check = pin:CreateTexture(nil, "OVERLAY")
+	pin.check:SetTexture("Interface\\RaidFrame\\ReadyCheck-Ready")
+	pin.check:SetSize(20, 20)
+	pin.check:SetPoint("BOTTOMRIGHT", 6, -6)
+	pin.check:Hide()
+	pin.name = T.Text(pin, 10, C.text, "OVERLAY", true)
+	pin.name:SetPoint("TOP", pin, "BOTTOM", 0, -2)
+	pin.name:SetJustifyH("CENTER")
+	if pin.name.SetShadowColor then pin.name:SetShadowColor(0, 0, 0, 1); pin.name:SetShadowOffset(1, -1) end
+	pin:SetScript("OnClick", function(self)
+		local view = map.dungeonView
+		if not (view and view.edit) then return end
+		local spot = QL.DungeonBossSpots(view.area)[self.encounter]
+		if not spot then return end
+		local at = QL.DRouteAdd(view.area, spot[1], spot[2], spot[3])
+		if at then QL.DRouteSetBoss(view.area, at, self.npc, self.encounter) end
+	end)
+	pin:SetScript("OnEnter", function(self)
+		local tip = QL.Tip()
+		tip:SetOwner(self, "ANCHOR_RIGHT")
+		if self.npc and tip.SetPortrait then pcall(tip.SetPortrait, tip, self.npc) end
+		tip:AddLine(self.bossName or "?", 1, 1, 1)
+		tip:AddLine(self.dead and L("Killed this time") or L("Still up"), 0.8, 0.8, 0.8)
+		tip:AddLine(L("Place learned from your kills (%d)"):format(self.learned or 1), 0.6, 0.65, 0.7, true)
+		local view = map.dungeonView
+		if view and view.edit then tip:AddLine(L("Click: put a route point here with this boss."), 0.7, 0.7, 0.7, true) end
+		tip:Show()
+	end)
+	pin:SetScript("OnLeave", function() QL.Tip():Hide() end)
+	dr.bossPins[n] = pin
+	return pin
 end
 
 -- Who is here: a list of the dungeon's creatures (likely bosses first) beside a point; a pick
@@ -676,17 +916,17 @@ local function pickerRow(f, i)
 	r.sub:SetPoint("RIGHT", r, "RIGHT", -10, 0)
 	r:SetScript("OnEnter", function(self)
 		T.Color(self.bg, C.rowHover)
-		if self.npc then
+		if self.npc or self.encounter then
 			local tip = QL.Tip()
 			tip:SetOwner(self, "ANCHOR_RIGHT")
-			if tip.SetPortrait then pcall(tip.SetPortrait, tip, self.npc) end
+			if self.npc and tip.SetPortrait then pcall(tip.SetPortrait, tip, self.npc) end
 			tip:AddLine(self.title:GetText() or "", 1, 1, 1)
 			tip:Show()
 		end
 	end)
 	r:SetScript("OnLeave", function(self) T.Color(self.bg, { 0, 0, 0, 0 }); QL.Tip():Hide() end)
 	r:SetScript("OnClick", function(self)
-		QL.DRouteSetBoss(f.area, f.index, self.npc)
+		QL.DRouteSetBoss(f.area, f.index, self.npc, self.encounter)
 		f:Hide()
 	end)
 	f.rows[i] = r
@@ -705,18 +945,33 @@ function QL.ShowBossPicker(anchor, area, index)
 	f.area, f.index = area, index
 	f.title:SetText(L("Who is here? Point %d"):format(index))
 	local list = QL.DungeonCreatures(area)
-	f.sub:SetText(#list > 0 and L("Likely bosses first (elites, then by level).") or L("The database knows no creatures in this dungeon."))
+	local bosses = QL.DungeonEncounters(area)
+	f.sub:SetText(#bosses > 0 and L("The game's bosses first, in its order; then the other creatures.")
+		or (#list > 0 and L("Likely bosses first (elites, then by level).") or L("The database knows no creatures in this dungeon.")))
 	local n = 1
 	local none = pickerRow(f, 1)
-	none.npc = nil
+	none.npc, none.encounter = nil, nil
 	none.title:SetText(L("No boss"))
 	none.title:SetTextColor(unpack(C.muted))
 	none.sub:SetText("")
 	none:Show()
-	for _, c in ipairs(list) do
+	-- the game's bosses (their kills move the route on), then every creature living there
+	local taken = {}
+	for _, e in ipairs(bosses) do
 		n = n + 1
 		local r = pickerRow(f, n)
-		r.npc = c.npc
+		r.npc, r.encounter = e.npc, e.id
+		r.title:SetText(e.name)
+		r.title:SetTextColor(unpack(C.text))
+		r.sub:SetText(QL.Theme.Hex(C.accent) .. L("Boss") .. "|r")
+		r:Show()
+		taken[e.name:lower()] = true
+	end
+	for _, c in ipairs(list) do
+		if not taken[c.name:lower()] then
+		n = n + 1
+		local r = pickerRow(f, n)
+		r.npc, r.encounter = c.npc, nil
 		r.title:SetText(c.name)
 		r.title:SetTextColor(unpack(c.elite and C.text or C.muted))
 		local parts = {}
@@ -724,6 +979,7 @@ function QL.ShowBossPicker(anchor, area, index)
 		if c.rank == 3 then parts[#parts + 1] = L("Boss") elseif c.elite then parts[#parts + 1] = L("Elite") end
 		r.sub:SetText(table.concat(parts, " · "))
 		r:Show()
+		end
 	end
 	for i = n + 1, #f.rows do f.rows[i]:Hide() end
 	f.list:SetContentHeight(n * 26 + 4)
@@ -834,6 +1090,28 @@ local function savePoint(f)
 	end
 end
 
+-- Bigger: most of the screen's height (up to 1600 x 1100), kept on screen; again: the size before.
+function QL.ToggleDungeonMapSize()
+	local f = win
+	if not f then return end
+	local sw = UIParent and UIParent.GetWidth and UIParent:GetWidth() or 1600
+	local sh = UIParent and UIParent.GetHeight and UIParent:GetHeight() or 1000
+	if f.bigFrom then
+		f:SetSize(f.bigFrom[1], f.bigFrom[2])
+		f.bigFrom = nil
+	else
+		f.bigFrom = { f:GetWidth(), f:GetHeight() }
+		local h = math.min(1100, math.floor(sh * 0.8))
+		local w = math.min(1600, math.floor(sw * 0.8), math.floor(h * 1.4))
+		f:SetSize(w, h)
+		f:ClearAllPoints()
+		f:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+	end
+	savePoint(f)
+	f.drawnKey = nil
+	QL.RefreshDungeonMapWindow()
+end
+
 local function hasPosition()
 	local map, x = QL.PlayerPosition and QL.PlayerPosition()
 	return map ~= nil and x ~= nil
@@ -845,7 +1123,7 @@ local function build()
 	local pt = QL.DB().dungeonMapPoint
 	local w = type(pt) == "table" and tonumber(pt[3]) or 520
 	local h = type(pt) == "table" and tonumber(pt[4]) or 400
-	f:SetSize(math.max(400, math.min(900, w)), math.max(300, math.min(650, h)))
+	f:SetSize(math.max(400, math.min(1600, w)), math.max(300, math.min(1100, h)))
 	if type(pt) == "table" and tonumber(pt[1]) and tonumber(pt[2]) then
 		f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", pt[1], pt[2])
 	else
@@ -855,8 +1133,8 @@ local function build()
 	f:EnableMouse(true)
 	f:SetMovable(true)
 	if f.SetResizable then f:SetResizable(true) end
-	if f.SetResizeBounds then pcall(f.SetResizeBounds, f, 400, 300, 900, 650)
-	elseif f.SetMinResize then pcall(f.SetMinResize, f, 400, 300); pcall(f.SetMaxResize, f, 900, 650) end
+	if f.SetResizeBounds then pcall(f.SetResizeBounds, f, 400, 300, 1600, 1100)
+	elseif f.SetMinResize then pcall(f.SetMinResize, f, 400, 300); pcall(f.SetMaxResize, f, 1600, 1100) end
 	if f.SetClampedToScreen then f:SetClampedToScreen(true) end
 	f:RegisterForDrag("LeftButton")
 	f:SetScript("OnDragStart", function(self) self:StartMoving() end)
@@ -868,9 +1146,13 @@ local function build()
 	f.kicker:SetPoint("TOPLEFT", 14, -10)
 	f.title = T.Text(f, 15, C.text, nil, true)
 	f.title:SetPoint("TOPLEFT", 14, -24)
-	f.title:SetPoint("RIGHT", f, "RIGHT", -40, 0)
+	f.title:SetPoint("RIGHT", f, "RIGHT", -116, 0)
 	f.close = T.CloseButton(f)
 	f.close:SetPoint("TOPRIGHT", -6, -6)
+	-- bigger / smaller in one click (the grip in the corner sizes it freely)
+	f.sizeBtn = T.Button(f, 70, 22)
+	f.sizeBtn:SetPoint("RIGHT", f.close, "LEFT", -6, 0)
+	f.sizeBtn:SetScript("OnClick", function() QL.ToggleDungeonMapSize() end)
 	f.mapBox = CreateFrame("Frame", nil, f)
 	f.mapBox:SetPoint("TOPLEFT", 10, -48)
 	f.mapBox:SetPoint("BOTTOMRIGHT", -10, 46)
@@ -934,15 +1216,20 @@ function QL.RefreshDungeonMapWindow(tick)
 	local f = win
 	if not (f and f:IsShown() and f.area and f.map) then return end
 	local area = f.area
-	local pmap, px, py = QL.PlayerPosition and QL.PlayerPosition()
-	local here = QL.DungeonFloorOf and QL.DungeonFloorOf(area, pmap)
+	-- where you are: the game's position or the locator's (QL.DungeonPlayerSpot), else the game's map
+	local spotFloor, sx, sy, held
+	if QL.DungeonPlayerSpot then spotFloor, sx, sy, held = QL.DungeonPlayerSpot(area, f.view.floor) end
+	local pmap = QL.PlayerPosition and QL.PlayerPosition()
+	local here = spotFloor or (QL.DungeonFloorOf and QL.DungeonFloorOf(area, pmap))
 	if here and (not f.view.picked or f.view.lastHere ~= here) then
 		f.view.floor, f.view.picked = here, nil
 	end
 	f.view.lastHere = here
-	if here and px then QL.DRouteNext(area, here, px, py) end
+	if spotFloor and not held then QL.DRouteNext(area, spotFloor, sx, sy) end
+	QL.DungeonLearnTick(area)
 	local key = table.concat({ tostring(f.view.floor), tostring(QL.DRouteProgress(area)), tostring(#QL.DRoutePoints(area)),
-		tostring(QL.DRouteActive(area)), tostring(f.mapBox:GetWidth()), tostring(f.mapBox:GetHeight()) }, ":")
+		tostring(QL.DRouteActive(area)), tostring(f.mapBox:GetWidth()), tostring(f.mapBox:GetHeight()),
+		tostring(spotFloor ~= nil), tostring(held) }, ":")
 	if tick and key == f.drawnKey then
 		pcall(f.map.PlacePlayer, f.map)
 		return
@@ -956,15 +1243,21 @@ function QL.RefreshDungeonMapWindow(tick)
 	f.kicker:SetText(L("DUNGEON MAP") .. (#floors > 1 and ("  ·  " .. L("Floor %d of %d"):format(f.view.floor, #floors)) or ""))
 	f.title:SetText((info and info.name or "?") .. (name and ("  ·  " .. name) or ""))
 	f.step:SetText(n > 0 and L("Point %d/%d"):format(QL.DRouteProgress(area), n) or "")
+	f.sizeBtn:SetLabel(f.bigFrom and L("Smaller") or L("Bigger"))
 	f.back:SetShown(n > 0); f.fwd:SetShown(n > 0)
 	if n == 0 then
 		f.note:SetText(L("No route for this dungeon yet: draw one on the Dungeons tab's map."))
-	elseif not here and QL.PlayerDungeon() ~= area then
+	elseif QL.PlayerDungeon() ~= area then
 		f.note:SetText(L("You are not in this dungeon now: move the next point on with ‹ ›."))
-	elseif not px then
-		f.note:SetText(L("The game does not show your position here: move the next point on with ‹ ›."))
+	elseif spotFloor and held then
+		f.note:SetText(L("Your last measured place (faint): stand still a moment to measure again. Bosses killed move the route on."))
+	elseif spotFloor then
+		f.note:SetText(L("Your place is measured from the game's distances to flight masters; the next point moves on as you reach it."))
+	elseif QL.DB().dungeonLocate ~= false and QL.Locator and QL.Locator.Describe and not tostring(QL.Locator:Describe()):find("stopped", 1, true)
+		and not tostring(QL.Locator:Describe()):find("not available", 1, true) then
+		f.note:SetText(L("Stand still a moment: QuestLineage works out your place. Bosses killed move the route on."))
 	else
-		f.note:SetText(L("The next point moves on as you reach it."))
+		f.note:SetText(L("The game does not show your position here: bosses killed move the route on, or use ‹ ›."))
 	end
 	-- floor buttons over the map's bottom left
 	local bi = 0
@@ -1009,6 +1302,30 @@ function QL.ToggleDungeonMapWindow(area)
 	QL.ShowDungeonMapWindow(area)
 end
 
+-- ForeverDungeonRoutes' locator (DungeonLocator.lua) measures only while this asks for it: inside a
+-- dungeon, the dungeon map window shown, setting dungeonLocate on. It moves the game's tracking (the
+-- tracked quest or pin) to flight masters for a moment and puts it back.
+function QL.DungeonLocatorWanted()
+	if QL.DB().dungeonLocate == false then return false end
+	return win ~= nil and win:IsShown() == true and win.area ~= nil and QL.PlayerDungeon() == win.area
+end
+
+-- Boss kills move the route on (no position needed): the game's ENCOUNTER_END. Never the combat log:
+-- WoW: Forever runs the Midnight rules, where registering COMBAT_LOG_EVENT_UNFILTERED is forbidden to
+-- addons (ADDON_ACTION_FORBIDDEN at login; the taint log named this file). A point linked only to a
+-- creature (not one of the game's bosses) is therefore moved past by hand or by reaching it.
+QL.Event("ENCOUNTER_START", function(_, encounterID)
+	local area = QL.PlayerDungeon()
+	if area then QL.DungeonEncounterStart(area, tonumber(encounterID)) end
+end)
+QL.Event("ENCOUNTER_END", function(_, encounterID, name, _, _, success)
+	if success ~= 1 and success ~= true then return end
+	local area = QL.PlayerDungeon()
+	if not area then return end
+	QL.DungeonEncounterKilled(area, tonumber(encounterID))
+	QL.DungeonBossKilled(area, { encounter = tonumber(encounterID), name = name })
+end)
+
 QL.On("DUNGEON_ROUTE_CHANGED", function(area)
 	if win and win:IsShown() and win.area == area then win.drawnKey = nil; QL.RefreshDungeonMapWindow() end
 	local zm = QL.zoneMapWidget
@@ -1030,6 +1347,7 @@ function QL.CheckDungeonEntry()
 	local name = QL.DRouteActive(area)
 	local n = #QL.DRoutePoints(area)
 	progress[area] = nil
+	killed[area] = {} -- a new entry: every boss is up again
 	if db.dungeonMapAuto ~= false then QL.ShowDungeonMapWindow(area) end
 	if db.dungeonRouteToast ~= false and QL.Toast then
 		local dname = info and info.name or "?"

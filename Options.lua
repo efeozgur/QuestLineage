@@ -246,6 +246,10 @@ local ROWS = {
 		label = "The arrow waits with turn-ins too", note = "Without a route: when the arrow's quest is ready to hand in but another quest's work is nearer (by the turn-in setting above), the arrow goes to that work first; with only turn-ins left, to the nearest one." },
 	{ key = "dungeonMapAuto", page = "route", group = "Dungeons",
 		label = "Open the dungeon map when I go into a dungeon", note = "A small map window with the dungeon's floor and your route for it (drawn on the Dungeons tab's map)." },
+	{ key = "dungeonLocate", page = "route", group = "Dungeons",
+		label = "Find my place inside dungeons", note = "The game hides your position in dungeons. While the dungeon map window is open and you stand still, QuestLineage has the game track a few flight masters in turn and works out your place from their distances (ForeverDungeonRoutes' locator); your tracked quest or pin comes back right after. A game patch may stop this." },
+	{ key = "dungeonLocateMoving", page = "route", group = "Dungeons", parent = "dungeonLocate",
+		label = "Also while I walk", note = "Measures about once a second while you move, so your dot follows you. Off: only when you stand still (turn it off if the game stutters or the minimap arrows flicker)." },
 	{ key = "dungeonRouteToast", page = "route", group = "Dungeons",
 		label = "Say which route was loaded", note = "A card when you go into a dungeon: its route and how many points, or that it has none yet." },
 }

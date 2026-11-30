@@ -20,6 +20,10 @@ for your character.
 The included Forever road, city street and flight data comes from [Mapzeroth](https://github.com/tr0tsky0/Mapzeroth)
 by tr0tsky and is distributed under the MIT license; see `LICENSE-Mapzeroth.txt`. Its flight leg times come in part from
 [InFlight](https://github.com/LudiusMaximus/InFlight) (MIT; see `LICENSE-InFlight.txt`).
+The dungeon floors, boss encounters, flight master places and the locator that finds your place inside
+dungeons come from [ForeverDungeonRoutes](https://github.com/Checkov23/ForeverDungeonRoutes) by Checkov23
+(MIT; see `LICENSE-ForeverDungeonRoutes.txt`); the locator's technique is that of Dungeon Maps Navigation by
+Stiven_RS. Its routes and the maps of the new dungeons are not included.
 
 ## Features
 

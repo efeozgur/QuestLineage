@@ -35,6 +35,24 @@
   dungeon's creatures (elites first). The point then shows the boss's face, larger, with its name
   and number, on the Dungeons tab's map and in the dungeon map window. (The database has no places
   inside dungeons, so bosses go where you put them.)
+- **Your place inside dungeons, and bosses from the game.** The game hides your position in
+  dungeons; while the dungeon map window is open and you stand still, QuestLineage works out your
+  place from the game's distances to flight masters (ForeverDungeonRoutes' locator, MIT) and shows
+  it on the map; the next point then moves on as you reach it. Your tracked quest or pin is put back
+  right after each measurement; a game patch may stop this (Settings > Route > Dungeons, "Find my
+  place inside dungeons"). The dungeon floors now come from the game's map tables, with their names,
+  and the boss list from the game's encounters, in its order; a killed boss moves your route past its
+  point even without a position. Your dot also follows you while you walk (measured about once a
+  second, gliding between measurements); "Also while I walk" turns that off if the game stutters.
+- **Zoom on dungeon maps.** Mouse wheel zooms at the cursor (up to 6x), dragging moves the map,
+  buttons in the corner zoom in, out and back to the whole floor, and "Follow" keeps your dot in the
+  middle while zoomed (a drag leaves the map where you put it for a few seconds). The dungeon map
+  window also has a Bigger / Smaller button and can be sized up to 1600 x 1100.
+- **Bosses appear on the dungeon map by themselves.** No database has boss places inside dungeons,
+  so QuestLineage learns them: when a boss dies, the place you stand at its corpse (measured by the
+  locator) becomes its spot, saved for all your characters and averaged over later kills. Next time
+  the boss shows on the map with its face and name, ticked once killed on this run; while editing, a
+  click on it puts a route point there with that boss.
 - **Horde and Alliance emblems** before every dungeon quest, and switches to list your own quests,
   the Horde's, the Alliance's or all of them.
 - **A Dungeons side tab** on the current quest window, under Route planner and Zone progress: it

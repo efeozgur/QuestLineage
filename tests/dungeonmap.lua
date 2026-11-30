@@ -170,4 +170,101 @@ C_Map.GetBestMapForUnit = function() return nil end
 Eq(QL.PlayerDungeon(), 1581, "found by name with no map")
 IsInInstance, GetInstanceInfo = nil, nil
 
+-- ForeverDungeonRoutes' game-table data: floors, encounters, flight masters, and its locator's solver
+for _, file in ipairs({ "FDRDungeons.lua", "FDRFloors.lua", "FDREncounters.lua", "FDRTaxiNodes.lua", "DungeonLocator.lua" }) do
+	assert(loadfile(file))("QuestLineage", QL)
+end
+QL.ResetDungeonFloors()
+local fdr = QL.FDRDungeon(1581)
+Eq(fdr and fdr.instanceID, 36, "The Deadmines found by name (\"The\" aside)")
+Eq(QL.DungeonOfInstance(36), 1581, "and back from the instance id")
+floors = QL.DungeonFloors(1581)
+Eq(#floors, 2, "its two floors from the game's tables")
+Eq(floors[1].map, 291, "Deadmines")
+Eq(floors[2].map, 292, "Ironclad Cove")
+Eq(floors[2].name, "Ironclad Cove", "named")
+Eq(#QL.DungeonFloorTiles(291), 12, "twelve tile file ids")
+Eq(type(QL.DungeonFloorTiles(291)[1]), "number", "as file ids")
+-- a world spot on floor 1 (x north, y west; world = { minX, minY, maxX, maxY })
+local u, v = QL.WorldToDungeonFloor(floors[1], (-337.51 + 35.33) / 2, (-796.62 + -237.36) / 2)
+Check(math.abs(u - 0.5) < 1e-6 and math.abs(v - 0.5) < 1e-6, "the floor's middle")
+Eq(QL.WorldToDungeonFloor(floors[1], 5000, 5000), nil, "off the floor")
+-- the player's spot: the game's position inside the instance, else the locator's
+UnitPosition = function() return -151.09, -516.99, 0, 36 end
+local fl, px2, py2 = QL.DungeonPlayerSpot(1581)
+Eq(fl, 1, "on floor 1")
+Check(px2 and math.abs(px2 - 0.5) < 0.01 and math.abs(py2 - 0.5) < 0.01, "in its middle")
+UnitPosition = function() return -151.09, -516.99, 0, 0 end
+Eq(QL.DungeonPlayerSpot(1581), nil, "a position in another instance (the open world) is not taken")
+UnitPosition = function() return nil end
+local fixed = { -151.09, -516.99, 36 }
+QL.Locator.Get = function() return fixed[1], fixed[2], fixed[3] end
+QL.Locator.Held = function() return true end
+local _, _, _, held = QL.DungeonPlayerSpot(1581)
+Eq(QL.DungeonPlayerSpot(1581), 1, "the locator's place")
+Eq(held, true, "an older fix is said so")
+QL.Locator.Get, QL.Locator.Held = nil, nil
+UnitPosition = nil
+-- the solver: distances to six flight masters give back the place
+local truth = { x = -150, y = -520, z = 40 }
+local readings = {}
+for _, id in ipairs({ 2, 4, 5, 6, 8, 12 }) do
+	local n = QL.FDR.TaxiNodes[id]
+	if n then
+		local d = math.sqrt((n[3] - truth.x) ^ 2 + (n[4] - truth.y) ^ 2 + (n[5] - truth.z) ^ 2)
+		readings[#readings + 1] = { x = n[3], y = n[4], z = n[5], d = d, id = id }
+	end
+end
+local sx, sy, _, misfit = QL.Locator.Solve(readings)
+Check(sx and math.abs(sx - truth.x) < 1 and math.abs(sy - truth.y) < 1, "the locator finds the place from distances")
+Check(misfit < 1, "with a small misfit")
+-- the game's bosses, and a kill moving the route on
+local enc = QL.DungeonEncounters(1581)
+Eq(enc[1].name, "Rhahk'Zor", "the game's first boss of The Deadmines")
+Eq(enc[1].id, 2741, "its encounter")
+QL.DRouteClear(1581)
+QL.DRouteAdd(1581, 1, 0.1, 0.1)
+QL.DRouteAdd(1581, 1, 0.2, 0.2)
+QL.DRouteSetBoss(1581, 2, nil, 2741)
+QL.DRouteAdd(1581, 1, 0.3, 0.3)
+Eq(QL.DRouteBossName(1581, QL.DRoutePoints(1581)[2]), "Rhahk'Zor", "a point's boss by its encounter")
+QL.DRouteStep(1581, -10)
+Eq(QL.DungeonBossKilled(1581, { encounter = 2741 }), 2, "the kill is that point's")
+Eq(QL.DRouteProgress(1581), 3, "the route moves on past it")
+Eq(QL.DungeonBossKilled(1581, { encounter = 9999 }), nil, "another boss: nothing")
+Eq(QL.DungeonLocatorWanted(), false, "the locator waits for the dungeon map window")
+
+-- bosses learned from your kills: the place measured after the kill, averaged over kills that agree
+local spot = nil
+local realSpot = QL.DungeonPlayerSpot
+QL.DungeonPlayerSpot = function() if spot then return spot[1], spot[2], spot[3], spot[4] end end
+spot = { 1, 0.40, 0.50, true }         -- before the pull: an older fix
+QL.DungeonEncounterStart(1581, 2742)
+spot = nil                             -- in combat: no fix
+QL.DungeonEncounterKilled(1581, 2742)
+Eq(QL.DungeonBossesKilled(1581)[2742], true, "marked killed")
+Eq(QL.DungeonBossSpots(1581)[2742], nil, "no place yet: waiting for a fix")
+spot = { 1, 0.42, 0.52, false }        -- standing at the corpse
+QL.DungeonLearnTick(1581)
+local learned = QL.DungeonBossSpots(1581)[2742]
+Eq(learned and learned[2], 0.42, "the place after the kill is learned")
+Eq(learned[4], 1, "from one kill")
+Eq(QuestLineageDB.dungeonBossSpots[1581][2742][1], 1, "saved account wide")
+QL.LearnBossSpot(1581, 2742, 1, 0.44, 0.54)
+learned = QL.DungeonBossSpots(1581)[2742]
+Check(math.abs(learned[2] - 0.43) < 1e-9 and learned[4] == 2, "a second kill that agrees is averaged in")
+Eq(QL.LearnBossSpot(1581, 2742, 1, 0.9, 0.9), false, "a far-off one is not, once known twice")
+-- no fix within the wait: the place before the pull
+local clock = 0
+GetTime = function() return clock end
+spot = { 1, 0.20, 0.30, true }
+QL.DungeonEncounterStart(1581, 2743)
+spot = nil
+QL.DungeonEncounterKilled(1581, 2743)
+clock = 60
+QL.DungeonLearnTick(1581)
+Eq(QL.DungeonBossSpots(1581)[2743] and QL.DungeonBossSpots(1581)[2743][2], 0.20, "the pull's place when none came after")
+GetTime = nil
+QL.DungeonPlayerSpot = realSpot
+
 print("dungeonmap: ok")

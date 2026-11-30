@@ -338,6 +338,15 @@ function QL.DungeonProbe(arg)
 				tostring(f.art or "none"), tostring(f.tiles or "no files")))
 		end
 	end
+	-- ForeverDungeonRoutes' locator (DungeonLocator.lua): can it work out the place here?
+	if QL.Locator and QL.Locator.Describe then
+		local ok, text = pcall(QL.Locator.Describe, QL.Locator)
+		say("  " .. tostring(ok and text or "locator: error"))
+		if QL.DungeonPlayerSpot then
+			local fl, x, y, held = QL.DungeonPlayerSpot(area)
+			say(fl and ("  your place: floor %d, %.3f, %.3f%s"):format(fl, x, y, held and " (older fix)" or "") or "  your place: not known yet (open /ql dungeon map and stand still a moment)")
+		end
+	end
 	-- the game's own Encounter Journal: a boss list, boss pictures and maybe their map spots
 	if QL.DungeonJournalProbe then QL.DungeonJournalProbe(area, say) end
 	-- the database's creatures in it: real spots, or placeholders?
@@ -918,6 +927,7 @@ function QL.QuestDescription(id)
 	if not ctx or not ctx.log[id] then return nil end
 	if C_QuestLog and C_QuestLog.GetSelectedQuest and C_QuestLog.SetSelectedQuest and GetQuestLogQuestText then
 		local before = call(C_QuestLog.GetSelectedQuest)
+		if QL.Trace then QL.Trace("quest log selection (description) " .. tostring(id)) end
 		call(C_QuestLog.SetSelectedQuest, id)
 		local text = call(GetQuestLogQuestText)
 		if before then call(C_QuestLog.SetSelectedQuest, before) end

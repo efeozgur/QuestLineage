@@ -35,6 +35,8 @@ QL.defaults = {
 	arrowGlow = true,     -- the soft glow behind it
 	dungeonMapAuto = true,    -- the dungeon map window opens when you go into a dungeon (DungeonRoute.lua)
 	dungeonRouteToast = true, -- and a card says which route was loaded
+	dungeonLocate = true,     -- inside dungeons, work out your place from distances to flight masters (DungeonLocator.lua)
+	dungeonLocateMoving = true, -- and also while walking (about once a second)
 	mapPaths = true,      -- your own routes: the "My route" panel on the world map
 	routeShow = "both",
 	routeLineStyle = "glow", -- the line's look: glow | thin | dashed | dotted | arrows
@@ -218,6 +220,42 @@ QL.errors = {}
 function QL.Debug(msg)
 	local e = QL.errors
 	if #e < 50 then e[#e + 1] = tostring(msg) end
+end
+
+-- The game blocked an action QuestLineage may not take ("blocked from an action only available to the
+-- Blizzard UI"): ADDON_ACTION_BLOCKED / ADDON_ACTION_FORBIDDEN name the function. It is kept with what
+-- was going on then (combat, a dungeon, the dungeon locator measuring), so /ql errors says which it was.
+QL.blocked = {}
+-- the last things QuestLineage did to the game's own frames or protected calls, for that report
+local traces = {}
+function QL.Trace(what)
+	traces[#traces + 1] = { t = GetTime and GetTime() or 0, what = what }
+	if #traces > 12 then table.remove(traces, 1) end
+end
+function QL.TraceText(n)
+	local now = GetTime and GetTime() or 0
+	local out = {}
+	for i = #traces, math.max(1, #traces - (n or 6) + 1), -1 do
+		out[#out + 1] = ("%s %.1fs ago"):format(traces[i].what, now - traces[i].t)
+	end
+	return #out > 0 and table.concat(out, "; ") or "nothing traced"
+end
+for _, ev in ipairs({ "ADDON_ACTION_BLOCKED", "ADDON_ACTION_FORBIDDEN" }) do
+	QL.Event(ev, function(event, addon, fn)
+		if addon ~= "QuestLineage" then return end
+		local when = {}
+		if InCombatLockdown and InCombatLockdown() then when[#when + 1] = "in combat" end
+		if QL.PlayerDungeon and QL.PlayerDungeon() then when[#when + 1] = "in a dungeon" end
+		if QL.Locator and QL.Locator.Busy and QL.Locator:Busy() then when[#when + 1] = "dungeon locator measuring" end
+		if QL.DungeonLocatorWanted and QL.DungeonLocatorWanted() then when[#when + 1] = "dungeon map open" end
+		-- the quest card standing in for the game's quest window (QuestCard.lua), which it moves out of sight
+		local qc = rawget(_G, "QuestLineageQuestCard")
+		if qc and qc.IsShown and qc:IsShown() then when[#when + 1] = "quest card " .. tostring(qc.mode) end
+		if QL.gameQuestFrameHidden then when[#when + 1] = "game quest window moved out of sight" end
+		local msg = ("%s: %s (%s) | last: %s"):format(event, tostring(fn), #when > 0 and table.concat(when, ", ") or "nothing special", QL.TraceText(6))
+		QL.blocked[#QL.blocked + 1] = msg
+		QL.Debug(msg)
+	end)
 end
 
 -- Slash commands ------------------------------------------------------------

@@ -2104,6 +2104,7 @@ local function getHiddenParent()
 end
 
 local function silence(f)
+	if QL.Trace then QL.Trace("hide game tracker " .. tostring(f.GetName and f:GetName())) end
 	pcall(f.SetAlpha, f, 0)
 	if inCombat() then pendingTracker = true; return end
 	local hp = getHiddenParent()
@@ -2119,6 +2120,7 @@ end
 
 local function restore(f, name)
 	if inCombat() then pendingTracker = true; return end
+	if QL.Trace then QL.Trace("restore game tracker " .. tostring(name)) end
 	if f.qlMoved and f.SetParent then pcall(f.SetParent, f, f.qlParent or UIParent) end
 	f.qlParent, f.qlMoved = nil, nil
 	pcall(f.SetAlpha, f, 1)

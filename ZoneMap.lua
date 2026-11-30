@@ -157,8 +157,13 @@ function QL.ZoneMap.New(parent, opts)
 	call(box, "SetClipsChildren", true)
 	self.box = box
 	T.Glow(box, C.accent)
-	self.art = CreateFrame("Frame", nil, box)
-	self.art:SetAllPoints(box)
+	-- the canvas the art lies on: the box's own size, or larger and moved while a dungeon map is
+	-- zoomed (Map:ApplyZoom); the box clips it
+	self.canvas = CreateFrame("Frame", nil, box)
+	self.canvas:SetPoint("TOPLEFT", box, "TOPLEFT", 0, 0)
+	self.canvas:SetSize(400, 266)
+	self.art = CreateFrame("Frame", nil, self.canvas)
+	self.art:SetAllPoints(self.canvas)
 	self.grid = {}
 	for i = 1, 14 do
 		local g = box:CreateTexture(nil, "BACKGROUND", nil, 2)
@@ -330,6 +335,7 @@ function QL.ZoneMapArt(uiMap)
 	if type(files) == "table" and #files > 0 then return layer or CLASSIC_LAYER, files, "client" end
 	-- a dungeon floor without client art: its classic picture files (DungeonMap.lua)
 	local tiles = QL.DungeonFloorTiles and QL.DungeonFloorTiles(uiMap)
+	if type(tiles) == "table" then return CLASSIC_LAYER, tiles, "dungeon" end -- file ids from the game's tables
 	if tiles then
 		files = {}
 		for i = 1, 12 do files[i] = tiles .. i end
@@ -587,7 +593,8 @@ function Map:Fit(uiMap)
 	self.box:ClearAllPoints()
 	self.box:SetPoint("TOP", f, "TOP", 0, -top - math.max(0, (availH - h) / 2))
 	self.w, self.h = w, h
-	local hasArt = uiMap and self:DrawArt(uiMap, w, h) or false
+	self:ApplyZoom()
+	local hasArt = uiMap and self:DrawArt(uiMap, self.cw, self.ch) or false
 	self:Grid(not hasArt, w, h)
 	self.noArt:SetText(hasArt and "" or L("No map picture for this zone on this client"))
 	self.uiMap = uiMap
@@ -685,6 +692,32 @@ end
 
 function Map:PlacePlayer()
 	local me = self.me
+	-- on a dungeon's map: the spot on its floors (the game's position, or the locator's), faint when
+	-- it is from before moving or fighting
+	if self.dungeonView then
+		local view = self.dungeonView
+		local floor, x, y, held = nil, nil, nil, nil
+		if QL.DungeonPlayerSpot then floor, x, y, held = QL.DungeonPlayerSpot(view.area, view.floor) end
+		if floor == view.floor and x and self.w then
+			-- a new measured place: the dot glides there (Map:Animate) instead of jumping; a far jump
+			-- (another floor, the first fix) is taken at once
+			local cur = self.meCur
+			if not cur or not me:IsShown() or math.abs(cur[1] - x) + math.abs(cur[2] - y) > 0.15 then
+				self.meCur = { x, y }
+				me:ClearAllPoints()
+				me:SetPoint("CENTER", self.canvas, "TOPLEFT", x * self.cw, -y * self.ch)
+			end
+			self.meGoal = { x, y }
+			me:SetAlpha(held and 0.45 or 1)
+			me:Show()
+		else
+			self.meCur, self.meGoal = nil, nil
+			me:Hide()
+		end
+		self.playerSpot = floor and { floor = floor, x = x, y = y, held = held } or nil
+		return
+	end
+	me:SetAlpha(1)
 	local map, px, py = QL.PlayerPosition()
 	local x, y
 	if map and px and self.uiMap then x, y = QL.ProjectToMap(map, px, py, self.uiMap) end
@@ -700,6 +733,19 @@ end
 local function ease(t) t = math.max(0, math.min(1, t)); return 1 - (1 - t) ^ 3 end
 
 function Map:Animate(clock)
+	-- the player's dot on a dungeon map glides to its last measured place
+	local dt = math.max(0, math.min(0.1, clock - (self.lastClock or clock)))
+	self.lastClock = clock
+	local cur, goal = self.meCur, self.meGoal
+	if cur and goal and self.w and (cur[1] ~= goal[1] or cur[2] ~= goal[2]) then
+		local k = math.min(1, dt * 5)
+		cur[1], cur[2] = cur[1] + (goal[1] - cur[1]) * k, cur[2] + (goal[2] - cur[2]) * k
+		if math.abs(goal[1] - cur[1]) + math.abs(goal[2] - cur[2]) < 0.0005 then cur[1], cur[2] = goal[1], goal[2] end
+		self.me:ClearAllPoints()
+		self.me:SetPoint("CENTER", self.canvas, "TOPLEFT", cur[1] * self.cw, -cur[2] * self.ch)
+	end
+	-- a zoomed dungeon map: dragged by hand, or kept on the player while following
+	if self.dungeonView then self:ZoomStep() end
 	-- the map fades in, then the pins pop up one after the other with a small overshoot
 	if self.animating then
 		self.box:SetAlpha(ease(clock / 0.35))
@@ -1169,9 +1215,168 @@ end
 -- A dungeon's map (the Dungeons tab): one floor at a time, a button per other floor under it.
 -- view = { area, floor } (floor nil: the player's floor when inside, else the first).
 -- back from a dungeon to a zone or a task's places: the route and its bar go, the foot is one row
+-- Zoom (dungeon maps) -------------------------------------------------------------------------------
+-- The dungeon view keeps zoom (1-6) and pan (pixels of the zoomed canvas past the box's top left) on its
+-- view table. The mouse wheel zooms at the cursor, a drag moves the map (right button always, left when
+-- not editing), +/-/reset buttons sit in the box's top right, and "follow" (on by default) keeps your
+-- dot in the middle while zoomed, until you drag (then for 6 s it leaves the map where you put it).
+local ZOOM_MAX, FOLLOW_PAUSE = 6, 6
+
+function Map:ApplyZoom()
+	local v = self.dungeonView
+	local z = v and (v.zoom or 1) or 1
+	local w, h = self.w or 0, self.h or 0
+	local cw, ch = w * z, h * z
+	local px, py = v and (v.panX or 0) or 0, v and (v.panY or 0) or 0
+	px = math.max(0, math.min(math.max(0, cw - w), px))
+	py = math.max(0, math.min(math.max(0, ch - h), py))
+	if v then v.panX, v.panY = px, py end
+	self.cw, self.ch, self.zoom = cw, ch, z
+	self.canvas:SetSize(math.max(1, cw), math.max(1, ch))
+	self.canvas:ClearAllPoints()
+	self.canvas:SetPoint("TOPLEFT", self.box, "TOPLEFT", -px, py)
+end
+
+-- zoom to z, keeping the map spot at box pixel (bx, by) where it is (default: the middle)
+function Map:SetZoom(z, bx, by)
+	local v = self.dungeonView
+	if not (v and self.w and self.w > 0) then return end
+	z = math.max(1, math.min(ZOOM_MAX, z))
+	bx, by = bx or self.w / 2, by or self.h / 2
+	local u = ((v.panX or 0) + bx) / (self.cw or self.w)
+	local t = ((v.panY or 0) + by) / (self.ch or self.h)
+	v.zoom = z
+	v.panX, v.panY = u * self.w * z - bx, t * self.h * z - by
+	self:ApplyZoom()
+	if self.uiMap then self:DrawArt(self.uiMap, self.cw, self.ch) end
+	if QL.DrawDungeonRoute then QL.DrawDungeonRoute(self, v) end
+	self.meCur = nil
+	self:PlacePlayer()
+	self:RefreshZoomBar()
+end
+
+-- the cursor on the box, in box pixels from its top left (nil off the box)
+function Map:CursorInBox()
+	if not (GetCursorPosition and self.box) then return nil end
+	local cx, cy = GetCursorPosition()
+	local s = self.box:GetEffectiveScale() or 1
+	local left, top = self.box:GetLeft(), self.box:GetTop()
+	if not (cx and left and top) then return nil end
+	return cx / s - left, top - cy / s
+end
+
+-- every frame while a dungeon is shown: drag the map, or follow the player while zoomed
+function Map:ZoomStep()
+	local v = self.dungeonView
+	local d = self.drag
+	if d then
+		local bx, by = self:CursorInBox()
+		if bx then
+			local dx, dy = bx - d.bx, by - d.by
+			if not d.moved and math.abs(dx) + math.abs(dy) > 4 then d.moved = true end
+			if d.moved then
+				v.panX, v.panY = d.px - dx, d.py - dy
+				v.draggedAt = GetTime and GetTime() or 0
+				self:ApplyZoom()
+			end
+		end
+		return
+	end
+	local cur = self.meCur
+	if v.follow ~= false and (v.zoom or 1) > 1 and cur and self.me:IsShown() then
+		local now = GetTime and GetTime() or 0
+		if not v.draggedAt or now - v.draggedAt > FOLLOW_PAUSE then
+			v.panX, v.panY = cur[1] * self.cw - self.w / 2, cur[2] * self.ch - self.h / 2
+			self:ApplyZoom()
+		end
+	end
+end
+
+-- the wheel, the drag and the click (passed to self.onMapClick when it was not a drag)
+function Map:EnableZoom()
+	if self.zoomHooked then return end
+	self.zoomHooked = true
+	local box = self.box
+	box:EnableMouse(true)
+	if box.EnableMouseWheel then box:EnableMouseWheel(true) end
+	box:SetScript("OnMouseWheel", function(_, delta)
+		if not self.dungeonView then return end
+		local bx, by = self:CursorInBox()
+		self:SetZoom((self.dungeonView.zoom or 1) * (delta > 0 and 1.25 or 0.8), bx, by)
+	end)
+	box:SetScript("OnMouseDown", function(_, button)
+		local v = self.dungeonView
+		if not v then return end
+		if button == "RightButton" or (button == "LeftButton" and not v.edit) then
+			local bx, by = self:CursorInBox()
+			if bx then self.drag = { button = button, bx = bx, by = by, px = v.panX or 0, py = v.panY or 0 } end
+		end
+	end)
+	box:SetScript("OnMouseUp", function(_, button)
+		local d = self.drag
+		self.drag = nil
+		if d and d.moved then return end
+		if self.onMapClick then self.onMapClick(button) end
+	end)
+end
+
+-- +, -, the whole floor and follow, over the box's top right (dungeon maps only)
+function Map:RefreshZoomBar()
+	local T = QL.Theme
+	local v = self.dungeonView
+	if not self.zoomBar then
+		local bar = CreateFrame("Frame", nil, self.box)
+		bar:SetSize(4 * 30, 24)
+		bar:SetPoint("TOPRIGHT", self.box, "TOPRIGHT", -6, -6)
+		bar:SetFrameLevel(self.box:GetFrameLevel() + 60)
+		local function button(i, w, label, tip, fn)
+			local b = T.Button(bar, w, 22)
+			b.label:SetText(label)
+			b.tipKey = tip
+			b:SetScript("OnClick", fn)
+			local enter, leave = b:GetScript("OnEnter"), b:GetScript("OnLeave")
+			b:SetScript("OnEnter", function(btn)
+				if enter then enter(btn) end
+				local tt = QL.Tip()
+				tt:SetOwner(btn, "ANCHOR_BOTTOM")
+				tt:AddLine(L(btn.tipKey), 1, 1, 1)
+				tt:AddLine(L("Mouse wheel: zoom at the cursor. Drag: move the map (the right button always)."), 0.7, 0.7, 0.7, true)
+				tt:Show()
+			end)
+			b:SetScript("OnLeave", function(btn) if leave then leave(btn) end; QL.Tip():Hide() end)
+			return b
+		end
+		bar.zin = button(1, 26, "+", "Zoom in", function() self:SetZoom((self.dungeonView and self.dungeonView.zoom or 1) * 1.5) end)
+		bar.zout = button(2, 26, "-", "Zoom out", function() self:SetZoom((self.dungeonView and self.dungeonView.zoom or 1) / 1.5) end)
+		bar.reset = button(3, 34, "1:1", "The whole floor", function() self:SetZoom(1) end)
+		bar.follow = button(4, 54, "", "Follow me", function()
+			local vv = self.dungeonView
+			if not vv then return end
+			vv.follow = vv.follow == false
+			vv.draggedAt = nil
+			self:RefreshZoomBar()
+		end)
+		bar.follow:SetPoint("TOPRIGHT", bar, "TOPRIGHT", 0, 0)
+		bar.reset:SetPoint("RIGHT", bar.follow, "LEFT", -4, 0)
+		bar.zout:SetPoint("RIGHT", bar.reset, "LEFT", -4, 0)
+		bar.zin:SetPoint("RIGHT", bar.zout, "LEFT", -4, 0)
+		self.zoomBar = bar
+	end
+	local bar = self.zoomBar
+	bar:SetShown(v ~= nil)
+	if not v then return end
+	bar.follow.label:SetText(L("Follow"))
+	bar.follow:SetActive(v.follow ~= false)
+	bar.zout:SetAlpha((v.zoom or 1) > 1 and 1 or 0.4)
+	bar.reset:SetAlpha((v.zoom or 1) > 1 and 1 or 0.4)
+	bar.zin:SetAlpha((v.zoom or 1) < ZOOM_MAX and 1 or 0.4)
+end
+
 function Map:LeaveDungeon()
 	if self.droute and QL.HideDungeonRoute then QL.HideDungeonRoute(self) end
 	if self.routeBar then self.routeBar:Hide() end
+	if self.zoomBar then self.zoomBar:Hide() end
+	self.drag, self.meCur, self.meGoal = nil, nil, nil
 	if self.playBtn then self.playBtn:Hide() end
 	self.footH = nil
 	self.footFrame:SetHeight(34)
@@ -1202,7 +1407,7 @@ function Map:ShowDungeon(view, animate)
 	if #floors == 0 then
 		self.sub:SetText(L("No map of this dungeon on this client."))
 	else
-		self.sub:SetText(L("Floor %d of %d"):format(view.floor, #floors))
+		self.sub:SetText(L("Floor %d of %d"):format(view.floor, #floors) .. (floor and floor.name and ("  ·  " .. floor.name) or ""))
 	end
 	self:Fit(floor and floor.map or nil)
 	if floor and not floor.art then self.noArt:SetText(L("No map picture for this floor on this client")) end
@@ -1238,6 +1443,9 @@ function Map:ShowDungeon(view, animate)
 		self.playBtn:SetLabel(L("Open while playing"))
 		self.playBtn:Show()
 	end
+	-- zoom: the wheel, dragging, the buttons in the corner
+	self:EnableZoom()
+	self:RefreshZoomBar()
 	self:PlacePlayer()
 	if animate then
 		self.clockReset()
