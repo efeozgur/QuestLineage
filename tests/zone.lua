@@ -123,4 +123,84 @@ do
 	Check(QL.ZoneProgress(14, ctx) == z, "cached per quest-log state")
 end
 
+-- dungeons: the index by dungeon, the overview and one dungeon's rows
+do
+	Eq(#QL.DungeonQuests(1581), 2, "two quests belong to the Deadmines (by zone, by creature)")
+	local inMines = {}
+	for _, id in ipairs(QL.DungeonQuests(1581)) do inMines[id] = true end
+	Check(inMines[25] and inMines[26], "quests 25 and 26")
+	Eq(#QL.DungeonQuests(14), 0, "a field zone has no dungeon quests")
+	local ctx = QL.TestContext({ level = 16, done = {}, log = {} })
+	local list = QL.DungeonOverview(ctx)
+	Eq(#list, 2, "every dungeon is listed, with quests for you or not")
+	local d = list[1]
+	Eq(d.name, "The Deadmines", "its name")
+	Eq(d.kind, "dungeon", "its kind")
+	Eq(d.total, 2, "both quests counted")
+	Eq(d.minLevel, 18, "band from the quest levels")
+	Eq(d.maxLevel, 20, "band top")
+	Eq(#d.entrances, 1, "entrance carried along")
+	Eq(list[2].name, "Molten Core", "a dungeon without quests comes last")
+	Eq(list[2].total, 0, "no quests for you there")
+	Check(QL.DungeonOverview(ctx) == list, "cached per context")
+	local rows = QL.DungeonQuestRows(1581, ctx)
+	Eq(#rows, 2, "both rows")
+	Eq(rows[1].id, 25, "lower level first")
+	Eq(rows[1].status, "available", "Into the Mines can be taken at 16")
+	local low = QL.DungeonQuestRows(1581, QL.TestContext({ level = 15 }))
+	Eq(low[1].id, 25, "open quests before ones that are too high")
+	Eq(low[2].status, "toolow", "Captain's Orders needs level 16")
+end
+
 print("zone (classes): ok")
+
+-- inside and outside a dungeon, and its plan (a small web of its own: 28 -> 29 -> 30)
+do
+	QL.QUESTS[28] = { zoneOrSort = 14, name = "Mine Rumours", questLevel = 16, requiredLevel = 12 }
+	QL.QUESTS[29] = { zoneOrSort = 1581, name = "Deep Trouble", questLevel = 18, requiredLevel = 14, preQuestSingle = { 28 },
+		startedBy = { { 104 } }, finishedBy = { { 105 } } }
+	QL.QUESTS[30] = { zoneOrSort = 14, name = "Aftermath", questLevel = 19, requiredLevel = 14, preQuestSingle = { 29 } }
+	QL.QUESTS[31] = { zoneOrSort = 1581, name = "Lost Lantern", questLevel = 17, requiredLevel = 14, startedBy = { { 105 } }, finishedBy = { { 105 } } }
+	QL.NPCS[104] = { name = "Scout", zoneID = 14 }
+	QL.NPCS[105] = { name = "Miner Ghost", zoneID = 10029 }
+	QL.BuildIndexNow()
+	local ctx = QL.TestContext({ level = 18 })
+	Eq(QL.StageInDungeon(29, "pickup", 1581), false, "picked up outside")
+	Eq(QL.StageInDungeon(29, "turnin", 1581), true, "handed in inside (alternative area)")
+	Eq(QL.StageInDungeon(29, "objective", 1581), true, "done inside")
+	Eq(QL.StageInDungeon(25, "pickup", 1581), nil, "no giver: unknown")
+	local rel = {}
+	for _, r in ipairs(QL.DungeonRelated(1581, ctx)) do rel[r.id] = r end
+	Eq(rel[29].rel, "dungeon", "its own quest")
+	Eq(rel[29].place, "inside", "inside")
+	Eq(rel[29].pickupOut, true, "its pick-up is outside")
+	Eq(rel[28].rel, "before", "the prerequisite")
+	Eq(rel[28].place, "outside", "done outside")
+	Eq(rel[30].rel, "after", "what it opens")
+	Check(QL.DungeonRelated(1581, ctx) == QL.DungeonRelated(1581, ctx), "cached per context")
+	local plan = QL.DungeonPlan(1581, ctx)
+	local function list(part)
+		local t = {}
+		for _, s in ipairs(part) do t[#t + 1] = s.id .. ":" .. s.stage end
+		return table.concat(t, ",")
+	end
+	Eq(list(plan.before):sub(1, 20), "28:pickup,28:turnin,", "outside first: the prerequisite (nothing to do: no objective step)")
+	Check(list(plan.before):find("29:pickup", 1, true), "the pick-up outside: " .. list(plan.before))
+	Check(list(plan.before):find("25:pickup", 1, true), "a giver not known: outside")
+	Check(list(plan.inside):find("29:objective", 1, true) and list(plan.inside):find("31:pickup", 1, true), "inside: " .. list(plan.inside))
+	Check(list(plan.after):find("25:turnin", 1, true) and not list(plan.after):find("29:", 1, true), "after: turn-ins outside only: " .. list(plan.after))
+	Eq(#plan.steps, #plan.before + #plan.inside + #plan.after, "every step in turn")
+	Check(not list(plan.steps):find("30:", 1, true), "what opens after is not planned")
+	-- done prerequisite: the quest is open, its prerequisite drops out
+	local later = QL.DungeonPlan(1581, QL.TestContext({ level = 18, done = { [28] = true } }))
+	Check(not list(later.before):find("28:", 1, true), "a done prerequisite is not planned")
+	-- too low for it all
+	local low = QL.DungeonPlan(1581, QL.TestContext({ level = 5 }))
+	Eq(#low.steps, 0, "nothing to plan at level 5")
+	Check(low.tooHigh > 0, "too high counted")
+	for _, id in ipairs({ 28, 29, 30, 31 }) do QL.QUESTS[id] = nil end
+	QL.NPCS[104], QL.NPCS[105] = nil, nil
+	QL.BuildIndexNow()
+end
+
+print("zone (dungeons): ok")

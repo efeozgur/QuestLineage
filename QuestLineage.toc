@@ -34,6 +34,8 @@ Route.lua
 Plan.lua
 MapRoute.lua
 Paths.lua
+DungeonMap.lua
+DungeonRoute.lua
 Services.lua
 Travel.lua
 MapzerothFlights.lua

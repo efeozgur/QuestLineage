@@ -6,6 +6,7 @@ Needs Pillow. White on transparent, 64x64; the game tints them (muted, or the ac
   nav_class.tga    a shield
   nav_zones.tga    a map pin over a folded map
   nav_search.tga   a magnifying glass
+  nav_dungeons.tga a stone gateway with a portcullis
   corpse.tga       a tombstone (the corpse marker on the maps)
   speaker.tga      a speaker with sound waves (the quest card's voice button)
   area_*.tga       the map's objective areas: soft fill, thin ring, dotted ring
@@ -81,6 +82,21 @@ def search():
     d.line((s(36), s(36), s(55), s(55)), fill=W, width=s(8))
     d.ellipse((s(51), s(51), s(59), s(59)), fill=W)
     save(img, "nav_search.tga")
+
+
+def dungeons():
+    img, d = canvas()
+    # a stone arch: the outer gateway, its dark opening, and the portcullis bars inside
+    d.rectangle((s(8), s(26), s(56), s(58)), fill=W)
+    d.ellipse((s(8), s(4), s(56), s(48)), fill=W)
+    clear = (255, 255, 255, 0)
+    d.rectangle((s(18), s(28), s(46), s(58)), fill=clear)
+    d.ellipse((s(18), s(14), s(46), s(42)), fill=clear)
+    for x in (25, 32, 39):
+        d.rectangle((s(x - 1.5), s(18 if x == 32 else 20), s(x + 1.5), s(52)), fill=(255, 255, 255, 190))
+    d.rectangle((s(18), s(34), s(46), s(37)), fill=(255, 255, 255, 190))
+    d.rectangle((s(4), s(56), s(60), s(61)), fill=W)
+    save(img, "nav_dungeons.tga")
 
 
 def disc():
@@ -459,6 +475,7 @@ if __name__ == "__main__":
     shield()
     zones()
     search()
+    dungeons()
     disc()
     ring()
     for name, draw in SERVICES.items():

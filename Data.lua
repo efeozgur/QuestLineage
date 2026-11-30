@@ -83,7 +83,7 @@ end
 -- index.rewards[questId] = item ids the quest can give (from each item's questRewards)
 local function newIndex()
 	local on = QL.CreatureSearchOn()
-	return { dependents = {}, names = {}, byZone = {}, rewards = {}, byClass = {}, services = {}, npcNames = on and {} or nil }
+	return { dependents = {}, names = {}, byZone = {}, byDungeon = {}, rewards = {}, byClass = {}, services = {}, npcNames = on and {} or nil }
 end
 
 -- The creature search (setting creatureSearch). Off: no name list is kept and nothing is searched.
@@ -104,6 +104,15 @@ end
 local function indexNpc(index, id)
 	if index.npcNames then addNpcName(index.npcNames, id) end
 	if QL.IndexServiceNpc then QL.IndexServiceNpc(index, id) end
+	-- index.dungeonNpcs[area] = the creatures living in a dungeon (their zone is it), for its bosses
+	local zone = QL.N(id, "zoneID")
+	local dungeon = type(zone) == "number" and zone > 0 and QL.DungeonAreaOf and QL.DungeonAreaOf(zone)
+	if dungeon then
+		index.dungeonNpcs = index.dungeonNpcs or {}
+		local list = index.dungeonNpcs[dungeon]
+		if not list then list = {}; index.dungeonNpcs[dungeon] = list end
+		list[#list + 1] = id
+	end
 end
 
 local function npcNames()
@@ -161,6 +170,13 @@ local function indexOne(index, id)
 	if type(name) ~= "string" then return end
 	index.names[#index.names + 1] = { id, name:lower() }
 	indexZones(index, id)
+	-- index.byDungeon[area] = the dungeon's quests (Details.lua: its zone, or a creature it needs)
+	local dungeon = QL.QuestDungeonArea and QL.QuestDungeonArea(id)
+	if dungeon then
+		local list = index.byDungeon[dungeon]
+		if not list then list = {}; index.byDungeon[dungeon] = list end
+		list[#list + 1] = id
+	end
 	-- class quests: a class mask naming at most three classes
 	local mask = QL.Q(id, "requiredClasses")
 	if type(mask) == "number" and mask > 0 then

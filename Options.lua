@@ -244,6 +244,10 @@ local ROWS = {
 		label = "Buttons beside the window (Route planner, Zone progress)", note = "Route planner opens My adventure, the plan for the quests around you; Zone progress shows how much of your zone is done. They sit tucked on the side of the window with room and slide out under the mouse." },
 	{ key = "turninWaitArrow", page = "route", group = "Planning",
 		label = "The arrow waits with turn-ins too", note = "Without a route: when the arrow's quest is ready to hand in but another quest's work is nearer (by the turn-in setting above), the arrow goes to that work first; with only turn-ins left, to the nearest one." },
+	{ key = "dungeonMapAuto", page = "route", group = "Dungeons",
+		label = "Open the dungeon map when I go into a dungeon", note = "A small map window with the dungeon's floor and your route for it (drawn on the Dungeons tab's map)." },
+	{ key = "dungeonRouteToast", page = "route", group = "Dungeons",
+		label = "Say which route was loaded", note = "A card when you go into a dungeon: its route and how many points, or that it has none yet." },
 }
 
 local PAGES = {
@@ -251,7 +255,7 @@ local PAGES = {
 	{ id = "tracking", title = "Quest tracking", hint = "The current quest window, quests offered by NPCs, tooltips." },
 	{ id = "maps", title = "Maps", hint = "What QuestLineage draws on the minimap and the world map." },
 	{ id = "route", title = "Route", hint = "How routes are planned and shown: level range, plan size, maps, getting there.",
-		groups = { "Planning", "Forecast", "On the maps", "Route line", "Getting there", "Your own routes" } },
+		groups = { "Planning", "Forecast", "On the maps", "Route line", "Getting there", "Your own routes", "Dungeons" } },
 	{ id = "arrow", title = "Arrow", hint = "The arrow's look, size and position." },
 	{ id = "gather", title = "Gathering", hint = "Ore veins and herbs around you on the maps, coloured by what they do for your skill. /ql maden and /ql ot show what the database knows.",
 		groups = { "On the maps", "What to mark" } },

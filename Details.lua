@@ -37,6 +37,7 @@ end
 
 -- Dungeons ---------------------------------------------------------------------------------------
 --   QL.QuestDungeon(id) -> { area, name, kind = dungeon|raid|battleground } | nil
+--   QL.QuestDungeonArea(id) -> main area | nil;  QL.DungeonInfo(area);  QL.DungeonList()
 -- From QuestieDB's support data (ZoneDB.private.dungeons: [area] = {name, altAreas, parent, ...}):
 -- a quest is a dungeon quest when its zone is one, or a creature it needs lives in one.
 
@@ -64,12 +65,16 @@ local function dungeonArea(area)
 	return dungeonAreas[area]
 end
 
-local dungeonCache = {}
-QL.On("INDEX_READY", function() dungeonCache = {}; dungeonAreas = nil end)
+-- the dungeon (main area) an area belongs to, or nil
+function QL.DungeonAreaOf(area) return dungeonArea(area) end
 
-function QL.QuestDungeon(id)
-	local cached = dungeonCache[id]
-	if cached ~= nil then return cached or nil end
+local dungeonCache = {}
+local dungeonList
+QL.On("INDEX_READY", function() dungeonCache = {}; dungeonAreas = nil; dungeonList = nil end)
+
+-- The dungeon a quest belongs to (its main area), or nil: the quest's zone, else the zone of a
+-- creature it needs. Also used by the index pass (Data.lua: index.byDungeon).
+function QL.QuestDungeonArea(id)
 	local main = dungeonArea(QL.Q(id, "zoneOrSort"))
 	if not main then
 		for _, t in ipairs(QL.QuestTasks(id)) do
@@ -79,17 +84,326 @@ function QL.QuestDungeon(id)
 			end
 		end
 	end
+	return main
+end
+
+local function dungeonKind(area)
+	return RAIDS[area] and "raid" or (BATTLEGROUNDS[area] and "battleground" or "dungeon")
+end
+
+local function dungeonName(area, entry)
+	return QL.AreaName(area) or (type(entry) == "table" and type(entry[1]) == "string" and entry[1]) or ("#" .. area)
+end
+
+function QL.QuestDungeon(id)
+	local cached = dungeonCache[id]
+	if cached ~= nil then return cached or nil end
+	local main = QL.QuestDungeonArea(id)
 	local result = false
 	if main then
 		local entry = (dungeonTable() or {})[main]
-		result = {
-			area = main,
-			name = QL.AreaName(main) or (type(entry) == "table" and entry[1]) or ("#" .. main),
-			kind = RAIDS[main] and "raid" or (BATTLEGROUNDS[main] and "battleground" or "dungeon"),
-		}
+		result = { area = main, name = dungeonName(main, entry), kind = dungeonKind(main) }
 	end
 	dungeonCache[id] = result
 	return result or nil
+end
+
+-- A dungeon's entrances from the database entry's 4th field. Each spot is read as
+-- {area, x, y} (0-100 on that area's map); a bare {x, y} is taken on the parent area's map.
+-- Anything else is skipped: the entrance is then unknown (never guessed).
+local function entrances(entry)
+	local out = {}
+	local list = type(entry) == "table" and entry[4]
+	if type(list) ~= "table" then return out end
+	local parent = type(entry[3]) == "number" and entry[3] or nil
+	for _, e in ipairs(list) do
+		if type(e) == "table" then
+			local area, x, y
+			if type(e[3]) == "number" then area, x, y = e[1], e[2], e[3] else area, x, y = parent, e[1], e[2] end
+			local map = type(area) == "number" and QL.AreaUiMap and QL.AreaUiMap(area)
+			if map and type(x) == "number" and type(y) == "number" and x >= 0 and x <= 100 and y >= 0 and y <= 100 then
+				out[#out + 1] = { map = map, x = x / 100, y = y / 100 }
+			end
+		end
+	end
+	return out
+end
+
+--   QL.DungeonInfo(area) -> { area, name, kind, parent, entrances = { {map, x, y} } } | nil
+function QL.DungeonInfo(area)
+	local entry = type(area) == "number" and (dungeonTable() or {})[area]
+	if not entry then return nil end
+	return {
+		area = area,
+		name = dungeonName(area, entry),
+		kind = dungeonKind(area),
+		parent = type(entry) == "table" and type(entry[3]) == "number" and entry[3] or nil,
+		entrances = entrances(entry),
+	}
+end
+
+--   QL.DungeonList() -> every dungeon, raid and battleground the database knows (cached)
+function QL.DungeonList()
+	if dungeonList then return dungeonList end
+	local list = {}
+	for area in pairs(dungeonTable() or {}) do
+		local info = type(area) == "number" and QL.DungeonInfo(area)
+		if info then list[#list + 1] = info end
+	end
+	table.sort(list, function(a, b) return a.name < b.name end)
+	dungeonList = list
+	return list
+end
+
+-- /ql dungeon [area]: what the database gives for a dungeon (default: the one open on the Dungeons
+-- tab): its raw entry and the entrances read from it, so the entrance format can be checked in game.
+-- /ql dungeon test [area]: what the client and the database give inside a dungeon, before dungeon
+-- maps and routes are built on it: position (hidden in instances on some clients), floors, map art,
+-- and whether the database's creatures in it have real spots. Prints only; changes nothing.
+local function plainValue(v)
+	if type(issecretvalue) == "function" and issecretvalue(v) then return nil end
+	return v
+end
+
+local function xyOfPos(pos)
+	if type(pos) ~= "table" then return nil end
+	local x, y = pos.x, pos.y
+	if (x == nil or y == nil) and pos.GetXY then
+		local ok, a, b = pcall(pos.GetXY, pos)
+		if ok then x, y = a, b end
+	end
+	return plainValue(x), plainValue(y)
+end
+
+-- Part of /ql dungeon test: does this client have the Encounter Journal (EJ_*), and what does it
+-- give for the dungeon: its bosses (encounter, creature id, picture) and, through
+-- C_EncounterJournal.GetEncountersOnMap / EJ_GetMapEncounter, their spots on each floor map.
+-- Prints only. say = the line printer.
+function QL.DungeonJournalProbe(area, say)
+	local G = _G
+	local function has(name) return type(rawget(G, name)) == "function" end
+	local CEJ = rawget(G, "C_EncounterJournal")
+	local names = { "EJ_GetNumTiers", "EJ_SelectTier", "EJ_GetInstanceByIndex", "EJ_SelectInstance",
+		"EJ_GetEncounterInfoByIndex", "EJ_GetCreatureInfo", "EJ_GetMapEncounter" }
+	local present = {}
+	for _, n in ipairs(names) do if has(n) then present[#present + 1] = n end end
+	local onMap = type(CEJ) == "table" and type(CEJ.GetEncountersOnMap) == "function"
+	say(("  encounter journal: %s; C_EncounterJournal.GetEncountersOnMap: %s"):format(
+		#present > 0 and table.concat(present, ", ") or "|cffff6060none|r", onMap and "yes" or "no"))
+	local info = QL.DungeonInfo(area)
+	local want = info and info.name and info.name:lower()
+	-- the dungeon in the journal (dungeons, then raids, in every tier)
+	local instanceID
+	if has("EJ_GetInstanceByIndex") and want then
+		local tiers = 1
+		if has("EJ_GetNumTiers") then
+			local ok, n = pcall(G.EJ_GetNumTiers)
+			if ok and type(n) == "number" and n > 0 then tiers = n end
+		end
+		for tier = 1, tiers do
+			if has("EJ_SelectTier") then pcall(G.EJ_SelectTier, tier) end
+			for _, raid in ipairs({ false, true }) do
+				for i = 1, 200 do
+					local ok, id, name = pcall(G.EJ_GetInstanceByIndex, i, raid)
+					if not ok or not id then break end
+					if type(name) == "string" and name:lower() == want then instanceID = id end
+				end
+				if instanceID then break end
+			end
+			if instanceID then break end
+		end
+		say("  journal instance: " .. tostring(instanceID or "not found"))
+	end
+	-- its bosses
+	if instanceID and has("EJ_GetEncounterInfoByIndex") then
+		if has("EJ_SelectInstance") then pcall(G.EJ_SelectInstance, instanceID) end
+		for i = 1, 30 do
+			local ok, name, _, encounterID = pcall(G.EJ_GetEncounterInfoByIndex, i, instanceID)
+			if not ok or not name then break end
+			local creature, icon
+			if has("EJ_GetCreatureInfo") then
+				local okC, _, cname, _, displayInfo, iconImage = pcall(G.EJ_GetCreatureInfo, 1, encounterID)
+				if okC then creature, icon = displayInfo, iconImage end
+				if okC and cname and cname ~= name then name = name .. " / " .. tostring(cname) end
+			end
+			say(("    boss %d: %s (encounter %s, display %s, picture %s)"):format(i, tostring(name), tostring(encounterID), tostring(creature), tostring(icon)))
+		end
+	end
+	-- their spots on the floor maps
+	local floors = QL.DungeonFloors and QL.DungeonFloors(area) or {}
+	for _, f in ipairs(floors) do
+		if f.map and f.map > 0 then
+			if onMap then
+				local ok, list = pcall(CEJ.GetEncountersOnMap, f.map)
+				local n = ok and type(list) == "table" and #list or 0
+				say(("    floor %d map %d: %d bosses on the map"):format(f.index, f.map, n))
+				for i = 1, math.min(n, 8) do
+					local e = list[i]
+					say(("      encounter %s at %.3f, %.3f"):format(tostring(e.encounterID), tonumber(e.mapX) or -1, tonumber(e.mapY) or -1))
+				end
+			end
+			if has("EJ_GetMapEncounter") then
+				for i = 1, 8 do
+					local ok, x, y, _, name = pcall(G.EJ_GetMapEncounter, f.map, i)
+					if not ok or not x then
+						if i == 1 then say(("    floor %d map %d: EJ_GetMapEncounter gives nothing"):format(f.index, f.map)) end
+						break
+					end
+					say(("      %s at %.3f, %.3f"):format(tostring(name), tonumber(x) or -1, tonumber(y) or -1))
+				end
+			end
+		end
+	end
+end
+
+function QL.DungeonProbe(arg)
+	local say = QL.Chat
+	local C = rawget(_G, "C_Map") or {}
+	local function try(fn, ...)
+		if type(fn) ~= "function" then return false, "no such call" end
+		return pcall(fn, ...)
+	end
+	say("|cff8b7cf6QuestLineage dungeon test|r")
+	-- where we are
+	local okI, inside, kind = try(rawget(_G, "IsInInstance"))
+	say(("  in an instance: %s (%s)"):format(tostring(okI and plainValue(inside)), tostring(okI and plainValue(kind))))
+	local okN, iname, itype, _, _, _, _, _, instanceId = try(rawget(_G, "GetInstanceInfo"))
+	if okN then say(("  instance: %s, type %s, id %s"):format(tostring(plainValue(iname)), tostring(plainValue(itype)), tostring(plainValue(instanceId)))) end
+	local okS, sub = try(rawget(_G, "GetSubZoneText"))
+	say("  subzone: " .. tostring(okS and plainValue(sub) or "?"))
+	local okM, map = try(C.GetBestMapForUnit, "player")
+	map = okM and plainValue(map) or nil
+	local mapInfo = map and select(2, try(C.GetMapInfo, map))
+	say(("  map for the player: %s (%s, map type %s, parent %s)"):format(tostring(map),
+		tostring(type(mapInfo) == "table" and mapInfo.name), tostring(type(mapInfo) == "table" and mapInfo.mapType),
+		tostring(type(mapInfo) == "table" and mapInfo.parentMapID)))
+	-- position: the thing everything live depends on
+	if map then
+		local okP, pos = try(C.GetPlayerMapPosition, map, "player")
+		local x, y = xyOfPos(okP and pos or nil)
+		say(("  map position: %s"):format((x and y) and ("%.4f, %.4f"):format(x, y) or "|cffff6060none (hidden here)|r"))
+		local okW, w, h = try(C.GetMapWorldSize, map)
+		say(("  map size: %s x %s yd"):format(tostring(okW and plainValue(w)), tostring(okW and plainValue(h))))
+	end
+	local okU, uy, ux, _, uinst = try(rawget(_G, "UnitPosition"), "player")
+	uy, ux = okU and plainValue(uy) or nil, okU and plainValue(ux) or nil
+	say(("  world position: %s"):format((ux and uy) and ("%.1f, %.1f (instance %s)"):format(ux, uy, tostring(plainValue(uinst))) or "|cffff6060none|r"))
+	-- which dungeon
+	local area = tonumber(arg)
+	if not area and map and QL.AreaForMap then area = QL.AreaForMap(map) end
+	if area and not dungeonArea(area) and type(iname) == "string" then area = nil end
+	if not area and type(iname) == "string" then
+		for _, d in ipairs(QL.DungeonList()) do if d.name == iname then area = d.area end end
+	end
+	area = area and (dungeonArea(area) or area)
+	if not (area and dungeonArea(area)) then
+		say("  no dungeon found: you are not inside one. Go into a dungeon and run it again (or give an area id: /ql dungeon test 1581)")
+		return
+	end
+	say(("  dungeon: %s (area %d)"):format(dungeonName(area, (dungeonTable() or {})[area]), area))
+	-- floors: the database's map for the area, its map group, art on each
+	local base = QL.AreaUiMap and QL.AreaUiMap(area) or nil
+	say("  database map for the area: " .. tostring(base))
+	local floors = {}
+	local start = base or map
+	if start then
+		local okG, group = try(C.GetMapGroupID, start)
+		group = okG and plainValue(group) or nil
+		say("  map group: " .. tostring(group))
+		if group then
+			local okF, members = try(C.GetMapGroupMembersInfo, group)
+			for _, m in ipairs(okF and type(members) == "table" and members or {}) do
+				floors[#floors + 1] = { map = m.mapID, name = m.name, index = m.relativeHeightIndex }
+			end
+		end
+		if #floors == 0 then floors[1] = { map = start } end
+	end
+	for _, f in ipairs(floors) do
+		local okA, layers = try(C.GetMapArtLayers, f.map)
+		local okT, tex = try(C.GetMapArtLayerTextures, f.map, 1)
+		local okW, w, h = try(C.GetMapWorldSize, f.map)
+		say(("  floor %s: map %s %s, art layers %d, tiles %d, size %s x %s"):format(tostring(f.index), tostring(f.map), tostring(f.name or ""),
+			okA and type(layers) == "table" and #layers or 0, okT and type(tex) == "table" and #tex or 0,
+			tostring(okW and plainValue(w)), tostring(okW and plainValue(h))))
+	end
+	-- the floors QuestLineage draws (DungeonMap.lua): maps named like the dungeon, picture files
+	if QL.DungeonFloors then
+		if QL.ResetDungeonFloors then QL.ResetDungeonFloors() end
+		local found = QL.DungeonFloors(area)
+		say(("  floors QuestLineage finds: %d"):format(#found))
+		for _, f in ipairs(found) do
+			local fi = f.map and f.map > 0 and select(2, try(C.GetMapInfo, f.map))
+			say(("    floor %d: map %s %s, picture %s (%s)"):format(f.index, tostring(f.map),
+				type(fi) == "table" and ("[" .. tostring(fi.name) .. ", type " .. tostring(fi.mapType) .. ", parent " .. tostring(fi.parentMapID) .. "]") or "",
+				tostring(f.art or "none"), tostring(f.tiles or "no files")))
+		end
+	end
+	-- the game's own Encounter Journal: a boss list, boss pictures and maybe their map spots
+	if QL.DungeonJournalProbe then QL.DungeonJournalProbe(area, say) end
+	-- the database's creatures in it: real spots, or placeholders?
+	local lib = _G.LibQuestieDB
+	local okIds, ids = false, nil
+	if lib and lib.Npc and lib.Npc.GetAllIds then okIds, ids = pcall(lib.Npc.GetAllIds) end
+	if not (okIds and type(ids) == "table") then say("  creatures: the database gives no list"); return end
+	local total, spotted, real, keys, ranks, samples = 0, 0, 0, {}, {}, {}
+	for _, id in ipairs(ids) do
+		local zone = QL.N(id, "zoneID")
+		if type(zone) == "number" and dungeonArea(zone) == area then
+			total = total + 1
+			local rank = QL.N(id, "rank") or 0
+			ranks[rank] = (ranks[rank] or 0) + 1
+			local spawns = QL.N(id, "spawns")
+			if type(spawns) == "table" then
+				for key, list in pairs(spawns) do
+					keys[key] = (keys[key] or 0) + 1
+					spotted = spotted + 1
+					local p = type(list) == "table" and list[1]
+					if type(p) == "table" and type(p[1]) == "number" and p[1] >= 0 and p[2] >= 0 then
+						real = real + 1
+						if rank >= 1 and #samples < 6 then
+							samples[#samples + 1] = ("%s (rank %d, %d) at %s: %.1f, %.1f"):format(tostring(QL.N(id, "name")), rank, id, tostring(key), p[1], p[2])
+						end
+					end
+					break
+				end
+			end
+		end
+	end
+	local rankText = {}
+	for r, n in pairs(ranks) do rankText[#rankText + 1] = ("rank %s: %d"):format(tostring(r), n) end
+	table.sort(rankText)
+	say(("  creatures here: %d, with spawns %d, with real spots %d (%s)"):format(total, spotted, real, table.concat(rankText, ", ")))
+	local keyText = {}
+	for k, n in pairs(keys) do keyText[#keyText + 1] = ("%s (%d)"):format(tostring(k), n) end
+	say("  spawn areas used: " .. table.concat(keyText, ", "))
+	for _, s in ipairs(samples) do say("    " .. s) end
+end
+
+function QL.DungeonDebug(arg)
+	local word, rest = tostring(arg or ""):match("^%s*(%S*)%s*(.-)%s*$")
+	if word == "test" then return QL.DungeonProbe(rest) end
+	if word == "map" or word == "harita" then
+		if QL.ToggleDungeonMapWindow then QL.ToggleDungeonMapWindow(tonumber(rest)) end
+		return
+	end
+	local area = tonumber(arg) or QL.DB().dungeonsArea
+	local raw = type(area) == "number" and (dungeonTable() or {})[area]
+	if not raw then
+		QL.Chat(QL.L("Usage: /ql dungeon <area id> (or open a dungeon on the Dungeons tab)"))
+		return
+	end
+	local function show(v)
+		if type(v) ~= "table" then return tostring(v) end
+		local parts = {}
+		for i = 1, #v do parts[#parts + 1] = show(v[i]) end
+		return "{" .. table.concat(parts, ", ") .. "}"
+	end
+	QL.Chat(("dungeon %d: %s"):format(area, show(raw)))
+	local info = QL.DungeonInfo(area)
+	for i, e in ipairs(info and info.entrances or {}) do
+		QL.Chat(("  entrance %d: map %d, x %.3f, y %.3f"):format(i, e.map, e.x, e.y))
+	end
+	QL.Chat(("  %d quests in the index"):format(#(QL.DungeonQuests and QL.DungeonQuests(area) or {})))
 end
 
 -- Difficulty ------------------------------------------------------------------------------------
@@ -141,6 +455,56 @@ function QL.TitleColor(id, ctx)
 	-- r, g, b only: the label in slot 4 must never reach SetTextColor as alpha
 	if key == "impossible" or key == "hard" or key == "trivial" then return { c[1], c[2], c[3] } end
 	return nil
+end
+
+-- Faction -----------------------------------------------------------------------------------------
+--   QL.QuestFaction(id) -> "horde" | "alliance" | "both"   from the quest's race mask (Classic races:
+--     Alliance 1+4+8+64 = 77, Horde 2+16+32+128 = 178); no mask, or races of both sides = "both"
+--   QL.FactionMarkup(faction, size) -> the faction's emblem as text markup (both: the two side by
+--     side); "H" / "A" in the faction colour when the client has no such picture
+local ALLIANCE_RACES, HORDE_RACES = 77, 178
+
+local function maskHas(mask, bits)
+	local m, b = mask, bits
+	local bit = 1
+	while m > 0 and b > 0 do
+		if m % 2 == 1 and b % 2 == 1 then return true end
+		m, b, bit = math.floor(m / 2), math.floor(b / 2), bit * 2
+	end
+	return false
+end
+
+function QL.QuestFaction(id)
+	local mask = QL.Q(id, "requiredRaces")
+	if type(mask) ~= "number" or mask <= 0 then return "both" end
+	local a, h = maskHas(mask, ALLIANCE_RACES), maskHas(mask, HORDE_RACES)
+	if a and not h then return "alliance" end
+	if h and not a then return "horde" end
+	return "both"
+end
+
+local EMBLEM = {
+	horde = { "Interface\\TargetingFrame\\UI-PVP-Horde", "|cffe0453aH|r" },
+	alliance = { "Interface\\TargetingFrame\\UI-PVP-Alliance", "|cff4a8fe7A|r" },
+}
+local emblemThere = {}
+local function emblem(side, size)
+	local e = EMBLEM[side]
+	if emblemThere[side] == nil then
+		local fn = rawget(_G, "GetFileIDFromPath")
+		local ok, id = false, nil
+		if type(fn) == "function" then ok, id = pcall(fn, e[1]) end
+		-- without the call the picture is assumed (every Classic client has it)
+		emblemThere[side] = type(fn) ~= "function" or (ok and type(id) == "number" and id > 0)
+	end
+	if not emblemThere[side] then return e[2] end
+	return ("|T%s:%d:%d:0:0:64:64:0:40:0:40|t"):format(e[1], size, size)
+end
+
+function QL.FactionMarkup(faction, size)
+	size = size or 14
+	if faction == "horde" or faction == "alliance" then return emblem(faction, size) end
+	return emblem("horde", size) .. emblem("alliance", size)
 end
 
 -- "Dungeon: The Deadmines" in violet, or nil.

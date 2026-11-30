@@ -33,6 +33,8 @@ QL.defaults = {
 	arrowStyle = "theme", -- "theme" (round plate and ring, like the windows) | "classic" (the bare arrow)
 	arrowScale = 1,       -- the arrow's size
 	arrowGlow = true,     -- the soft glow behind it
+	dungeonMapAuto = true,    -- the dungeon map window opens when you go into a dungeon (DungeonRoute.lua)
+	dungeonRouteToast = true, -- and a card says which route was loaded
 	mapPaths = true,      -- your own routes: the "My route" panel on the world map
 	routeShow = "both",
 	routeLineStyle = "glow", -- the line's look: glow | thin | dashed | dotted | arrows
@@ -260,6 +262,8 @@ function QL.Command(msg)
 		if QL.CardDebug then QL.CardDebug() else QL.Chat(L("The arrow is not loaded: quit the game fully and start it again (new files need a restart).")) end
 	elseif cmd == "map" or cmd == "harita" then
 		if QL.ZoneMapDebug then QL.ZoneMapDebug(rest) else QL.Chat(L("The arrow is not loaded: quit the game fully and start it again (new files need a restart).")) end
+	elseif cmd == "dungeon" or cmd == "zindan" then
+		if QL.DungeonDebug then QL.DungeonDebug(rest) end
 	elseif cmd == "bul" or cmd == "find" then
 		if QL.FindCreatures then QL.FindCreatures(rest) end
 	elseif cmd == "plate" or cmd == "plaka" then
@@ -323,6 +327,9 @@ function QL.Command(msg)
 		QL.Chat("/ql hedef [id]  " .. L("where a quest's objectives come from"))
 		QL.Chat("/ql skill [id]  " .. L("what profession a quest needs, and what you have"))
 		QL.Chat("/ql map [area]  " .. L("what the client gives for a zone's map picture"))
+		QL.Chat("/ql dungeon [area]  " .. L("what the database gives for a dungeon: entrances and quests"))
+		QL.Chat("/ql dungeon test  " .. L("inside a dungeon: position, floors, map art and the database's creatures"))
+		QL.Chat("/ql dungeon map  " .. L("the dungeon map window with your route"))
 		QL.Chat("/ql travel [id]  " .. L("how to get to a quest in another zone or on another continent"))
 		QL.Chat("/ql here  " .. L("where you stand: map id and coordinates"))
 		QL.Chat("/ql actions  " .. L("why the quest item and target panel shows what it shows"))

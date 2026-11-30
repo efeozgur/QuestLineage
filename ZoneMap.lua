@@ -328,6 +328,13 @@ function QL.ZoneMapArt(uiMap)
 	local layer = artLayer(uiMap)
 	local files = api(C_Map, "GetMapArtLayerTextures", uiMap, 1)
 	if type(files) == "table" and #files > 0 then return layer or CLASSIC_LAYER, files, "client" end
+	-- a dungeon floor without client art: its classic picture files (DungeonMap.lua)
+	local tiles = QL.DungeonFloorTiles and QL.DungeonFloorTiles(uiMap)
+	if tiles then
+		files = {}
+		for i = 1, 12 do files[i] = tiles .. i end
+		return CLASSIC_LAYER, files, "dungeon"
+	end
 	local name = MAP_FILES[uiMap]
 	if not name then return layer or CLASSIC_LAYER, nil, nil end
 	files = {}
@@ -572,7 +579,7 @@ function Map:Fit(uiMap)
 	if fw <= 0 then fw = 620 end
 	if fh <= 0 then fh = 680 end
 	local top = self.compact and 0 or (76 + 20)
-	local availW, availH = fw - (self.compact and 0 or 48), fh - (self.compact and 0 or (76 + 34 + 40))
+	local availW, availH = fw - (self.compact and 0 or 48), fh - (self.compact and 0 or (76 + (self.footH or 34) + 40))
 	local w = math.max(120, availW)
 	local h = w / aspect
 	if h > availH then h = math.max(80, availH); w = h * aspect end
@@ -614,6 +621,7 @@ function Map:Show(area, ctx, focusId, animate)
 	end
 
 	self:SpotMode(false)
+	self:LeaveDungeon()
 	local uiMap = QL.AreaUiMap(area)
 	local w, h = self:Fit(uiMap)
 
@@ -1129,7 +1137,10 @@ function Map:MapButton(i)
 	local T = QL.Theme
 	b = T.Button(self.footFrame, 110, 22)
 	b:SetScript("OnClick", function(btn)
-		if self.view then
+		if self.dungeonView then
+			self.dungeonView.floor = btn.floor
+			if QL.RenderWindow then QL.RenderWindow(false) end
+		elseif self.view then
 			self.view.map = btn.map
 			if QL.RenderWindow then QL.RenderWindow(false) end
 		end
@@ -1151,6 +1162,89 @@ function Map:SpotMode(on)
 		for _, b in ipairs(self.mapButtons or {}) do b:Hide() end
 		if self.srcLegend then self.srcLegend:SetText("") end
 		self.view = nil
+		self.dungeonView = nil
+	end
+end
+
+-- A dungeon's map (the Dungeons tab): one floor at a time, a button per other floor under it.
+-- view = { area, floor } (floor nil: the player's floor when inside, else the first).
+-- back from a dungeon to a zone or a task's places: the route and its bar go, the foot is one row
+function Map:LeaveDungeon()
+	if self.droute and QL.HideDungeonRoute then QL.HideDungeonRoute(self) end
+	if self.routeBar then self.routeBar:Hide() end
+	if self.playBtn then self.playBtn:Hide() end
+	self.footH = nil
+	self.footFrame:SetHeight(34)
+end
+
+function Map:ShowDungeon(view, animate)
+	local T, C = QL.Theme, QL.Theme.C
+	self.frame:Show()
+	-- two rows under the map (not in a compact map): your route's bar, then the floors
+	if not self.compact then
+		self.footH = 66
+		self.footFrame:SetHeight(66)
+	end
+	self:SpotMode(true)
+	self.view = nil
+	self.dungeonView = view
+	for _, d in ipairs(self.spots or {}) do d:Hide() end
+	if self.srcLegend then self.srcLegend:SetText("") end
+	local floors = QL.DungeonFloors and QL.DungeonFloors(view.area) or {}
+	if not view.floor then
+		view.floor = QL.DungeonFloorOf and QL.DungeonFloorOf(view.area, (QL.PlayerPosition())) or 1
+	end
+	view.floor = math.max(1, math.min(view.floor, math.max(1, #floors)))
+	local floor = floors[view.floor]
+	local info = QL.DungeonInfo and QL.DungeonInfo(view.area)
+	self.kicker:SetText(L("Dungeon map"))
+	self.title:SetText(info and info.name or ("#" .. tostring(view.area)))
+	if #floors == 0 then
+		self.sub:SetText(L("No map of this dungeon on this client."))
+	else
+		self.sub:SetText(L("Floor %d of %d"):format(view.floor, #floors))
+	end
+	self:Fit(floor and floor.map or nil)
+	if floor and not floor.art then self.noArt:SetText(L("No map picture for this floor on this client")) end
+	-- the other floors
+	local bi, prev = 0, nil
+	if #floors > 1 then
+		for n = 1, #floors do
+			bi = bi + 1
+			local b = self:MapButton(bi)
+			b.floor = n
+			b:SetLabel(L("Floor %d"):format(n))
+			b:SetWidth(70)
+			b:SetActive(n == view.floor)
+			b:ClearAllPoints()
+			if prev then b:SetPoint("LEFT", prev, "RIGHT", 6, 0) else b:SetPoint("BOTTOMLEFT", self.footFrame, "BOTTOMLEFT", 12, 6) end
+			b:Show()
+			prev = b
+		end
+	end
+	for i = bi + 1, #(self.mapButtons or {}) do self.mapButtons[i]:Hide() end
+	self.foot:SetText("")
+	-- your route on it, its bar, and the map window for playing
+	if QL.DrawDungeonRoute then QL.DrawDungeonRoute(self, view) end
+	if not self.compact and QL.RefreshDungeonRouteBar then
+		QL.RefreshDungeonRouteBar(self)
+		if not self.playBtn then
+			self.playBtn = T.Button(self.footFrame, 150, 24)
+			self.playBtn:SetPoint("BOTTOMRIGHT", self.footFrame, "BOTTOMRIGHT", -12, 6)
+			self.playBtn:SetScript("OnClick", function()
+				if self.dungeonView and QL.ShowDungeonMapWindow then QL.ShowDungeonMapWindow(self.dungeonView.area) end
+			end)
+		end
+		self.playBtn:SetLabel(L("Open while playing"))
+		self.playBtn:Show()
+	end
+	self:PlacePlayer()
+	if animate then
+		self.clockReset()
+		self.box:SetAlpha(0)
+		self.animating = true
+	else
+		self.box:SetAlpha(1)
 	end
 end
 
@@ -1159,6 +1253,8 @@ function Map:ShowSpots(view, ctx, animate)
 	local f = self.frame
 	f:Show()
 	self:SpotMode(true)
+	self:LeaveDungeon()
+	self.dungeonView = nil
 	self.view = view
 	view.data = view.data or QL.TaskSources(view.kind, view.id)
 	local data = view.data
@@ -1234,6 +1330,7 @@ function Map:ShowSpots(view, ctx, animate)
 			bi = bi + 1
 			local b = self:MapButton(bi)
 			b.map = m.map
+			b:SetActive(false)
 			b:SetLabel(((QL.MapName and QL.MapName(m.map)) or ("#" .. m.map)) .. " (" .. m.count .. ")")
 			b:SetWidth(math.max(70, (b.label and b.label.GetStringWidth and b.label:GetStringWidth() or 90) + 20))
 			b:ClearAllPoints()

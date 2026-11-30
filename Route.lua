@@ -917,6 +917,12 @@ end)
 -- calls onDone(ids) at once when there are none; else it asks "Add them too" (onDone(ids)) / "Leave
 -- them out" (onDone(ids without them)) / Cancel (nothing).
 local dungeonYes = {}
+-- quests the player already chose as dungeon quests (the Dungeons tab's "Add to route"): not asked
+-- again this session; off = forget them (asked again)
+function QL.MarkDungeonYes(ids, off)
+	for _, id in ipairs(ids or {}) do dungeonYes[id] = (not off) or nil end
+end
+
 function QL.RouteDungeonQuests(ids, ctx)
 	ctx = ctx or QL.Context()
 	local out = {}

@@ -1,5 +1,45 @@
 # Changelog
 
+## 0.2.4 (not released yet)
+
+### New
+- **Dungeons tab.** A new button on the navigation rail lists every dungeon, raid and battleground
+  (those without quests for your character too, so their maps can be opened): those in your level band first ("For your level"), then
+  dungeons, raids and battlegrounds, each with its level band, done count and quests to take. Open
+  one to see its quests (a quest belongs to a dungeon when it is set there or needs a creature that
+  lives there), sorted and filtered like a zone's. Under them, "Point at the entrance" turns the
+  arrow to the entrance the database gives (when it has one; never guessed) and "Add to route" /
+  "Start a route" puts the quests you have or can take now into your route without asking the
+  dungeon question again. `/ql dungeon [area]` shows what the database gives for a dungeon.
+  `/ql dungeon test` (inside a dungeon) shows what the client and the database give there: your
+  position, the floors, the map pictures and the creatures with spots.
+- **Inside, outside and a plan for a dungeon.** Over a dungeon's quests: All · Inside · Outside ·
+  Plan. Inside are the quests done in the dungeon (marked when they are picked up or handed in
+  outside); outside are their prerequisites (a few steps back), the quests that lead to it and what
+  it opens. Plan lays it out in three parts: before you go in (prerequisites, pick-ups outside),
+  inside the dungeon, and the turn-ins outside after; quests still too high or locked are counted,
+  not planned. "Start a route" / "Add to route" now follows that plan (with a route running you can
+  add to it or start the plan as a new route).
+- **Dungeon maps.** Open a dungeon on the Dungeons tab and its map shows in the middle of the
+  window, one floor at a time with a button per floor. Where the client gives no map art for a
+  dungeon, its classic floor pictures are drawn from the game's own files. Every dungeon is listed,
+  also those without quests for your character.
+- **Your own routes on dungeon maps.** Under a dungeon's map: Edit, then click to put points down
+  (Shift-click puts one between two, drag moves, right-click removes), Undo, Clear, New for another
+  route, ‹ › to switch routes. Routes are saved per dungeon for all your characters. When you go into
+  a dungeon its route is loaded: a small dungeon map window opens with the route and a "ROUTE LOADED"
+  card says which (both can be turned off: Settings > Route > Dungeons). Where the game shows your
+  position inside, your dot is on the map and the next point moves on as you reach it; where it
+  does not, ‹ › move it on. `/ql dungeon map` opens the window.
+- **Bosses on your dungeon route.** While editing, click a point and pick who is there from the
+  dungeon's creatures (elites first). The point then shows the boss's face, larger, with its name
+  and number, on the Dungeons tab's map and in the dungeon map window. (The database has no places
+  inside dungeons, so bosses go where you put them.)
+- **Horde and Alliance emblems** before every dungeon quest, and switches to list your own quests,
+  the Horde's, the Alliance's or all of them.
+- **A Dungeons side tab** on the current quest window, under Route planner and Zone progress: it
+  opens the Dungeons page, on the current quest's dungeon when it is a dungeon quest.
+
 ## 0.2.3 (2026-11-30)
 
 ### New

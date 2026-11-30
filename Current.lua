@@ -637,7 +637,16 @@ local function build()
 	local progress = sideTab("QuestLineageProgressButton", "nav_zones", "Progress", "Zone progress",
 		"How much of this zone you have done: the remaining quests, the done ones, its map.",
 		function() if QL.ToggleZoneProgress then QL.ToggleZoneProgress() end end)
-	frame.sideTabs = { planner, progress }
+	local dungeons = sideTab("QuestLineageDungeonsButton", "nav_dungeons", "Dungeons", "Dungeons",
+		"Every dungeon with quests for you: what is done inside and outside, and a plan for it. Opens on the current quest's dungeon when it is one.",
+		function()
+			local w = rawget(_G, "QuestLineageFrame")
+			if w and w:IsShown() and QL.DB().page == "dungeons" then w:Hide(); return end
+			local cur = QL.CurrentQuest and QL.CurrentQuest()
+			local d = cur and QL.QuestDungeon and QL.QuestDungeon(cur)
+			if QL.OpenDungeons then QL.OpenDungeons(d and d.area or nil) end
+		end)
+	frame.sideTabs = { planner, progress, dungeons }
 	-- they go and come with the window
 	frame:HookScript("OnShow", function() if QL.PlaceSideTabs then pcall(QL.PlaceSideTabs) end end)
 	frame:HookScript("OnHide", function()
@@ -645,6 +654,7 @@ local function build()
 	end)
 	frame.plannerClip = planner.clip
 	frame.progressTab = progress
+	frame.dungeonsTab = dungeons
 	frame.planner = planner
 	-- the EN | TR tab sits just left of the gear on the same edge
 	if frame.logHead and frame.logHead.lang then

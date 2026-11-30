@@ -93,7 +93,7 @@ LibQuestieDB = {
 				uiMapIdToAreaId = "return { [1411] = 14, [1412] = 215 }",
 				uiMapIdToAreaIdOverride = "return { [1414] = 10073 }",
 				subZoneToParentZone = "return { [220] = 215 }",
-				dungeons = { [1581] = { "The Deadmines", { 10029 }, 40, {} }, [2717] = { "Molten Core", nil, 51, {} } },
+				dungeons = { [1581] = { "The Deadmines", { 10029 }, 40, { { 14, 42.6, 71.8 }, { "bad" } } }, [2717] = { "Molten Core", nil, 51, {} } },
 				areaIdToUiMapId = "return { [14] = 1411, [215] = 1412 }",
 			} }
 		end,
@@ -108,6 +108,7 @@ for _, file in ipairs({ "Core.lua", "Locale.lua", "Data.lua", "Zone.lua", "State
 	assert(loadfile(file))("QuestLineage", QL)
 end
 QL.QUESTS = QUESTS
+QL.NPCS = NPCS
 
 -- A human character's context.
 function QL.TestContext(over)

@@ -31,6 +31,7 @@ local ZONE_ROW_H, SEARCH_ROW_H = 66, 50
 local win
 local focusId
 local mapMode = false -- the Zones tab shows the picked zone's map in the middle (ZoneMap.lua)
+local dungeonView -- the Dungeons tab's map in the middle: { area, floor } (ZoneMap.lua Map:ShowDungeon)
 local spotView       -- a task's places on the map in the middle: { kind, id, name, questId, map }
 
 local function L(s) return QL.L(s) end
@@ -665,6 +666,416 @@ local function renderZones()
 	end
 end
 
+-- Sidebar: Dungeons (every dungeon, raid and battleground with quests for the character; a click
+-- lists that dungeon's quests, with "Point at the entrance" and "Add to route" under them) -------
+
+local DUNGEON_GROUPS = {
+	{ key = "level", label = "For your level" },
+	{ key = "dungeon", label = "Dungeons" },
+	{ key = "raid", label = "Raids" },
+	{ key = "battleground", label = "Battlegrounds" },
+}
+
+local function dungeonKindLabel(kind)
+	return kind == "raid" and L("Raid") or (kind == "battleground" and L("Battleground") or L("Dungeon"))
+end
+
+local function dungeonTip(self, tip)
+	zoneTip(self, tip)
+	local d = self.zone
+	tip:AddLine(dungeonKindLabel(d.kind) .. "  ·  " .. (#(d.entrances or {}) > 0 and L("Entrance known") or L("Entrance not in the database")), 0.6, 0.65, 0.7)
+end
+
+-- the dungeon's plan (Zone.lua QL.DungeonPlan) without quests that are already route stops
+local function dungeonRoutePlan(area, ctx)
+	local plan = QL.DungeonPlan(area, ctx)
+	local skip = {}
+	for _, id in ipairs(plan.ids) do if QL.RouteStop and QL.RouteStop(id) then skip[id] = true end end
+	local ids, steps = {}, {}
+	for _, id in ipairs(plan.ids) do if not skip[id] then ids[#ids + 1] = id end end
+	for _, s in ipairs(plan.steps) do if not skip[s.id] then steps[#steps + 1] = s end end
+	return ids, steps, plan
+end
+
+-- The dungeon's plan as a route: outside work first, then inside, then the turn-ins outside.
+-- With a route running: add to it, or keep it waiting and start the plan as a new route.
+function QL.DungeonAddToRoute(area)
+	local ids, steps = dungeonRoutePlan(area, QL.Context())
+	if #ids == 0 then
+		QL.Print(L("No quests of this dungeon to add."), "info")
+		return 0
+	end
+	-- chosen here as dungeon quests: the dungeon question is not asked again
+	if QL.MarkDungeonYes then QL.MarkDungeonYes(ids) end
+	local function done(n)
+		if n > 0 then QL.Print(L("%d dungeon quests added to the route."):format(n), "success") end
+		QL.RenderWindow(false)
+	end
+	local function begin()
+		if QL.StartRoute(ids, false, nil, steps) == false then return end
+		done(#ids)
+	end
+	if not QL.RouteActive() then begin(); return #ids end
+	local name = QL.RouteName and QL.RouteName() or L("Route")
+	local info = QL.RouteInfo and QL.RouteInfo()
+	local text = L("%s is running (%d stops left)."):format(name, info and #info.order or 0) .. "\n\n"
+		.. L("Add this plan's quests to it, or keep it waiting and start the plan as a new route? A waiting route can be continued later under My routes.")
+	local room = QL.RouteRoom and QL.RouteRoom()
+	if not room then
+		text = text .. "\n\n" .. L("%d routes are kept already: delete one under My routes to start a new one."):format(QL.MAX_ROUTES or 10)
+	end
+	QL.Theme.Confirm(L("A ROUTE IS RUNNING"), text, L("Add to the route"), function()
+		QL.MergeIntoRoute(ids, steps)
+		done(#ids)
+	end, room and L("Start as a new route") or nil, room and begin or nil)
+	return #ids
+end
+
+function QL.DungeonPointEntrance(area)
+	local info = QL.DungeonInfo and QL.DungeonInfo(area)
+	local spots = info and info.entrances or {}
+	if #spots == 0 then
+		QL.Print(L("The database has no entrance for this dungeon."), "warn")
+		return false
+	end
+	local best = spots[1]
+	if #spots > 1 and QL.Locate then
+		local loc = QL.Locate({ points = spots })
+		if loc and loc.point then best = loc.point end
+	end
+	QL.SetArrowPoint(best.map, best.x, best.y, { title = info.name, label = L("Entrance (database spot)") })
+	return true
+end
+
+local function renderDungeonList(page, ctx)
+	local T, C = QL.Theme, QL.Theme.C
+	local list = page.list
+	page.back:Hide()
+	page.mapBtn:Hide()
+	page.foot:Hide()
+	page.scopes:Hide()
+	page.factions:Hide()
+	page.list:SetPoint("TOPLEFT", 0, -102)
+	page.list:SetPoint("BOTTOMRIGHT", 0, 8)
+	page.zone:SetText(L("Dungeons"))
+	page.filter:SetPlaceholder(L("Filter dungeons by name"))
+	page:ShowSort(false)
+	local all = QL.DungeonOverview(ctx)
+	local q = pageQuery(page)
+	local groups = {}
+	local shown, open = 0, 0
+	for _, d in ipairs(all) do
+		if not q or d.name:lower():find(q, 1, true) then
+			local key = d.kind
+			if d.kind ~= "battleground" and d.minLevel and ctx.level and select(2, QL.ZoneBand(d.minLevel, d.maxLevel, ctx.level)) == "inside" then key = "level" end
+			groups[key] = groups[key] or {}
+			table.insert(groups[key], d)
+			shown = shown + 1
+			if d.available + d.active > 0 then open = open + 1 end
+		end
+	end
+	if q then
+		page.sub:SetText(L("%d of %d match"):format(shown, #all))
+	elseif #all == 0 then
+		page.sub:SetText(L("No dungeon quests for your character found."))
+	else
+		page.sub:SetText(L("%d places · %d with quests to take"):format(shown, open))
+	end
+	local i, y = 0, 0
+	for _, g in ipairs(DUNGEON_GROUPS) do
+		if groups[g.key] then
+			i = i + 1
+			local h = placeRow(list, i, y, ZONES_HEAD_H)
+			h.isHeader = true
+			h.title:SetPoint("TOPLEFT", 18, -12)
+			h.title:SetText(L(g.label):upper())
+			h.title:SetTextColor(unpack(C.dim))
+			h.sub:Hide(); h.sep:Hide()
+			selectRow(h, false)
+			T.Color(h.bg, C.sidebar)
+			y = y + ZONES_HEAD_H
+			for _, d in ipairs(groups[g.key]) do
+				i = i + 1
+				local r = placeRow(list, i, y, ZONES_ROW_H)
+				r.zone = d
+				r.tipFn = dungeonTip
+				r.onClick = function(self)
+					QL.DB().dungeonsArea = self.zone.area
+					mapMode, focusId = true, nil
+					if page.filter:GetText() ~= "" then page.filter:SetText("") end
+					QL.RenderWindow(false)
+				end
+				r.title:SetText(d.name)
+				r.title:SetTextColor(unpack((d.available + d.active > 0 or d.total == 0) and C.text or C.muted))
+				local parts = {}
+				if g.key == "level" then parts[#parts + 1] = T.Hex(C.accent2) .. dungeonKindLabel(d.kind) .. "|r" end
+				local lt = zoneLevelText(d, ctx.level)
+				if lt then parts[#parts + 1] = lt end
+				if d.total > 0 then
+					parts[#parts + 1] = L("%d/%d done"):format(d.done, d.total)
+				else
+					parts[#parts + 1] = L("No quests for you")
+				end
+				if d.active > 0 then parts[#parts + 1] = T.Hex(T.STATUS.active) .. L("%d in your log"):format(d.active) .. "|r" end
+				r.sub:SetText(table.concat(parts, "  ·  "))
+				if d.available > 0 then
+					r.chip:SetText(L("%d to take"):format(d.available))
+					r.chip:SetTextColor(C.text[1], C.text[2], C.text[3], 1)
+				end
+				if not r.bar then
+					r.bar = T.Bar(r, 3)
+					r.bar:SetPoint("BOTTOMLEFT", 18, 12)
+					r.bar:SetPoint("BOTTOMRIGHT", -16, 12)
+				end
+				if d.total > 0 then
+					r.bar:SetValue(d.done / d.total, d.done >= d.total and T.STATUS.done or nil)
+					r.bar:Show()
+				else
+					r.bar:Hide()
+				end
+				selectRow(r, false)
+				y = y + ZONES_ROW_H
+			end
+		end
+	end
+	hideRows(list, i + 1)
+	list:SetContentHeight(y + 8)
+end
+
+local STAGE_VERB = { pickup = "Pick up", objective = "Do", turnin = "Turn in" }
+local REL_LABEL = { before = "Before the dungeon", breadcrumb = "Leads to it", after = "Opens after it" }
+local SCOPES = { { "all", "All" }, { "inside", "Inside" }, { "outside", "Outside" }, { "plan", "Plan" } }
+
+local FACTIONS = { { "mine", "Mine", 58 }, { "horde", "Horde", 66 }, { "alliance", "Alliance", 74 }, { "all", "All", 46 } }
+
+function QL.DungeonFactionFilter()
+	local f = QL.DB().dungeonFaction
+	for _, e in ipairs(FACTIONS) do if e[1] == f then return f end end
+	return "mine"
+end
+
+local function playerFaction()
+	local ok, f = pcall(UnitFactionGroup or function() return nil end, "player")
+	return ok and type(f) == "string" and f:lower() or nil
+end
+
+local function factionOk(row, filter)
+	if filter == "mine" then return row.mine ~= false end
+	if filter == "all" then return true end
+	return row.faction == filter or row.faction == "both"
+end
+
+function QL.DungeonScope()
+	local s = QL.DB().dungeonScope
+	for _, e in ipairs(SCOPES) do if e[1] == s then return s end end
+	return "all"
+end
+
+-- a plan's step rows under their headings: before you go in / inside / after
+local function renderDungeonPlan(page, ctx, area, list)
+	local T, C = QL.Theme, QL.Theme.C
+	local _, _, plan = dungeonRoutePlan(area, ctx)
+	local i, y = 0, 0
+	local parts = {
+		{ plan.before, "Before you go in", T.STATUS.ready },
+		{ plan.inside, "Inside the dungeon", C.accent2 },
+		{ plan.after, "After: turn in outside", T.STATUS.done },
+	}
+	for _, part in ipairs(parts) do
+		if #part[1] > 0 then
+			i = i + 1
+			local h = placeRow(list, i, y, ZONES_HEAD_H)
+			h.isHeader = true
+			h.title:SetPoint("TOPLEFT", 18, -12)
+			h.title:SetText((L(part[2]) .. "  (" .. #part[1] .. ")"):upper())
+			h.title:SetTextColor(part[3][1], part[3][2], part[3][3], 1)
+			h.sub:Hide(); h.sep:Hide()
+			selectRow(h, false)
+			T.Color(h.bg, C.sidebar)
+			y = y + ZONES_HEAD_H
+			for n, step in ipairs(part[1]) do
+				i = i + 1
+				local r = placeRow(list, i, y, SEARCH_ROW_H)
+				local id = step.id
+				r.questId, r.openId, r.planStep = id, id, step
+				r.arrowOnClick = true
+				r.title:SetText(T.Hex(part[3]) .. L(STAGE_VERB[step.stage] or step.stage) .. "|r  " .. QL.QuestTitle(id))
+				r.title:SetTextColor(unpack(QL.TitleColor(id, ctx) or C.text))
+				local stop = QL.RouteStop and QL.RouteStop(id)
+				r.sub:SetText((QL.QuestLevel(id) and (QL.LevelMarkup(id, ctx) .. "  ·  ") or "")
+					.. T.Hex(T.STATUS[QL.NodeStatus(id, ctx)] or T.STATUS.locked) .. QL.StatusLabel(id, QL.NodeStatus(id, ctx), ctx) .. "|r"
+					.. (stop and ("  ·  " .. T.Hex(C.accent) .. L("Route stop %d"):format(stop) .. "|r") or ""))
+				if step.stage == "turnin" then
+					local xp = QL.QuestXPAt(id, ctx.level)
+					if xp then
+						r.chip:SetText("+" .. QL.XPText(xp))
+						r.chip:SetTextColor(C.accent[1], C.accent[2], C.accent[3], 1)
+					end
+				end
+				selectRow(r, id == focusId)
+				y = y + SEARCH_ROW_H
+			end
+		end
+	end
+	if i == 0 then
+		i = 1
+		local h = placeRow(list, i, y, ZONES_ROW_H)
+		h.isHeader = true
+		h.title:SetPoint("TOPLEFT", 18, -12)
+		h.title:SetText(L("Nothing to plan here right now."))
+		h.title:SetTextColor(unpack(C.muted))
+		h.sub:SetText(L("Quests too high for you or still locked are left out."))
+		h.sep:Hide()
+		selectRow(h, false)
+		y = y + ZONES_ROW_H
+	end
+	local notes = {}
+	if plan.tooHigh > 0 then notes[#notes + 1] = L("%d too high"):format(plan.tooHigh) end
+	if plan.locked > 0 then notes[#notes + 1] = L("%d locked"):format(plan.locked) end
+	page.sub:SetText(L("%d steps: %d before, %d inside, %d after"):format(#plan.steps, #plan.before, #plan.inside, #plan.after)
+		.. (#notes > 0 and ("  ·  " .. table.concat(notes, ", ")) or ""))
+	hideRows(list, i + 1)
+	list:SetContentHeight(y + 8)
+end
+
+local function renderDungeonQuests(page, ctx, area)
+	local T, C = QL.Theme, QL.Theme.C
+	local list = page.list
+	page.back:SetLabel("‹  " .. L("Dungeons"))
+	page.back:Show()
+	page.mapBtn:SetLabel(L("Map"))
+	page.mapBtn:SetActive(mapMode)
+	page.mapBtn:Show()
+	local d
+	for _, e in ipairs(QL.DungeonOverview(ctx)) do if e.area == area then d = e; break end end
+	local info = d or (QL.DungeonInfo and QL.DungeonInfo(area))
+	page.zone:SetText(info and info.name or (QL.AreaName(area) or ("#" .. area)))
+	page.filter:SetPlaceholder(L("Filter quests by name"))
+	local scope = QL.DungeonScope()
+	page:ShowSort(scope ~= "plan")
+	-- the scope switches: all / inside / outside / plan
+	page.scopes:Show()
+	for key, b in pairs(page.scopeButtons) do
+		b:SetLabel(L(b.text))
+		b:SetActive(key == scope)
+	end
+	-- the faction switches (not over the plan: it is always your own quests)
+	local faction = QL.DungeonFactionFilter()
+	page.factions:SetShown(scope ~= "plan")
+	page.list:SetPoint("TOPLEFT", 0, scope ~= "plan" and -164 or -136)
+	for key, b in pairs(page.factionButtons) do
+		b:SetLabel(L(b.text))
+		b:SetActive(key == faction)
+	end
+	-- the footer: entrance and route
+	page.foot:Show()
+	page.list:SetPoint("BOTTOMRIGHT", 0, page.foot:GetHeight() + 4)
+	local hasEntrance = info and info.entrances and #info.entrances > 0
+	page.entrance:SetLabel(L("Point at the entrance"))
+	page.entrance:SetAlpha(hasEntrance and 1 or 0.4)
+	page.entrance.area, page.entrance.known = area, hasEntrance
+	local toRoute = #(dungeonRoutePlan(area, ctx))
+	page.addRoute:SetLabel(QL.RouteActive() and L("Add to route") or L("Start a route"))
+	page.addRoute:SetAlpha(toRoute > 0 and 1 or 0.4)
+	page.addRoute.area, page.addRoute.count = area, toRoute
+	if scope == "plan" then
+		renderDungeonPlan(page, ctx, area, list)
+		return
+	end
+	local rows = {}
+	for _, row in ipairs(QL.DungeonRelated(area, ctx)) do
+		if (scope == "all" or row.place == scope) and factionOk(row, faction) then rows[#rows + 1] = row end
+	end
+	local mySide = playerFaction()
+	local TIER = { ready = 1, active = 1, available = 1, toolow = 2, locked = 2 }
+	sortRows(rows, QL.DB()[page.sortKey], ctx, function(row)
+		local tier = TIER[row.status] or 3
+		return tier, row.id, tier < 3 and QL.QuestXPAt(row.id, ctx.level) or nil, row.level
+	end)
+	local q = pageQuery(page)
+	local total = #rows
+	if q then
+		local kept = {}
+		for _, row in ipairs(rows) do if questMatches(row.id, q) then kept[#kept + 1] = row end end
+		rows = kept
+		page.sub:SetText(L("%d of %d match"):format(#rows, total))
+	elseif d then
+		local lt = zoneLevelText(d, ctx.level)
+		page.sub:SetText(T.Hex(C.accent2) .. dungeonKindLabel(d.kind) .. "|r  ·  " .. (lt and (lt .. "  ·  ") or "")
+			.. (d.total > 0 and (L("%d/%d done"):format(d.done, d.total) .. "  ·  " .. L("%d to take"):format(d.available)) or L("No quests for you")))
+	else
+		page.sub:SetText(L("No quests for your character here."))
+	end
+	local y = 0
+	for i, row in ipairs(rows) do
+		local id, st = row.id, row.status
+		local r = placeRow(list, i, y, SEARCH_ROW_H)
+		r.questId, r.openId = id, id
+		local faded = st == "done" or st == "closed" or st == "other"
+		r.arrowOnClick = not faded
+		r.sub:SetPoint("RIGHT", r, "RIGHT", -86, 0)
+		if st == "available" or st == "active" or st == "ready" then
+			r.distId = id
+			r.dist:SetText(QL.DistanceMarkup and QL.DistanceMarkup(id, ctx) or "")
+		end
+		local pointed = QL.ArrowQuest and QL.ArrowQuest() == id
+		local stop = QL.RouteStop and QL.RouteStop(id)
+		r.title:SetText((pointed and (T.Hex(C.accent) .. "» |r") or "") .. (QL.FactionMarkup and (QL.FactionMarkup(row.faction, 13) .. " ") or "")
+			.. ((not faded and QL.GearMark) and QL.GearMark(id, ctx) or "") .. QL.QuestTitle(id))
+		r.title:SetTextColor(unpack(faded and C.muted or (QL.TitleColor(id, ctx) or C.text)))
+		local s = T.STATUS[st] or T.STATUS.locked
+		local chain = QL.ChainSummary(id, ctx)
+		local statusText = QL.StatusLabel(id, st, ctx)
+		if row.mine == false and row.faction ~= "both" and mySide and row.faction ~= mySide then statusText = L("Other faction") end
+		-- where it is done: inside (and which ends are outside) or how it hangs on the dungeon
+		local where
+		if row.rel == "dungeon" then
+			local outs = {}
+			if row.pickupOut then outs[#outs + 1] = L("pick up outside") end
+			if row.turninOut then outs[#outs + 1] = L("turn in outside") end
+			where = T.Hex(C.accent2) .. L("Inside") .. "|r" .. (#outs > 0 and (" (" .. table.concat(outs, ", ") .. ")") or "")
+		else
+			where = T.Hex(T.STATUS.ready) .. L(REL_LABEL[row.rel] or "Outside") .. "|r"
+		end
+		r.sub:SetText((row.level and (QL.LevelMarkup(id, ctx) .. "  ·  ") or "")
+			.. T.Hex(s) .. statusText .. "|r  ·  " .. where
+			.. (chain and ("  ·  " .. L("Chain %d/%d"):format(chain.index, chain.total)) or "")
+			.. (stop and ("  ·  " .. T.Hex(C.accent) .. L("Route stop %d"):format(stop) .. "|r") or ""))
+		local xp = (not faded) and QL.QuestXPAt(id, ctx.level) or nil
+		if xp then
+			r.chip:SetText("+" .. QL.XPText(xp))
+			r.chip:SetTextColor(C.accent[1], C.accent[2], C.accent[3], 1)
+		end
+		selectRow(r, id == focusId)
+		y = y + SEARCH_ROW_H
+	end
+	hideRows(list, #rows + 1)
+	list:SetContentHeight(y + 8)
+end
+
+local function renderDungeons()
+	local page = win.dungeonsPage
+	if QL.DataStatus() ~= "ok" or not QL.IndexReady() then
+		page.back:Hide()
+		page.mapBtn:Hide()
+		page.foot:Hide()
+		page.scopes:Hide()
+		page.factions:Hide()
+		page.zone:SetText(L("Dungeons"))
+		hideRows(page.list, 1)
+		if QL.DataStatus() ~= "ok" then
+			page.sub:SetText(L("QuestieDB is missing."))
+		else
+			page.sub:SetText(L("Building the chain index..."))
+			QL.WhenIndexed(QL.RenderWindow)
+		end
+		return
+	end
+	local ctx = QL.Context()
+	local area = QL.DB().dungeonsArea
+	if type(area) == "number" then renderDungeonQuests(page, ctx, area) else renderDungeonList(page, ctx) end
+end
+
 -- Sidebar: Search ---------------------------------------------------------------------------
 
 -- Sidebar: Class (the character's class quests: chains and single quests; open ones first, by
@@ -1050,6 +1461,28 @@ local function renderMain(animate)
 		return
 	end
 	win.shownSpots = nil
+	-- a dungeon open on the Dungeons tab: its map in the middle (a quest click shows its tree)
+	local dungeonArea = mapMode and QL.DB().page == "dungeons" and type(QL.DB().dungeonsArea) == "number" and QL.DB().dungeonsArea or nil
+	if dungeonArea then
+		local ctx = QL.Context()
+		if not dungeonView or dungeonView.area ~= dungeonArea then dungeonView = { area = dungeonArea } end
+		setEmpty(nil)
+		win.canvasScroll:Hide()
+		local zm = win.zoneMap
+		zm:ShowDungeon(dungeonView, win.shownDungeon ~= dungeonArea)
+		win.shownDungeon = dungeonArea
+		win.shownMapArea = nil
+		zm.treeBtn:SetLabel(L("Show chain tree"))
+		zm.treeBtn:SetShown(focusId ~= nil)
+		local chain = focusId and QL.BuildChain(focusId, ctx)
+		if chain then
+			win.inspector:Show(focusId, chain)
+		else
+			win.inspector:Clear(L("Pick a quest on the left"), L("Its details show here; the map stays."))
+		end
+		return
+	end
+	win.shownDungeon = nil
 	local mapArea = mapMode and QL.DB().page == "zones" and type(QL.DB().zonesArea) == "number" and QL.DB().zonesArea or nil
 	win.canvasScroll:SetShown(not mapArea)
 	if mapArea then
@@ -1176,16 +1609,19 @@ function QL.RenderWindow(animate)
 	win.zoneTab:SetLabel(L("Chains"))
 	win.classTab:SetLabel(L("Class"))
 	win.zonesTab:SetLabel(L("Zones"))
+	win.dungeonsTab:SetLabel(L("Dungeons"))
 	win.searchTab:SetLabel(L("Search"))
 	win.questsTab:SetActive(page == "quests")
 	win.zoneTab:SetActive(page == "zone")
 	win.classTab:SetActive(page == "class")
 	win.zonesTab:SetActive(page == "zones")
+	win.dungeonsTab:SetActive(page == "dungeons")
 	win.searchTab:SetActive(page == "search")
 	win.questsPage:SetShown(page == "quests")
 	win.zonePage:SetShown(page == "zone")
 	win.classPage:SetShown(page == "class")
 	win.zonesPage:SetShown(page == "zones")
+	win.dungeonsPage:SetShown(page == "dungeons")
 	win.searchPage:SetShown(page == "search")
 	win.headerSub:SetText(L("Quest chains"))
 	if win.brand then win.brand:Refresh() end
@@ -1199,6 +1635,7 @@ function QL.RenderWindow(animate)
 	elseif page == "zone" then safe("zone list", renderZone)
 	elseif page == "class" then safe("class list", renderClass)
 	elseif page == "zones" then safe("zones", renderZones)
+	elseif page == "dungeons" then safe("dungeons", renderDungeons)
 	else safe("search", renderSearch) end
 	if animate == nil then animate = win.shownFocus ~= focusId end
 	win.shownFocus = focusId
@@ -1443,6 +1880,7 @@ local function createWindow()
 		{ "zoneTab", "nav_chains", "zone" },
 		{ "classTab", "nav_class", "class" },
 		{ "zonesTab", "nav_zones", "zones" },
+		{ "dungeonsTab", "nav_dungeons", "dungeons" },
 		{ "searchTab", "nav_search", "search" },
 	}) do
 		local b = T.RailButton(rail, MEDIA .. item[2], RAIL_W - 1, 62)
@@ -1451,6 +1889,7 @@ local function createWindow()
 		b:SetScript("OnClick", function()
 			-- the Zones button on its own page goes back to the zone list
 			if key == "zones" and QL.DB().page == "zones" then QL.DB().zonesArea = nil end
+			if key == "dungeons" and QL.DB().page == "dungeons" then QL.DB().dungeonsArea = nil end
 			QL.ShowPage(key)
 		end)
 		f[item[1]] = b
@@ -1649,6 +2088,134 @@ local function createWindow()
 	zs.zone:SetPoint("RIGHT", zs, "RIGHT", -170, 0)
 	f.zonesPage = zs
 
+	-- the dungeons page: the dungeon list, or one dungeon's quests with a way back and a footer
+	local dp = zonePage("sortDungeonQuests")
+	dp.back = T.Button(dp, 96, 22)
+	dp.back:SetPoint("TOPRIGHT", -16, -6)
+	dp.back:SetScript("OnClick", function()
+		QL.DB().dungeonsArea = nil
+		if dp.filter:GetText() ~= "" then dp.filter:SetText("") end
+		QL.RenderWindow(false)
+	end)
+	dp.back:Hide()
+	-- back to the dungeon's map after a quest's tree was opened
+	dp.mapBtn = T.Button(dp, 58, 22)
+	dp.mapBtn:SetPoint("RIGHT", dp.back, "LEFT", -6, 0)
+	dp.mapBtn:SetScript("OnClick", function()
+		mapMode = true
+		QL.RenderWindow(false)
+	end)
+	dp.mapBtn:Hide()
+	dp.zone:SetPoint("RIGHT", dp, "RIGHT", -180, 0)
+	-- scope switches over a dungeon's quests: all / inside / outside / its plan (setting dungeonScope)
+	dp.scopes = CreateFrame("Frame", nil, dp)
+	dp.scopes:SetPoint("TOPLEFT", 16, -100)
+	dp.scopes:SetPoint("TOPRIGHT", -16, -100)
+	dp.scopes:SetHeight(26)
+	dp.scopeButtons = {}
+	do
+		local x = 0
+		for _, e in ipairs({ { "all", "All", 52 }, { "inside", "Inside", 62 }, { "outside", "Outside", 70 }, { "plan", "Plan", 62 } }) do
+			local b = T.Button(dp.scopes, e[3], 24)
+			b:SetPoint("TOPLEFT", x, 0)
+			x = x + e[3] + 4
+			b.text, b.scope = e[2], e[1]
+			b:SetScript("OnClick", function(self)
+				QL.Set("dungeonScope", self.scope)
+				QL.RenderWindow(false)
+			end)
+			local enter, leave = b:GetScript("OnEnter"), b:GetScript("OnLeave")
+			local tips = {
+				all = "Every quest of the dungeon and the ones around it.",
+				inside = "Quests done inside the dungeon (their pick-up or turn-in may be outside).",
+				outside = "Quests done outside: prerequisites, quests that lead to it, and what it opens.",
+				plan = "A plan for the dungeon: what to do before you go in, inside, and the turn-ins after.",
+			}
+			b:SetScript("OnEnter", function(self)
+				if enter then enter(self) end
+				local tip = QL.Tip()
+				tip:SetOwner(self, "ANCHOR_BOTTOM")
+				tip:AddLine(L(self.text), 1, 1, 1)
+				tip:AddLine(L(tips[self.scope]), 0.7, 0.7, 0.7, true)
+				tip:Show()
+			end)
+			b:SetScript("OnLeave", function(self)
+				if leave then leave(self) end
+				QL.Tip():Hide()
+			end)
+			dp.scopeButtons[e[1]] = b
+		end
+	end
+	dp.scopes:Hide()
+	-- faction switches: your quests / Horde / Alliance / all (setting dungeonFaction)
+	dp.factions = CreateFrame("Frame", nil, dp)
+	dp.factions:SetPoint("TOPLEFT", 16, -130)
+	dp.factions:SetPoint("TOPRIGHT", -16, -130)
+	dp.factions:SetHeight(26)
+	dp.factionButtons = {}
+	do
+		local x = 0
+		for _, e in ipairs(FACTIONS) do
+			local b = T.Button(dp.factions, e[3], 24)
+			b:SetPoint("TOPLEFT", x, 0)
+			x = x + e[3] + 4
+			b.text, b.faction = e[2], e[1]
+			if e[1] == "horde" or e[1] == "alliance" then
+				b.label:ClearAllPoints()
+				b.label:SetPoint("CENTER", 7, 0)
+				b.emblem = b:CreateTexture(nil, "OVERLAY")
+				b.emblem:SetSize(16, 16)
+				b.emblem:SetPoint("RIGHT", b.label, "LEFT", -2, 0)
+				b.emblem:SetTexture(e[1] == "horde" and "Interface\\TargetingFrame\\UI-PVP-Horde" or "Interface\\TargetingFrame\\UI-PVP-Alliance")
+				b.emblem:SetTexCoord(0, 40 / 64, 0, 40 / 64)
+			end
+			b:SetScript("OnClick", function(self)
+				QL.Set("dungeonFaction", self.faction)
+				QL.RenderWindow(false)
+			end)
+			dp.factionButtons[e[1]] = b
+		end
+	end
+	dp.factions:Hide()
+	local dfoot = CreateFrame("Frame", nil, dp)
+	dfoot:SetPoint("BOTTOMLEFT"); dfoot:SetPoint("BOTTOMRIGHT")
+	dfoot:SetHeight(52)
+	T.Fill(dfoot, C.header)
+	T.Line(dfoot, C.line, "TOP")
+	dp.foot = dfoot
+	dp.entrance = T.Button(dfoot, 140, 28)
+	dp.entrance:SetPoint("BOTTOMLEFT", 16, 12)
+	dp.entrance:SetScript("OnClick", function(self)
+		if self.area then QL.DungeonPointEntrance(self.area) end
+	end)
+	dp.addRoute = T.Button(dfoot, 112, 28)
+	dp.addRoute:SetPoint("LEFT", dp.entrance, "RIGHT", 8, 0)
+	dp.addRoute:SetScript("OnClick", function(self)
+		if self.area and (self.count or 0) > 0 then QL.DungeonAddToRoute(self.area) end
+	end)
+	for _, b in ipairs({ dp.entrance, dp.addRoute }) do
+		local enter, leave = b:GetScript("OnEnter"), b:GetScript("OnLeave")
+		b:SetScript("OnEnter", function(self)
+			if enter then enter(self) end
+			local tip = QL.Tip()
+			tip:SetOwner(self, "ANCHOR_TOP")
+			if self == dp.entrance then
+				tip:AddLine(L("Point at the entrance"), 1, 1, 1)
+				tip:AddLine(self.known and L("The arrow points at the entrance the database gives (nearest one when there are several).") or L("The database has no entrance for this dungeon."), 0.7, 0.7, 0.7, true)
+			else
+				tip:AddLine(self.label:GetText() or L("Add to route"), 1, 1, 1)
+				tip:AddLine((self.count or 0) > 0 and L("The dungeon's plan goes into the route (%d quests): the work outside first, then inside, then the turn-ins outside. See it under Plan."):format(self.count) or L("No quests of this dungeon to add."), 0.7, 0.7, 0.7, true)
+			end
+			tip:Show()
+		end)
+		b:SetScript("OnLeave", function(self)
+			if leave then leave(self) end
+			QL.Tip():Hide()
+		end)
+	end
+	dfoot:Hide()
+	f.dungeonsPage = dp
+
 	local sp = page()
 	sp.input = T.Input(sp, SIDEBAR_W - 32, 34)
 	sp.input:SetPoint("TOPLEFT", 16, -4)
@@ -1838,6 +2405,16 @@ end
 
 function QL.TaskSourcesShown() return spotView end
 
+-- the open dungeon from elsewhere (the current quest window's side tab): the Dungeons page, on the
+-- dungeon of the current quest when it is a dungeon quest
+function QL.OpenDungeons(area)
+	if not ensureWindow() then return end
+	if type(area) == "number" then QL.DB().dungeonsArea = area end
+	QL.DB().page = "dungeons"
+	mapMode, focusId = true, nil
+	if win:IsShown() then QL.RenderWindow(false) else win:Show() end
+end
+
 -- /ql bul <name>: the Search tab with that name, and every creature so named on the map.
 function QL.FindCreatures(text)
 	text = tostring(text or ""):gsub("^%s+", ""):gsub("%s+$", "")
@@ -1866,7 +2443,7 @@ end
 function QL.RefreshDistances()
 	if not win or not win:IsShown() or not QL.DistanceText then return end
 	local ctx = QL.Context()
-	for _, page in ipairs({ win.questsPage, win.zonePage, win.zonesPage }) do
+	for _, page in ipairs({ win.questsPage, win.zonePage, win.zonesPage, win.dungeonsPage }) do
 		if page:IsShown() then
 			for _, r in ipairs(page.list.rows) do
 				if r:IsShown() and r.distId then

@@ -1,0 +1,173 @@
+-- Dungeon maps: floors by name and picture files, the stand-ins without maps, the art handed to the map.
+local QL = dofile("tests/stubs.lua")
+local Check, Eq = QL.Check, QL.Eq
+assert(loadfile("DungeonMap.lua"))("QuestLineage", QL)
+QL.BuildIndexNow()
+
+Eq(table.concat(QL.DungeonDirNames("The Deadmines"), ","), "TheDeadmines,Deadmines,The", "folder names to try")
+Eq(table.concat(QL.DungeonDirNames("Ragefire Chasm"), ","), "RagefireChasm,Ragefire", "without 'The', the first word")
+
+-- The Deadmines: two uiMaps named like it (no client art), picture files for two floors
+local files = { ["Interface\\WorldMap\\TheDeadmines\\TheDeadmines1_1"] = 101, ["Interface\\WorldMap\\TheDeadmines\\TheDeadmines2_1"] = 102 }
+GetFileIDFromPath = function(path) return files[path] end
+C_Map = {
+	GetMapInfo = function(id)
+		if id == 291 or id == 292 then return { name = "The Deadmines", mapType = 4 } end
+		if id == 1411 then return { name = "Durotar", mapType = 3 } end
+		return nil
+	end,
+	GetMapArtLayerTextures = function() return nil end,
+}
+local floors = QL.DungeonFloors(1581)
+Eq(#floors, 2, "two floors")
+Eq(floors[1].map, 291, "floor 1 is the lower map id")
+Eq(floors[2].map, 292, "floor 2")
+Eq(floors[1].tiles, "Interface\\WorldMap\\TheDeadmines\\TheDeadmines1_", "floor 1's picture files")
+Eq(floors[2].art, "files", "art from the files, not the client")
+Eq(QL.DungeonFloorTiles(292), "Interface\\WorldMap\\TheDeadmines\\TheDeadmines2_", "the map asks by uiMap")
+Eq(QL.DungeonFloorOf(1581, 292), 2, "a map's floor")
+Eq(QL.DungeonFloorOf(1581, 1411), nil, "not a floor of it")
+Check(QL.DungeonFloors(1581) == floors, "cached")
+
+-- the folder named without "The"; more floors in files than maps: stand-in keys
+QL.ResetDungeonFloors()
+files = { ["Interface\\WorldMap\\Deadmines\\Deadmines1_1"] = 1, ["Interface\\WorldMap\\Deadmines\\Deadmines2_1"] = 2, ["Interface\\WorldMap\\Deadmines\\Deadmines3_1"] = 3 }
+floors = QL.DungeonFloors(1581)
+Eq(#floors, 3, "three floors of files")
+Eq(floors[3].map, -(1581 * 10 + 3), "a stand-in key for a floor without a map")
+Eq(floors[3].tiles, "Interface\\WorldMap\\Deadmines\\Deadmines3_", "its files")
+
+-- floor 2's map not named like the dungeon: the next id under the same parent and type is taken
+QL.ResetDungeonFloors()
+files = { ["Interface\\WorldMap\\TheDeadmines\\TheDeadmines1_1"] = 1, ["Interface\\WorldMap\\TheDeadmines\\TheDeadmines2_1"] = 2 }
+local info = C_Map.GetMapInfo
+C_Map.GetMapInfo = function(id)
+	if id == 291 then return { name = "The Deadmines", mapType = 4, parentMapID = 1436 } end
+	if id == 292 then return { name = "Deadmines Lower", mapType = 4, parentMapID = 1436 } end
+	if id == 293 then return { name = "Elsewhere", mapType = 4, parentMapID = 1 } end
+	return nil
+end
+floors = QL.DungeonFloors(1581)
+Eq(floors[2].map, 292, "the next id becomes floor 2")
+QL.ResetDungeonFloors()
+files["Interface\\WorldMap\\TheDeadmines\\TheDeadmines3_1"] = 3
+floors = QL.DungeonFloors(1581)
+Eq(floors[3].map, -(1581 * 10 + 3), "a map under another parent is not taken")
+C_Map.GetMapInfo = info
+
+-- no files at all: maps only, no art
+QL.ResetDungeonFloors()
+files = {}
+floors = QL.DungeonFloors(1581)
+Eq(#floors, 2, "the two maps")
+Eq(floors[1].art, nil, "no picture")
+Eq(QL.DungeonFloorTiles(291), nil, "nothing to draw")
+
+-- the client's own art wins
+QL.ResetDungeonFloors()
+C_Map.GetMapArtLayerTextures = function(id) return id == 291 and { 1, 2, 3 } or nil end
+floors = QL.DungeonFloors(1581)
+Eq(floors[1].art, "client", "client art")
+
+Eq(#QL.DungeonFloors(14), 0, "a field zone has no floors")
+-- factions from the race mask
+GetFileIDFromPath = nil
+Eq(QL.QuestFaction(8), "horde", "Horde Only (Orc) is Horde")
+Eq(QL.QuestFaction(25), "both", "no mask: both")
+QL.QUESTS[90] = { name = "Alliance Run", requiredRaces = 77 }
+QL.QUESTS[91] = { name = "Everyone", requiredRaces = 255 }
+QL.QUESTS[92] = { name = "Gnome Only", requiredRaces = 64 }
+Eq(QL.QuestFaction(90), "alliance", "77: Alliance")
+Eq(QL.QuestFaction(91), "both", "every race: both")
+Eq(QL.QuestFaction(92), "alliance", "one Alliance race")
+Check(QL.FactionMarkup("horde"):find("UI-PVP-Horde", 1, true), "Horde emblem")
+Check(QL.FactionMarkup("both"):find("UI-PVP-Alliance", 1, true) and QL.FactionMarkup("both"):find("UI-PVP-Horde", 1, true), "both emblems")
+for _, id in ipairs({ 90, 91, 92 }) do QL.QUESTS[id] = nil end
+
+-- your routes on a dungeon's map
+assert(loadfile("DungeonRoute.lua"))("QuestLineage", QL)
+local fired = 0
+QL.On("DUNGEON_ROUTE_CHANGED", function() fired = fired + 1 end)
+Eq(#QL.DRoutes(1581), 0, "no routes yet")
+Eq(QL.DRouteActive(1581), nil, "none active")
+Eq(QL.DRouteAdd(1581, 1, 0.1, 0.2), 1, "a first point starts a route")
+Eq(QL.DRouteActive(1581), "Route 1", "named Route 1")
+QL.DRouteAdd(1581, 1, 0.3, 0.2)
+QL.DRouteAdd(1581, 2, 0.5, 0.5)
+local pts = QL.DRoutePoints(1581)
+Eq(#pts, 3, "three points")
+Eq(pts[3][1], 2, "the last on floor 2")
+Eq(QL.DRouteNearestPiece(pts, 1, 0.2, 0.25), 2, "between points 1 and 2")
+Eq(QL.DRouteAdd(1581, 1, 0.2, 0.25, 2), 2, "inserted between them")
+Eq(QL.DRoutePoints(1581)[2][2], 0.2, "at its place")
+QL.DRouteMove(1581, 2, 1, 2, -1)
+Eq(QL.DRoutePoints(1581)[2][2], 1, "moved, kept on the map (x)")
+Eq(QL.DRoutePoints(1581)[2][3], 0, "moved, kept on the map (y)")
+QL.DRouteUndo(1581)
+Eq(QL.DRoutePoints(1581)[2][2], 0.2, "undo takes the move back")
+QL.DRouteRemove(1581, 2)
+Eq(#QL.DRoutePoints(1581), 3, "removed")
+Check(fired > 0, "changes are announced")
+-- saved in the account's data, kept per dungeon
+Eq(#QuestLineageDB.dungeonRoutes[1581].routes["Route 1"].points, 3, "saved")
+-- a second route; switching; deleting
+Eq(QL.DRouteNew(1581), "Route 2", "the next free name")
+Eq(#QL.DRoutePoints(1581), 0, "the new one is empty and active")
+Eq(QL.DRouteSelect(1581, "Route 1"), true, "back to Route 1")
+Eq(#QL.DRoutePoints(1581), 3, "its points")
+Eq(QL.DRouteRename(1581, "Route 2", "Boss run"), true, "renamed")
+Eq(table.concat(QL.DRoutes(1581), ","), "Boss run,Route 1", "names sorted")
+Eq(QL.DRouteRename(1581, "Boss run", "Route 1"), nil, "no rename onto another route")
+QL.DRouteDelete(1581, "Boss run")
+Eq(#QL.DRoutes(1581), 1, "deleted")
+-- the next point: by hand, and by reaching it
+Eq(QL.DRouteProgress(1581), 1, "starts at point 1")
+Eq(QL.DRouteStep(1581, 1), 2, "› moves on")
+Eq(QL.DRouteStep(1581, 5), 3, "not past the last")
+Eq(QL.DRouteStep(1581, -5), 1, "not before the first")
+Eq(QL.DRouteNext(1581, 1, 0.5, 0.9), 1, "far away: stays")
+Eq(QL.DRouteNext(1581, 1, 0.105, 0.2), 2, "point 1 reached: point 2 is next")
+Eq(QL.DRouteNext(1581, 2, 0.5, 0.51), 3, "a later point reached: moves there (the last stays)")
+-- bosses: the dungeon's creatures (elites first), linked to a point
+local creatures = QL.DungeonCreatures(1581)
+Eq(#creatures, 1, "the Deadmines' creatures (its alternative area counts)")
+Eq(creatures[1].name, "Pirate Captain", "by name")
+Eq(QL.DRouteSetBoss(1581, 2, 103), true, "a boss linked to point 2")
+Eq(QL.DRoutePoints(1581)[2][4], 103, "kept with the point")
+QL.DRouteMove(1581, 2, 1, 0.4, 0.4)
+Eq(QL.DRoutePoints(1581)[2][4], 103, "kept when the point moves")
+QL.DRouteSetBoss(1581, 2, nil)
+Eq(QL.DRoutePoints(1581)[2][4], nil, "unlinked")
+QL.DRouteUndo(1581)
+Eq(QL.DRoutePoints(1581)[2][4], 103, "undo brings it back")
+Eq(QL.DRouteSetBoss(1581, 9, 103), false, "no such point")
+
+QL.DRouteClear(1581)
+Eq(#QL.DRoutePoints(1581), 0, "cleared")
+QL.DRouteUndo(1581)
+Eq(#QL.DRoutePoints(1581), 3, "undo brings them back")
+
+-- going into a dungeon: which one, and its route loaded once per entry
+IsInInstance = function() return true, "party" end
+GetInstanceInfo = function() return "The Deadmines", "party" end
+Eq(QL.PlayerDungeon(), 1581, "the instance's name")
+QuestLineageDB.dungeonMapAuto, QuestLineageDB.dungeonRouteToast = false, false
+Eq(QL.CheckDungeonEntry(), 1581, "entered")
+Eq(QL.lastDungeonEntry.route, "Route 1", "its route loaded")
+Eq(QL.lastDungeonEntry.points, 3, "with its points")
+QL.lastDungeonEntry = nil
+QL.CheckDungeonEntry()
+Eq(QL.lastDungeonEntry, nil, "once per entry")
+IsInInstance = function() return false end
+Eq(QL.PlayerDungeon(), nil, "outside: none")
+QL.CheckDungeonEntry()
+IsInInstance = function() return true, "party" end
+QL.CheckDungeonEntry()
+Check(QL.lastDungeonEntry and QL.lastDungeonEntry.area == 1581, "entering again loads it again")
+-- Ragefire Chasm on WoW Forever: inside, the game gives no map and no position at all; the
+-- instance's name still finds the dungeon
+C_Map.GetBestMapForUnit = function() return nil end
+Eq(QL.PlayerDungeon(), 1581, "found by name with no map")
+IsInInstance, GetInstanceInfo = nil, nil
+
+print("dungeonmap: ok")

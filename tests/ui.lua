@@ -147,7 +147,7 @@ Settings = { RegisterCanvasLayoutCategory = function() return { GetID = function
 -- Load ------------------------------------------------------------------------------
 QuestLineageDB = nil
 local QL = {}
-for _, file in ipairs({ "Core.lua", "Locale.lua", "Data.lua", "Zone.lua", "State.lua", "Chain.lua", "Details.lua", "Nav.lua", "Theme.lua", "Brand.lua", "Tree.lua", "Inspector.lua", "ZoneMap.lua", "Window.lua", "Adventure.lua", "Arrow.lua", "Route.lua", "Plan.lua", "MapRoute.lua", "Services.lua", "Travel.lua", "QuickBar.lua", "Toast.lua", "Current.lua", "ZoneProgress.lua", "QuestActions.lua", "Plates.lua", "QuestAreas.lua", "Corpse.lua", "Paths.lua", "Nearby.lua", "Trainer.lua", "Gather.lua", "Gear.lua", "Auction.lua", "QuestCard.lua", "MinimapButton.lua", "Hooks.lua", "Items.lua", "Options.lua", "Tour.lua" }) do
+for _, file in ipairs({ "Core.lua", "Locale.lua", "Data.lua", "Zone.lua", "State.lua", "Chain.lua", "Details.lua", "Nav.lua", "Theme.lua", "Brand.lua", "Tree.lua", "Inspector.lua", "ZoneMap.lua", "Window.lua", "Adventure.lua", "Arrow.lua", "Route.lua", "Plan.lua", "MapRoute.lua", "Services.lua", "Travel.lua", "QuickBar.lua", "Toast.lua", "Current.lua", "ZoneProgress.lua", "QuestActions.lua", "Plates.lua", "QuestAreas.lua", "Corpse.lua", "Paths.lua", "DungeonMap.lua", "DungeonRoute.lua", "Nearby.lua", "Trainer.lua", "Gather.lua", "Gear.lua", "Auction.lua", "QuestCard.lua", "MinimapButton.lua", "Hooks.lua", "Items.lua", "Options.lua", "Tour.lua" }) do
 	assert(loadfile(file))("QuestLineage", QL)
 end
 for _, fn in ipairs(QL.events.PLAYER_LOGIN) do fn("PLAYER_LOGIN") end
@@ -508,6 +508,184 @@ do
 	Eq(#QL.errors, 0, "zones page without errors: " .. table.concat(QL.errors, " | "))
 	C_Map.GetMapInfo = getInfo
 	C_Map.GetMapArtLayers, C_Map.GetMapArtLayerTextures = nil, nil
+end
+
+-- Dungeons: every dungeon with quests; a click lists its quests, the entrance and the route ---------
+do
+	f.dungeonsTab.scripts.OnClick(f.dungeonsTab)
+	local dp = f.dungeonsPage
+	Eq(dp.shown, true, "dungeons page shown")
+	Eq(f.dungeonsTab.active, true, "dungeons rail button active")
+	Eq(f.zonesPage.shown, false, "zones page hidden")
+	Eq(dp.zone.text, "Dungeons", "dungeon list heading")
+	Eq(dp.back.shown, false, "no back button on the list")
+	Eq(dp.foot.shown, false, "no footer on the list")
+	local heads, drows = {}, {}
+	for _, r in ipairs(dp.list.rows) do
+		if r.shown then
+			if r.isHeader then heads[#heads + 1] = r.title.text else drows[#drows + 1] = r end
+		end
+	end
+	Eq(heads[1], "DUNGEONS", "grouped by kind")
+	Eq(heads[2], "RAIDS", "raids apart")
+	Eq(#drows, 2, "every dungeon, with quests for you or not")
+	local mines = drows[1]
+	Eq(drows[2].zone.name, "Molten Core", "Molten Core listed without quests")
+	Check(drows[2].sub.text:find("No quests for you", 1, true), "said so: " .. drows[2].sub.text)
+	Eq(mines.zone.area, 1581, "the Deadmines row")
+	Check(mines.sub.text:find("0/2 done", 1, true), "done count: " .. mines.sub.text)
+	mines.scripts.OnEnter(mines)
+	mines.scripts.OnLeave(mines)
+	-- the dungeon's map in the middle: two floors named like it, picture files for both
+	local getInfo = C_Map.GetMapInfo
+	C_Map.GetMapInfo = function(id)
+		if id == 291 or id == 292 then return { name = "The Deadmines", mapType = 4 } end
+		return getInfo(id)
+	end
+	GetFileIDFromPath = function(path) return (path:find("TheDeadmines[12]_1$") or path:find("UI-PVP", 1, true)) and 1 or nil end
+	QL.ResetDungeonFloors()
+	mines.scripts.OnClick(mines)
+	Eq(QL.DB().dungeonsArea, 1581, "dungeon remembered")
+	local zm = f.zoneMap
+	Eq(zm.frame.shown, true, "the dungeon's map shows in the middle")
+	Eq(zm.kicker.text, "Dungeon map", "headed as a dungeon map")
+	Eq(zm.title.text, "The Deadmines", "its name")
+	Eq(zm.sub.text, "Floor 1 of 2", "the first floor")
+	Eq(f.canvasScroll.shown, false, "no tree behind it")
+	local floorBtn
+	for _, b in ipairs(zm.mapButtons or {}) do if b.shown and b.floor == 2 then floorBtn = b end end
+	Check(floorBtn, "a button for floor 2")
+	floorBtn.scripts.OnClick(floorBtn)
+	Eq(zm.sub.text, "Floor 2 of 2", "floor 2 shown")
+	Eq(zm.uiMap, 292, "on its map")
+	Eq(dp.mapBtn.shown, true, "a Map button on the dungeon's page")
+	-- your own route on it: the bar, editing by clicks, the badges, the window for playing
+	local bar = zm.routeBar
+	Check(bar and bar.shown, "the route bar under the map")
+	Eq(bar.name.text, "No route yet", "no route yet")
+	Eq(QL.DungeonMapClick(zm, 0.2, 0.3, "LeftButton"), false, "a click does nothing until Edit is on")
+	bar.edit.scripts.OnClick(bar.edit)
+	Eq(zm.dungeonView.edit, true, "editing")
+	Eq(bar.edit.active, true, "Edit lit")
+	Eq(QL.DungeonMapClick(zm, 0.2, 0.3, "LeftButton"), true, "a click adds a point")
+	QL.DungeonMapClick(zm, 0.6, 0.4, "LeftButton")
+	Eq(zm.dungeonDrawn.badges, 2, "two numbered points on floor 2")
+	Eq(QL.DRoutePoints(1581)[1][1], 2, "on floor 2")
+	Eq(bar.name.text, "Route 1 (2)", "Route 1 with its points")
+	bar.undo.scripts.OnClick(bar.undo)
+	Eq(zm.dungeonDrawn.badges, 1, "undo")
+	QL.DungeonMapClick(zm, 0.6, 0.4, "LeftButton")
+	-- who is here: a click on a point while editing opens the boss list; a pick shows its face
+	local badge = zm.droute.badges[1]
+	badge.scripts.OnClick(badge, "LeftButton")
+	local picker = QL.bossPicker
+	Check(picker and picker.shown, "the boss list opens")
+	Eq(picker.rows[1].title.text, "No boss", "first: no boss")
+	Eq(picker.rows[2].title.text, "Pirate Captain", "then the dungeon's creatures")
+	picker.rows[2].scripts.OnClick(picker.rows[2])
+	Eq(picker.shown, false, "closed after the pick")
+	Eq(QL.DRoutePoints(1581)[1][4], 103, "linked to point 1")
+	Eq(zm.dungeonDrawn.bosses, 1, "one boss face on the map")
+	badge = zm.droute.badges[1]
+	Eq(badge.name.text, "Pirate Captain", "its name under it")
+	Eq(badge.face.shown, true, "its face shown")
+	Eq(badge.chip.text.text, "1", "its number in the corner")
+	badge.scripts.OnEnter(badge)
+	badge.scripts.OnLeave(badge)
+	-- back to floor 1: the route's points are on floor 2, so none drawn here
+	for _, b in ipairs(zm.mapButtons) do if b.shown and b.floor == 1 then b.scripts.OnClick(b) end end
+	Eq(zm.dungeonDrawn.badges, 0, "no points on floor 1")
+	bar.edit.scripts.OnClick(bar.edit)
+	Eq(zm.dungeonView.edit, false, "editing off")
+	-- the map window for playing
+	zm.playBtn.scripts.OnClick(zm.playBtn)
+	local dmw = QL.dungeonMapWindow
+	Check(dmw and dmw.shown, "the dungeon map window opens")
+	Eq(dmw.title.text, "The Deadmines  ·  Route 1", "its dungeon and route")
+	Eq(dmw.step.text, "Point 1/2", "the next point")
+	dmw.fwd.scripts.OnClick(dmw.fwd)
+	Eq(dmw.step.text, "Point 2/2", "› moves it on")
+	Check(dmw.note.text:find("not in this dungeon", 1, true), "outside the dungeon, said so: " .. dmw.note.text)
+	dmw:Hide()
+	-- faction emblems and switches
+	Check(dp.list.rows[1].title.text:find("UI-PVP-Horde", 1, true) and dp.list.rows[1].title.text:find("UI-PVP-Alliance", 1, true), "both emblems on a quest for everyone")
+	Eq(dp.factions.shown, true, "faction switches")
+	Eq(dp.factionButtons.mine.active, true, "your quests by default")
+	dp.factionButtons.horde.scripts.OnClick(dp.factionButtons.horde)
+	Eq(QL.DB().dungeonFaction, "horde", "Horde picked")
+	Eq(dp.factionButtons.horde.active, true, "lit")
+	dp.factionButtons.mine.scripts.OnClick(dp.factionButtons.mine)
+	C_Map.GetMapInfo = getInfo
+	GetFileIDFromPath = nil
+	Eq(dp.back.shown, true, "back button shown")
+	Eq(dp.foot.shown, true, "footer shown")
+	Eq(dp.zone.text, "The Deadmines", "dungeon heading")
+	local ids = {}
+	for _, r in ipairs(dp.list.rows) do if r.shown then ids[#ids + 1] = r.questId end end
+	Eq(table.concat(ids, ","), "25,26", "its quests by level")
+	Eq(dp.addRoute.count, 0, "too high at level 5: nothing to route")
+	-- scope switches: inside / outside / the plan
+	Eq(dp.scopes.shown, true, "scope switches over a dungeon's quests")
+	Eq(dp.scopeButtons.all.active, true, "all by default")
+	local function shownIds()
+		local t = {}
+		for _, r in ipairs(dp.list.rows) do if r.shown and r.questId then t[#t + 1] = r.questId end end
+		return table.concat(t, ",")
+	end
+	Check(dp.list.rows[1].sub.text:find("Inside", 1, true), "a dungeon quest says it is done inside: " .. dp.list.rows[1].sub.text)
+	dp.scopeButtons.outside.scripts.OnClick(dp.scopeButtons.outside)
+	Eq(QL.DB().dungeonScope, "outside", "scope remembered")
+	Eq(shownIds(), "", "no outside quests in the fixture")
+	dp.scopeButtons.inside.scripts.OnClick(dp.scopeButtons.inside)
+	Eq(shownIds(), "25,26", "both done inside")
+	dp.scopeButtons.plan.scripts.OnClick(dp.scopeButtons.plan)
+	Eq(dp.sorts.xp.shown, false, "no sorting over the plan")
+	Eq(dp.list.rows[1].title.text, "Nothing to plan here right now.", "nothing to plan at level 5")
+	dp.scopeButtons.plan.scripts.OnEnter(dp.scopeButtons.plan)
+	dp.scopeButtons.plan.scripts.OnLeave(dp.scopeButtons.plan)
+	-- the entrance: the arrow points at the database's spot
+	Eq(dp.entrance.known, true, "entrance known")
+	dp.entrance.scripts.OnClick(dp.entrance)
+	local t = QL.ArrowTarget()
+	Eq(t and t.kind, "place", "the arrow points at a place")
+	Eq(t.points[1].map, 1411, "on the entrance's map")
+	QL.ClearArrow()
+	-- add to route: a character who can take them
+	local level = UnitLevel
+	UnitLevel = function() return 20 end
+	QL.ResetContext()
+	QL.RenderWindow(false)
+	Eq(dp.addRoute.count, 2, "two quests to route at level 20")
+	Eq(dp.addRoute.label.text, "Start a route", "no route yet: start one")
+	local heads = {}
+	for _, r in ipairs(dp.list.rows) do if r.shown and r.isHeader then heads[#heads + 1] = r.title.text end end
+	Check(heads[1] and heads[1]:find("BEFORE YOU GO IN", 1, true), "the plan starts outside: " .. tostring(heads[1]))
+	Check(heads[2] and heads[2]:find("INSIDE THE DUNGEON", 1, true), "then inside: " .. tostring(heads[2]))
+	Check(dp.sub.text:find("steps", 1, true), "plan summary: " .. dp.sub.text)
+	dp.addRoute.scripts.OnClick(dp.addRoute)
+	Eq(QL.RouteActive(), true, "route started")
+	Check(QL.RouteStop(25) and QL.RouteStop(26), "both quests are stops")
+	Eq(#QL.RouteDungeonQuests({ 25, 26 }), 0, "not asked about these dungeon quests again")
+	Eq(dp.addRoute.count, 0, "already in the route: nothing more to add")
+	QL.StopRoute()
+	QL.MarkDungeonYes({ 25, 26 }, true)
+	QL.Set("dungeonScope", "all")
+	UnitLevel = level
+	QL.ResetContext()
+	-- the filter on the list, back, the rail button on its own page
+	dp.back.scripts.OnClick(dp.back)
+	Eq(QL.DB().dungeonsArea, nil, "back clears the dungeon")
+	dp.filter:SetText("molten")
+	dp.filter.scripts.OnTextChanged(dp.filter, true)
+	local left = 0
+	for _, r in ipairs(dp.list.rows) do if r.shown and not r.isHeader then left = left + 1 end end
+	Eq(left, 1, "filtered to Molten Core")
+	dp.filter:SetText("")
+	dp.filter.scripts.OnTextChanged(dp.filter, true)
+	QL.DB().dungeonsArea = 1581
+	f.dungeonsTab.scripts.OnClick(f.dungeonsTab)
+	Eq(QL.DB().dungeonsArea, nil, "rail button returns to the dungeon list")
+	Eq(#QL.errors, 0, "dungeons page without errors: " .. table.concat(QL.errors, " | "))
 end
 
 -- Search: as you type -------------------------------------------------------------------------------
@@ -3538,6 +3716,17 @@ do
 	Eq(w.shown, true, "a click opens the zone progress window")
 	pt.scripts.OnClick(pt)
 	Eq(w.shown, false, "a second click closes it")
+	-- the Dungeons tab under it
+	local dt = QuestLineageDungeonsButton
+	Check(dt, "a Dungeons tab")
+	Eq(QuestLineagePlannerButton.clip.point[5] - dt.clip.point[5], 72, "under Zone progress")
+	local mainWin = QuestLineageFrame
+	mainWin:Hide()
+	dt.scripts.OnClick(dt)
+	Eq(mainWin.shown, true, "a click opens the main window")
+	Eq(QL.DB().page, "dungeons", "on the Dungeons page")
+	dt.scripts.OnClick(dt)
+	Eq(mainWin.shown, false, "a second click closes it")
 	QL.Set("currentPlannerButton", false)
 	Eq(pt.shown, false, "the setting hides it too")
 	QL.Set("currentPlannerButton", true)
