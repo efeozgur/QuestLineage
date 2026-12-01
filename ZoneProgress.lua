@@ -15,8 +15,23 @@ local L = QL.L
 local MEDIA = "Interface\\AddOns\\QuestLineage\\Media\\"
 
 local win
+local fill -- below: the level slider redraws the window
 local W, H = 900, 620
 local LEFT_W = 470 -- the progress and the lists; the zone's map on the right
+local RANGE_ALL = 30 -- the slider's right end means "no limit"
+
+-- The level range shown (setting zoneProgressRange: your level +-N, RANGE_ALL = every level): quests
+-- you are not yet on and that are outside it leave the map and the REMAINING list. What is in your
+-- log (or ready) always stays; so does a quest of unknown level.
+function QL.ZoneProgressKeep(row, ctx)
+	if row.status == "ready" or row.status == "active" or row.status == "done" then return true end
+	local lv = row.level or (QL.QuestLevel and QL.QuestLevel(row.id))
+	local me = ctx and tonumber(ctx.level)
+	if type(lv) ~= "number" or lv <= 0 or not me then return true end
+	local range = tonumber(QL.DB().zoneProgressRange) or RANGE_ALL
+	return range >= RANGE_ALL or math.abs(lv - me) <= range
+end
+
 local RING_R, SEGMENTS = 62, 72
 local ROW_H = 30
 local AUTO_LIFE, FADE = 12, 1.5
@@ -231,11 +246,59 @@ local function build()
 	-- the zone's map on the right: the art, your quests' pins, you
 	f.mapBox = CreateFrame("Frame", nil, f)
 	f.mapBox:SetPoint("TOPLEFT", f, "TOPLEFT", LEFT_W + 20, -92)
-	f.mapBox:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -20, 92)
+	f.mapBox:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -20, 132)
 	if QL.ZoneMap and QL.ZoneMap.New then
 		local ok, m = pcall(QL.ZoneMap.New, f.mapBox, { compact = true })
-		if ok then f.map = m end
+		if ok then
+			f.map = m
+			m.keep = function(row) return QL.ZoneProgressKeep(row, QL.Context()) end
+		end
 	end
+	-- under the map: how far below and above your level the quests shown reach
+	f.sliders = {}
+	local function levelSlider(key, x, min, max, label)
+		local sl = CreateFrame("Slider", nil, f)
+		sl:SetOrientation("HORIZONTAL")
+		sl:SetSize(150, 16)
+		sl:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", x, 96)
+		sl:SetMinMaxValues(min, max)
+		sl:SetValueStep(1)
+		if sl.SetObeyStepOnDrag then sl:SetObeyStepOnDrag(true) end
+		sl:EnableMouse(true)
+		local track = sl:CreateTexture(nil, "BACKGROUND")
+		track:SetTexture(T.WHITE)
+		track:SetPoint("LEFT"); track:SetPoint("RIGHT")
+		track:SetHeight(4)
+		track:SetVertexColor(T.Wash(0.18))
+		sl.fill = sl:CreateTexture(nil, "ARTWORK")
+		sl.fill:SetTexture(T.WHITE)
+		sl.fill:SetPoint("LEFT")
+		sl.fill:SetSize(1, 4)
+		local ac = C.accent
+		sl.fill:SetVertexColor(ac[1], ac[2], ac[3], 1)
+		sl:SetThumbTexture(MEDIA .. "disc")
+		local thumb = sl.GetThumbTexture and sl:GetThumbTexture()
+		if type(thumb) == "table" then thumb:SetSize(13, 13); thumb:SetVertexColor(0.95, 0.97, 1, 1) end
+		if sl.SetHitRectInsets then sl:SetHitRectInsets(0, 0, -8, -8) end
+		sl.text = T.Text(f, 10, C.muted)
+		sl.text:SetPoint("BOTTOMLEFT", sl, "TOPLEFT", 0, 6)
+		sl.key, sl.min, sl.max, sl.label = key, min, max, label
+		sl:SetScript("OnValueChanged", function(self, v)
+			v = math.floor((tonumber(v) or max) + 0.5)
+			self.fill:SetWidth(math.max(1, (self:GetWidth() or 150) * ((v - min) / (max - min))))
+			if self.quiet then return end
+			QL.Set(self.key, v)
+			if win and win:IsShown() and win.area then
+				fill(win.area)
+				win.sweep = 1
+				drawRing(win, win.share or 0)
+			end
+		end)
+		f.sliders[#f.sliders + 1] = sl
+		return sl
+	end
+	f.rangeSlider = levelSlider("zoneProgressRange", LEFT_W + 20, 0, RANGE_ALL, "Levels around yours")
+	f.rangeSlider:SetWidth(230)
 	-- under the map: what the pins mean, and the world map
 	f.legend = {}
 	local legend = { { "ready", "Ready to hand in" }, { "active", "In your log" }, { "available", "To take now" }, { "toolow", "Later" } }
@@ -277,7 +340,7 @@ local function build()
 	return f
 end
 
-local function fill(area)
+function fill(area)
 	local T, C = QL.Theme, QL.Theme.C
 	local f = win
 	local ctx = QL.Context()
@@ -374,9 +437,11 @@ local function fill(area)
 		r:Show()
 		y = y + ROW_H
 	end
-	heading(L("REMAINING") .. "  ·  " .. #z.remaining)
-	for _, e in ipairs(z.remaining) do row(e, false) end
-	if #z.remaining == 0 then y = y + 4 end
+	local shown = {}
+	for _, e in ipairs(z.remaining) do if QL.ZoneProgressKeep(e, ctx) then shown[#shown + 1] = e end end
+	heading(L("REMAINING") .. "  ·  " .. (#shown == #z.remaining and tostring(#shown) or (#shown .. " / " .. #z.remaining)))
+	for _, e in ipairs(shown) do row(e, false) end
+	if #shown == 0 then y = y + 4 end
 	y = y + 8
 	heading((foldDone and "+ " or "– ") .. L("DONE") .. "  ·  " .. #z.finished, function()
 		foldDone = not foldDone
@@ -404,6 +469,14 @@ local function fill(area)
 		e.text:ClearAllPoints()
 		e.text:SetPoint("LEFT", e.dot, "RIGHT", 5, 0)
 		lx = lx + 9 + 5 + (e.text:GetStringWidth() or 60) + 16
+	end
+	for _, sl in ipairs(f.sliders) do
+		local v = tonumber(QL.DB()[sl.key]) or sl.max
+		sl.quiet = true
+		sl:SetValue(v)
+		sl.quiet = nil
+		local word = v >= sl.max and L("all") or ("±" .. v)
+		sl.text:SetText(L(sl.label) .. ": " .. T.Hex(C.text) .. word .. "|r")
 	end
 	f.worldBtn:SetLabel(L("Open on the world map"))
 	f.note:SetText(f.auto and L("It fades in a moment; it stays while the mouse is on it.") or L("Click a quest: the arrow points at it · Right-click: open it"))

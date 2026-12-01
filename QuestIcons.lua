@@ -346,13 +346,24 @@ local function showTip(b)
 		end
 	end
 	if #list > n then tip:AddLine(L("%d more here"):format(#list - n), 0.6, 0.6, 0.6) end
-	tip:AddLine(L("Click: point the arrow"), 0.24, 0.84, 0.78)
+	tip:AddLine(L("Click: quest information · Shift-click: point the arrow"), 0.24, 0.84, 0.78)
 	tip:Show()
 end
 
+-- a click opens the quest information window (all the quests under the icon, the lead one picked);
+-- Shift-click points the arrow at the lead quest
 local function clickIcon(b)
 	local e = b.entries and b.entries[1]
-	if e and e.status ~= "toolow" and QL.SetArrowTarget then pcall(QL.SetArrowTarget, e.id) end
+	if not e then return end
+	if IsShiftKeyDown and IsShiftKeyDown() then
+		if e.status ~= "toolow" and QL.SetArrowTarget then pcall(QL.SetArrowTarget, e.id) end
+		return
+	end
+	local ids, seen = {}, {}
+	for _, x in ipairs(b.entries) do
+		if type(x.id) == "number" and not seen[x.id] then seen[x.id] = true; ids[#ids + 1] = x.id end
+	end
+	if #ids > 0 and QL.ShowQuestPreview then pcall(QL.ShowQuestPreview, ids, e.id) end
 end
 
 -- The world map ------------------------------------------------------------------------------------------

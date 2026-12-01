@@ -89,6 +89,20 @@ function QL.OfferWarnings(id, ctx)
 	if #target > 0 then
 		out[#out + 1] = { text = L("This is a breadcrumb to: ") .. QL.QuestTitle(target[1]) }
 	end
+	-- while a route runs: is this quest part of it? (the guide asks about a follow-up only after it
+	-- is taken; this says so beforehand)
+	if QL.RouteActive and QL.RouteActive() then
+		local stop = QL.RouteStop and QL.RouteStop(id)
+		if stop then
+			local info = QL.RouteInfo and QL.RouteInfo()
+			out[#out + 1] = { good = true, route = true,
+				text = L("In your route: stop %d of %d"):format(stop, info and info.order and #info.order or stop) }
+		elseif QL.PendingRouteChain and QL.PendingRouteChain(id) then
+			out[#out + 1] = { route = true, text = L("Not in your route yet: after you take it, the guide asks whether to add it") }
+		else
+			out[#out + 1] = { route = true, text = L("Not in your route") }
+		end
+	end
 	return out
 end
 

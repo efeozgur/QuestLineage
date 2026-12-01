@@ -141,6 +141,34 @@ end
 
 local page   -- the page frame (win.adventurePage)
 
+-- Quests the player took out of the plan (the x on a stop, or "leave them out" when the guide starts)
+-- stay out: kept per character (QuestLineageDB.planExcluded[char] = { id, ... }), so closing the window,
+-- starting the guide or a /reload does not bring them back. They wait under "Can be added".
+local function excludedKey()
+	return (UnitName and UnitName("player") or "?") .. "-" .. (GetRealmName and GetRealmName() or "")
+end
+local function saveExcluded()
+	local db = QL.DB()
+	if type(db.planExcluded) ~= "table" then db.planExcluded = {} end
+	local list = {}
+	for id in pairs(page and page.excluded or {}) do list[#list + 1] = id end
+	table.sort(list)
+	db.planExcluded[excludedKey()] = list
+end
+local function loadExcluded()
+	local set = {}
+	local db = QL.DB()
+	local list = type(db.planExcluded) == "table" and db.planExcluded[excludedKey()]
+	for _, id in ipairs(type(list) == "table" and list or {}) do if type(id) == "number" then set[id] = true end end
+	return set
+end
+-- take quests out of the plan for good (page.excluded); used by the x button and by Start guide
+function QL.AdventureExclude(ids)
+	if not page then return end
+	for _, id in ipairs(ids or {}) do page.excluded[id] = true; page.included[id] = nil end
+	saveExcluded()
+end
+
 -- while the quest preview window is open it already shows the quests: no tooltips over it
 local function previewOpen()
 	local pv = rawget(_G, "QuestLineageQuestPreview")
@@ -281,6 +309,7 @@ local function newRow(i)
 		local ids = {}
 		if row.stop then for _, s in ipairs(row.stop.steps) do ids[s.id] = true end else ids[row.questId] = true end
 		for id in pairs(ids) do page.excluded[id] = true; page.included[id] = nil; QL.GuidePlanRemove(plan, id) end
+		saveExcluded()
 		QL.RenderWindow(false)
 	end)
 	row.remove:HookScript("OnEnter", function(self)
@@ -444,6 +473,7 @@ local function trayRow(i)
 		if not id then return end
 		page.excluded[id] = nil
 		page.included[id] = true
+		saveExcluded()
 		page.plan, page.edited = nil, false
 		QL.RenderWindow(false)
 	end)
@@ -471,7 +501,7 @@ function QL.BuildAdventure(f, left, top)
 	page:SetPoint("BOTTOMRIGHT")
 	page:SetFrameLevel((f:GetFrameLevel() or 1) + 200)
 	T.Fill(page, C.bg)
-	page.excluded, page.included = {}, {}
+	page.excluded, page.included = loadExcluded(), {}
 	page.rows, page.badges, page.regions, page.trayRows, page.lines = {}, {}, {}, {}, {}
 	page.side, page.gap = SIDE, GAP
 
@@ -713,7 +743,12 @@ function QL.AdventureHighlight(i)
 	for n, b in ipairs(page.badges) do
 		if b:IsShown() then
 			local on = n == i
-			b:SetScale(on and 1.25 or 1)
+			-- the parts grow, not the badge: a scaled frame's anchor offset scales too, so the badge
+			-- slid from under the cursor, left, shrank, came back and flickered
+			local k = on and 1.25 or 1
+			b.disc:SetSize(22 * k, 22 * k)
+			b.ring:SetSize(26 * k, 26 * k)
+			b.halo:SetSize(40 * k, 40 * k)
 			b.halo:SetShown(on or n == 1)
 			if on then b.halo:SetAlpha(0.45) end
 		end
@@ -738,10 +773,21 @@ function QL.AdventureStart()
 	for _, s in ipairs(steps) do if not seen[s.id] then seen[s.id] = true; ids[#ids + 1] = s.id end end
 	-- dungeon quests in the plan: asked first, then the plan goes on with what was kept
 	local go = function(kept, skip)
+		-- what was left out stays out of the plan too, not only of the route
+		if type(skip) == "table" then QL.AdventureExclude(type(skip[1]) == "number" and skip or (function() local l = {} for id in pairs(skip) do l[#l + 1] = id end return l end)()) end
 		if #kept == 0 then return end
 		QL.AdventureStartWith(kept, QL.StepsWithout and QL.StepsWithout(steps, skip) or steps)
 	end
 	if QL.AskDungeonQuests then QL.AskDungeonQuests(ids, go) else go(ids) end
+end
+
+-- the window closes when the guide starts: a card says what happened and what comes first
+local function announce(head)
+	local info = QL.RouteInfo and QL.RouteInfo()
+	local first = info and info.next and QL.QuestTitle and QL.QuestTitle(info.next)
+	local text = head
+	if first and first ~= "" then text = text .. "\n" .. L("First: %s"):format(first) end
+	QL.Print(text, "success")
 end
 
 function QL.AdventureStartWith(ids, steps)
@@ -752,6 +798,7 @@ function QL.AdventureStartWith(ids, steps)
 		if QL.StartRoute(ids, false, nil, steps) == false then return end
 		page.plan = nil
 		if win then win:Hide() end
+		announce(L("Guide started: %d quests are in your route."):format(#ids))
 	end
 	if not (QL.RouteActive and QL.RouteActive()) then begin(); return end
 	-- a route runs: add the plan to it, or keep it waiting and start the plan as a new route
@@ -769,6 +816,7 @@ function QL.AdventureStartWith(ids, steps)
 		QL.MergeIntoRoute(ids, steps)
 		page.plan = nil
 		if win then win:Hide() end
+		announce(L("%d quests were added to your route."):format(#ids))
 	end, room and L("Start as a new route") or nil, room and begin or nil)
 end
 
@@ -834,7 +882,7 @@ local function drawMap(plan)
 			b.halo:SetVertexColor(c[1], c[2], c[3], 1)
 			b.halo:SetShown(i == 1)
 			b.text:SetText(tostring(i))
-			b:SetScale(1)
+			b.disc:SetSize(22, 22); b.ring:SetSize(26, 26); b.halo:SetSize(40, 40)
 			b:ClearAllPoints()
 			b:SetPoint("CENTER", page.mapLayer, "TOPLEFT", x * bw, -y * bh)
 			b:Show()

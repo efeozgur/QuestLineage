@@ -26,6 +26,30 @@ local _, QL = ...
 
 local W, H = 1320, 740
 local HEADER_H, RAIL_W, SIDEBAR_W, INFO_H, LEGEND_H, INSPECTOR_W = 52, 64, 292, 76, 34, 344
+local STRIP_H = 50 -- the small tabs over the list
+
+-- The rail has three places; the list pages belong to two of them. { frame field, icon } per page.
+QL.PAGE_GROUPS = {
+	quests = { "quests", "zone", "class", "zones", "search" },
+	dungeons = { "dungeons", "loot" },
+}
+QL.PAGE_TABS = {
+	quests = { "questsTab", "nav_quests" }, zone = { "zoneTab", "nav_chains" }, class = { "classTab", "nav_class" },
+	zones = { "zonesTab", "nav_zones" }, search = { "searchTab", "nav_search" },
+	dungeons = { "dungeonsTab", "nav_dungeons" }, loot = { "lootTab", "svc_armor" },
+}
+function QL.PageGroup(page)
+	for group, pages in pairs(QL.PAGE_GROUPS) do
+		for _, p in ipairs(pages) do if p == page then return group end end
+	end
+	return nil
+end
+-- the page of a group to open: the one you used last in it (QuestLineageDB.groupPage), else its first
+function QL.GroupPage(group)
+	local kept = type(QL.DB().groupPage) == "table" and QL.DB().groupPage[group]
+	for _, p in ipairs(QL.PAGE_GROUPS[group] or {}) do if p == kept then return p end end
+	return (QL.PAGE_GROUPS[group] or {})[1]
+end
 local ZONE_ROW_H, SEARCH_ROW_H = 66, 50
 
 local win
@@ -2533,6 +2557,15 @@ function QL.RenderWindow(animate)
 	win.adventureTab:SetLabel(L("Adventure"))
 	win.adventureTab:SetActive(page == "adventure")
 	win.adventurePage:SetShown(page == "adventure")
+	local group = QL.PageGroup(page)
+	win.groupQuests:SetLabel(L("Quests"))
+	win.groupQuests:SetActive(group == "quests")
+	win.groupDungeons:SetLabel(L("Dungeons"))
+	win.groupDungeons:SetActive(group == "dungeons")
+	for key, meta in pairs(QL.PAGE_TABS) do
+		local chip = win[meta[1]]
+		if chip then chip:SetShown(group ~= nil and chip.group == group) end
+	end
 	win.questsTab:SetLabel(L("Quests"))
 	win.zoneTab:SetLabel(L("Chains"))
 	win.classTab:SetLabel(L("Class"))
@@ -2580,6 +2613,11 @@ end
 
 function QL.ShowPage(page)
 	QL.DB().page = page
+	local group = QL.PageGroup(page)
+	if group then
+		if type(QL.DB().groupPage) ~= "table" then QL.DB().groupPage = {} end
+		QL.DB().groupPage[group] = page
+	end
 	QL.RenderWindow(false)
 	if page == "search" and win then win.searchPage.input:SetFocus() end
 end
@@ -2872,29 +2910,23 @@ local function createWindow()
 	T.Line(rail, C.line, "RIGHT")
 	local MEDIA = "Interface\\AddOns\\QuestLineage\\Media\\"
 	local y = -8
+	-- three places: My adventure (the plan), Quests (the lists: quests, chains, class, zones, search, as a
+	-- strip of small tabs over the list) and Dungeons (the dungeons and their loot). The page ids stay
+	-- (setting `page`); a rail button opens the page of its group you used last.
 	for _, item in ipairs({
 		{ "adventureTab", "nav_zones", "adventure" },
-		{ "questsTab", "nav_quests", "quests" },
-		{ "zoneTab", "nav_chains", "zone" },
-		{ "classTab", "nav_class", "class" },
-		{ "zonesTab", "nav_zones", "zones" },
-		{ "dungeonsTab", "nav_dungeons", "dungeons" },
-		{ "lootTab", "svc_armor", "loot" },
-		{ "searchTab", "nav_search", "search" },
+		{ "groupQuests", "nav_quests", "quests" },
+		{ "groupDungeons", "nav_dungeons", "dungeons" },
 	}) do
 		local b = T.RailButton(rail, MEDIA .. item[2], RAIL_W - 1, 62)
 		b:SetPoint("TOPLEFT", 0, y)
 		local key = item[3]
 		b:SetScript("OnClick", function()
-			-- the Zones button on its own page goes back to the zone list
-			if key == "zones" and QL.DB().page == "zones" then QL.DB().zonesArea = nil end
-			if key == "dungeons" and QL.DB().page == "dungeons" then QL.DB().dungeonsArea = nil end
-			if key == "loot" and QL.DB().page == "loot" then QL.DB().lootArea = nil end
-			QL.ShowPage(key)
+			local group = QL.PageGroup(key)
+			QL.ShowPage(group and QL.GroupPage(group) or key)
 		end)
 		-- a "NEW" dot on a feature new in this version (WhatsNew.lua)
 		if key == "dungeons" and QL.NewDot then QL.NewDot(b, "dungeonsRail", b, "TOPRIGHT", -12, -12) end
-		if key == "loot" and QL.NewDot then QL.NewDot(b, "lootRail", b, "TOPRIGHT", -12, -12) end
 		f[item[1]] = b
 		y = y - 64
 	end
@@ -2908,9 +2940,35 @@ local function createWindow()
 	T.Fill(side, C.sidebar)
 	T.Line(side, C.line, "RIGHT")
 
+	-- the small tabs over the list: the pages of the picked place (shown by RenderWindow)
+	for _, group in ipairs({ "quests", "dungeons" }) do
+		local pages = QL.PAGE_GROUPS[group]
+		for n, key in ipairs(pages) do
+			local meta = QL.PAGE_TABS[key]
+			local w = SIDEBAR_W / #pages
+			local b = T.RailButton(side, MEDIA .. meta[2], w, STRIP_H)
+			b:SetPoint("TOPLEFT", w * (n - 1), -2)
+			b.icon:ClearAllPoints(); b.icon:SetPoint("TOP", 0, -6); b.icon:SetSize(18, 18)
+			b.label:ClearAllPoints(); b.label:SetPoint("BOTTOM", 0, 6)
+			b.bar:ClearAllPoints()
+			b.bar:SetPoint("BOTTOMLEFT", 8, 0); b.bar:SetPoint("BOTTOMRIGHT", -8, 0)
+			b.bar:SetHeight(3)
+			b.group = group
+			b:SetScript("OnClick", function()
+				-- the Zones / Dungeons / Loot chip on its own page goes back to the list
+				if key == "zones" and QL.DB().page == "zones" then QL.DB().zonesArea = nil end
+				if key == "dungeons" and QL.DB().page == "dungeons" then QL.DB().dungeonsArea = nil end
+				if key == "loot" and QL.DB().page == "loot" then QL.DB().lootArea = nil end
+				QL.ShowPage(key)
+			end)
+			if key == "loot" and QL.NewDot then QL.NewDot(b, "lootRail", b, "TOPRIGHT", -12, -6) end
+			f[meta[1]] = b
+		end
+	end
+
 	local function page()
 		local pg = CreateFrame("Frame", nil, side)
-		pg:SetPoint("TOPLEFT", 0, -10)
+		pg:SetPoint("TOPLEFT", 0, -10 - STRIP_H)
 		pg:SetPoint("BOTTOMRIGHT", -1, 0)
 		return pg
 	end

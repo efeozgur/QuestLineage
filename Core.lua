@@ -51,6 +51,7 @@ QL.defaults = {
 	quickBarTips = true,
 	quickBarMap = true,
 	nearbyOffers = true,
+	zoneProgressRange = 30, -- zone progress window: your level +-N on its map and list (30 = every level)
 	zoneProgressAuto = true,
 	currentPlannerButton = true, -- a "Route planner" button beside the current quest window -- the zone progress window opens on a first visit, and once a quest there is done since -- a card when quests for your level (the route's planning rules) are near and not taken yet   -- a "Where?" click marks the place (and the others nearby) on the world map  -- the tip with the nearest places while hovering an icon
 	quickBarTipCount = 3, -- how many places the tip lists (1-5)

@@ -972,8 +972,15 @@ local function logRow(i)
 	r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 	r:SetScript("OnClick", function(self, button)
 		if button == "RightButton" then QL.Open(self.questId); return end
+		local shift = IsShiftKeyDown and IsShiftKeyDown()
+		-- a click on any quest of the list opens its information window; the objectives still fold
+		-- with the row's "–/+"
+		if not shift and QL.ShowQuestPreview and self.questId then
+			QL.ShowQuestPreview({ self.questId }, self.questId)
+			return
+		end
 		if self.routeCompleted then return end
-		if IsShiftKeyDown and IsShiftKeyDown() then
+		if shift then
 			-- on the Route filter: make it the route's next stop, and the arrow follows it either way
 			-- (pointing at the next stop also brings an off-route arrow back to the route)
 			-- the id first: the move redraws the list and this row may then hold another quest
@@ -991,12 +998,13 @@ local function logRow(i)
 		QL.FillQuestTooltip(tip, self.questId)
 		if self.routeCompleted then
 			tip:AddLine(L('Completed'), 0.6, 0.6, 0.6)
+			tip:AddLine(L("Click: quest information"), 0.5, 0.5, 0.5)
 		elseif QL.RouteActive and QL.RouteActive() then
 			local stop = QL.RouteStop and QL.RouteStop(self.questId)
 			tip:AddLine(L(stop and "In the route" or "Off route"), 0.7, 0.7, 0.7)
-			tip:AddLine(L(self.routeEditing and "Shift-click: make next and point the arrow · Right-click: open" or "Click: toggle objectives · Shift-click: point arrow"), 0.5, 0.5, 0.5)
+			tip:AddLine(L((self.routeEditing or stop) and "Click: quest information · Shift-click: make next and point the arrow · Right-click: open in the window" or "Click: quest information · Shift-click: point arrow"), 0.5, 0.5, 0.5)
 		else
-			tip:AddLine(L("Click: toggle objectives · Shift-click: point arrow"), 0.5, 0.5, 0.5)
+			tip:AddLine(L("Click: quest information · Shift-click: point arrow"), 0.5, 0.5, 0.5)
 		end
 		tip:Show()
 	end)

@@ -2359,10 +2359,19 @@ do
 end
 Eq(cur.logRows[1].questId, 2, "the other quest in the log")
 Eq(cur.logRows[1].title.text, "Second Steps", "its title")
--- clicking a row opens its objectives; shift-click makes it current
+-- clicking a row opens the quest's information window; its fold button opens the objectives;
+-- shift-click makes it current
 Check(not QL.LogObjectivesOpen(2), 'other quest objectives start folded')
-cur.logRows[1].scripts.OnClick(cur.logRows[1], "LeftButton")
-Check(QL.LogObjectivesOpen(2), 'click opens objectives')
+do
+	local realPreview, shownId = QL.ShowQuestPreview, nil
+	QL.ShowQuestPreview = function(ids, pick) shownId = pick end
+	cur.logRows[1].scripts.OnClick(cur.logRows[1], "LeftButton")
+	Eq(shownId, 2, 'a click opens the quest information')
+	Check(not QL.LogObjectivesOpen(2), 'and leaves the objectives folded')
+	QL.ShowQuestPreview = realPreview
+end
+cur.logRows[1].fold.scripts.OnClick(cur.logRows[1].fold)
+Check(QL.LogObjectivesOpen(2), 'the fold button opens objectives')
 IsShiftKeyDown = function() return true end
 cur.logRows[1].scripts.OnClick(cur.logRows[1], "LeftButton")
 IsShiftKeyDown = nil
@@ -2409,7 +2418,8 @@ local function cardText(r)
 	if r.sub.shown then out[#out + 1] = r.sub.text or "" end
 	return table.concat(out, "\n")
 end
-cur.logRows[1].scripts.OnClick(cur.logRows[1], "LeftButton")
+-- the objectives open with the fold button (a plain click opens the quest information now)
+if not QL.LogObjectivesOpen(cur.logRows[1].questId) then cur.logRows[1].fold.scripts.OnClick(cur.logRows[1].fold) end
 Check(cardText(cur.logRows[1]):find("Bob questioned", 1, true), "its first open objective: " .. cardText(cur.logRows[1]))
 Check(cardText(cur.logRows[1]):find("Boar Ribs", 1, true), "and the second one too: " .. cardText(cur.logRows[1]))
 Check(cur.logRows[1].objs[2] and cur.logRows[1].objs[2].shown, "one line per objective")
@@ -4271,6 +4281,18 @@ do
 	QL.Command("zone") -- closes
 	Eq(w.shown, false, "a second /ql zone closes it")
 	-- by itself: the first visit shows it, the same zone again does not
+	-- the level slider under the map: quests outside your level +-N leave the list and the map
+	do
+		local w = QuestLineageZoneProgress
+		Check(w and w.rangeSlider, "a level slider")
+		local function rows() local n = 0; for _, r in ipairs(w.rows) do if r.shown then n = n + 1 end end return n end
+		local all = rows()
+		w.rangeSlider.scripts.OnValueChanged(w.rangeSlider, 0)
+		Eq(QL.DB().zoneProgressRange, 0, "the slider writes its setting")
+		Check(rows() <= all, "fewer or equal rows at +-0")
+		w.rangeSlider.scripts.OnValueChanged(w.rangeSlider, 30)
+		Eq(rows(), all, "the right end means all again")
+	end
 	QuestLineageDB.zoneSeen = nil
 	-- the first-run tour comes first: no second window beside it
 	local tourWas = QuestLineageDB.tourDone
@@ -5158,5 +5180,69 @@ end)()
 		QL.DB().paths["__t"] = nil
 		Check(QL.RouteActive() or not parked, "an own path ended: the parked route is not lost silently")
 	end
+	QL.StopRoute()
+end)()
+
+-- the rail has three places; the list pages are small tabs over the list
+;(function()
+	local f = QuestLineageFrame
+	if not f:IsShown() then f:Show() end
+	QL.ShowPage("class")
+	Eq(f.groupQuests.active, true, "Quests place lit on the class page")
+	Eq(f.groupDungeons.active, false, "Dungeons place not lit")
+	Eq(f.classTab.shown, true, "the small tabs of Quests show")
+	Eq(f.lootTab.shown, false, "the Dungeons place's tabs hide")
+	f.adventureTab.scripts.OnClick(f.adventureTab)
+	Eq(QL.DB().page, "adventure", "My adventure")
+	Eq(f.classTab.shown, false, "no small tabs on My adventure")
+	f.groupQuests.scripts.OnClick(f.groupQuests)
+	Eq(QL.DB().page, "class", "the Quests place returns to the page used last in it")
+	f.groupDungeons.scripts.OnClick(f.groupDungeons)
+	Eq(QL.DB().page, "dungeons", "the Dungeons place opens its list")
+	f.lootTab.scripts.OnClick(f.lootTab)
+	Eq(f.groupDungeons.active, true, "Loot belongs to Dungeons")
+	f.groupQuests.scripts.OnClick(f.groupQuests)
+	f.groupDungeons.scripts.OnClick(f.groupDungeons)
+	Eq(QL.DB().page, "loot", "and Dungeons remembers Loot")
+	QL.ShowPage("quests")
+end)()
+
+-- the adventure map's badge under the cursor must not move: it grows inside, never by scale
+;(function()
+	local pg = QuestLineageFrame and QuestLineageFrame.adventurePage
+	local b = pg and pg.badges and pg.badges[1]
+	if not b then return end
+	local before = b:GetScale()
+	QL.AdventureHighlight(1)
+	Eq(b:GetScale(), before, "a lit stop badge keeps its scale (its position would shift)")
+	QL.AdventureHighlight(nil)
+end)()
+
+-- quests left out of the plan stay out: for good (saved), and also when "Start guide" leaves them out
+;(function()
+	local ap = QuestLineageFrame and QuestLineageFrame.adventurePage
+	if not ap or not QL.AdventureExclude then return end
+	QL.AdventureExclude({ 4242 })
+	Eq(ap.excluded[4242], true, "excluded in the page")
+	local saved = QuestLineageDB.planExcluded
+	Check(type(saved) == "table", "kept in the saved variables")
+	local mine
+	for _, list in pairs(saved) do for _, id in ipairs(list) do if id == 4242 then mine = true end end end
+	Check(mine, "per character, and quest 4242 is in the list")
+	ap.excluded[4242] = nil
+	QL.AdventureExclude({}) -- saves the (now empty) list
+	for k in pairs(saved) do saved[k] = nil end
+end)()
+
+-- the quest card says beforehand whether an offered quest is part of the running route
+;(function()
+	QL.StopRoute()
+	local function routeNote(id)
+		for _, w in ipairs(QL.OfferWarnings(id, QL.Context())) do if w.route then return w.text end end
+	end
+	Eq(routeNote(2), nil, "no route: no note")
+	QL.StartRoute({ 5, 2 }, true)
+	Check(routeNote(2) and routeNote(2):find("In your route", 1, true), "a stop: " .. tostring(routeNote(2)))
+	Check(routeNote(3) and routeNote(3):find("Not in your route", 1, true), "not a stop: " .. tostring(routeNote(3)))
 	QL.StopRoute()
 end)()

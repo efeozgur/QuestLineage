@@ -48,11 +48,12 @@ function QL.ZoneMapPins(area, ctx, opts)
 	ctx = ctx or QL.Context()
 	local merge = opts and opts.merge or MERGE
 	local hidden = opts and opts.hidden or {}
+	local keep = opts and opts.keep -- function(row) -> false drops a quest from the pins and the counts
 	local uiMap = QL.AreaUiMap(area)
 	local pins, counts = {}, { ready = 0, active = 0, available = 0, toolow = 0 }
 	if not uiMap then return pins, nil, counts end
 	for _, row in ipairs(QL.ZoneQuestRows(area, ctx)) do
-		if PIN_ORDER[row.status] then
+		if PIN_ORDER[row.status] and (not keep or keep(row)) then
 			local ok, target = pcall(QL.QuestTarget, row.id, ctx)
 			local p = ok and spotOn(target, uiMap) or nil
 			if p then counts[row.status] = counts[row.status] + 1 end
@@ -634,7 +635,7 @@ function Map:Show(area, ctx, focusId, animate)
 
 	-- pins: quests closer than about 14 pixels on this box share one
 	local hidden = QL.ZoneMapHidden()
-	local pins, _, counts = QL.ZoneMapPins(area, ctx, { merge = 14 / w, hidden = hidden })
+	local pins, _, counts = QL.ZoneMapPins(area, ctx, { merge = 14 / w, hidden = hidden, keep = self.keep })
 	local n = 0
 	for i, pin in ipairs(pins) do
 		n = i
@@ -955,13 +956,16 @@ local function worldPin(i)
 	p.corner:Hide(); p.cornerEdge:Hide()
 	p:SetScript("OnEnter", function(btn) btn.hover = true; world.Size(btn); pinTip(btn) end)
 	p:SetScript("OnLeave", function(btn) btn.hover = false; world.Size(btn); QL.Tip():Hide() end)
+	-- on the game's world map: a click opens the quest information window (the quests of a shared
+	-- pin, the first one picked); Shift-click points the arrow, which would take a route off its way
 	p:SetScript("OnClick", function(btn)
 		local id = btn.ids and btn.ids[1]
 		if not id then return end
-		if btn.status ~= "toolow" and QL.SetArrowTarget then
-			pcall(QL.SetArrowTarget, id)
+		if IsShiftKeyDown and IsShiftKeyDown() then
+			if btn.status ~= "toolow" and QL.SetArrowTarget then pcall(QL.SetArrowTarget, id) end
+			return
 		end
-		QL.Open(id, { keepMap = true })
+		if QL.ShowQuestPreview then pcall(QL.ShowQuestPreview, btn.ids, id) else QL.Open(id, { keepMap = true }) end
 	end)
 	world.pins[i] = p
 	return p
@@ -1425,7 +1429,7 @@ local function spotTip(dot)
 	tip:AddLine(dot.sourceName or "?", c[1], c[2], c[3])
 	if dot.what then tip:AddLine(dot.what, 0.8, 0.8, 0.8) end
 	tip:AddLine(("%.1f, %.1f"):format(dot.x * 100, dot.y * 100), 0.6, 0.6, 0.6)
-	tip:AddLine(L("Click: point the arrow here"), 0.24, 0.84, 0.78)
+	tip:AddLine(L("Click: quest information · Shift-click: point the arrow here"), 0.24, 0.84, 0.78)
 	tip:Show()
 end
 

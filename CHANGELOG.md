@@ -24,6 +24,22 @@
   click to point the arrow. On a continent map, the zone open on the Zones tab as before.
 
 ### Changed
+- **Zone progress: which levels to show.** A slider under the map, "Levels around yours" (±N, the
+  right end means all): quests you have not taken and that fall outside the range leave the map and
+  the REMAINING list; what is in your log always stays.
+- **A click on a map mark opens the quest.** On the world map, a click on QuestLineage's ! and ?
+  (and the objective icons) opens the quest information window, with every quest under the icon
+  listed; Shift-click points the arrow, as a click did before.
+- **A click on a quest opens its information.** In the current window's quest list, a click on any
+  quest (a route stop, a handed-in one or another) opens the quest information window; the
+  objectives still fold with the row's "–/+". Shift-click and right-click work as before.
+- **The quest card says whether a quest is in your route.** While a route runs, an offered quest
+  shows "In your route: stop 3 of 5", "Not in your route yet: after you take it, the guide asks
+  whether to add it" (a follow-up of a quest you handed in), or "Not in your route".
+- **A simpler main window.** The rail on the left has three places instead of eight: My adventure,
+  Quests and Dungeons. Quests holds the quest list, Chains, Class, Zones and Search as small tabs
+  over the list; Dungeons holds the dungeon list and its Loot. Each place opens the page you used
+  last in it.
 - **Pick which icons each map shows.** Maps page, "World map icons" and "Minimap icons": swords,
   bags, hands and bubbles, the ! and ?, and dungeon quests can each be turned off on either map.
 - **Questie's icons first.** With Questie installed, every quest icon on the maps is Questie's and
@@ -35,6 +51,15 @@
   collect, green to use, white to talk to. The minimap groups the same way.
 
 ### Fixed
+- **"Start guide" said nothing once its window closed.** A card now tells how many quests are in
+  the route (or were added to the running one) and which comes first.
+- **Quests taken out of the plan came back on My adventure.** Leaving a dungeon or battleground
+  quest out when starting the guide only changed the route; the plan was made again with it. And
+  the quests you took out with the x were forgotten when the game restarted. Both stay out now,
+  per character, and wait under "Can be added".
+- **Flickering stop tooltips on My adventure.** Hovering a stop on the map enlarged its badge by
+  scale, which also moved it off the cursor; it left, shrank and came back, again and again. The
+  badge now grows inside its own frame and stays put.
 - **Two windows at login.** A new player's first-run tour and the zone progress window opened
   within seconds of each other; the progress window now waits until the tour is done.
 
