@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.2.6 (unreleased)
+
+### New
+- **Quest icons on the maps, as a quest helper shows them.** Every quest in your log has an icon
+  at every spawn of what it still asks (swords, a bag, a hand, a bubble), a ? where it is handed in
+  and a ! where quests are given on the shown map (on a continent map, those of every zone on it);
+  a repeatable quest's ! and ? are blue. On the world map and the nearest on the minimap; hover for
+  the quests, click to point the arrow. Wandering quest NPCs of every quest walk a red line. The
+  objective circles are off by default now (Maps page: "The current quest's areas as circles too").
+  `/ql isaret <id>` shows whether the database calls a quest repeatable.
+  Route stops show what you do there: the game's own ! and ? at a pick-up or hand-in, swords, a
+  bag, a hand or a bubble at an objective; the stop's number sits in a small corner chip. With Questie installed every
+  quest icon on the maps is Questie's: QuestLineage's own (these, the zone marks, the objective
+  circles, the patrol lines) stay off, so nothing is drawn twice (Maps page: "Leave the
+  quest icons to Questie when it is installed").
+- **Quest marks on the world map, as the game's.** Open a zone's or a city's map (Orgrimmar, say)
+  and its quests are on it: a yellow ! for a quest to take, a yellow ? for one to hand in, and for
+  one in progress what it asks, in blue (swords, a bag, a hand, a bubble; a small grey ! for one
+  still too high, when shown). A dungeon quest shows the dungeon's gateway instead, with its ! or ?
+  small in the corner. A small tab in the map's corner says what each mark means and how many are
+  on the map: hover it, or click it to keep that open (setting on the Maps page). Hover for the quests,
+  click to point the arrow. On a continent map, the zone open on the Zones tab as before.
+
+### Changed
+- **Pick which icons each map shows.** Maps page, "World map icons" and "Minimap icons": swords,
+  bags, hands and bubbles, the ! and ?, and dungeon quests can each be turned off on either map.
+- **Questie's icons first.** With Questie installed, every quest icon on the maps is Questie's and
+  QuestLineage's own stay off (Maps page: "Leave the quest icons to Questie when it is installed",
+  on; those settings dim while Questie draws). The route, the arrow, the corpse path and the
+  gathering spots stay.
+- **Icons that no longer pile up.** Objective spawns close together on screen share one icon
+  (24-pixel cells; zooming in pulls them apart), each kind in its own colour: red to slay, gold to
+  collect, green to use, white to talk to. The minimap groups the same way.
+
+### Fixed
+- **Two windows at login.** A new player's first-run tour and the zone progress window opened
+  within seconds of each other; the progress window now waits until the tour is done.
+
 ## 0.2.5 (2026-12-01)
 
 ### New

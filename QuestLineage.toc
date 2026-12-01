@@ -54,6 +54,7 @@ QuestActions.lua
 Plates.lua
 QuestAreas.lua
 Corpse.lua
+QuestIcons.lua
 Nearby.lua
 MyQuests.lua
 Trainer.lua

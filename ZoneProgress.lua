@@ -443,6 +443,10 @@ function QL.CheckZoneProgress(area)
 	area = area or (QL.PlayerZone and QL.PlayerZone())
 	if not area or (QL.IndexReady and not QL.IndexReady()) then return false end
 	if UnitOnTaxi and UnitOnTaxi("player") then return false end
+	-- a new player's first-run tour comes first (it starts 4 s after login): two windows at once is
+	-- the confusion; the next zone change shows the progress as usual
+	if type(QuestLineageDB) == "table" and not QuestLineageDB.tourDone then return false end
+	if QL.tourShown then return false end
 	if win and win:IsShown() and not win.auto then return false end -- opened by hand: leave it
 	local z = QL.ZoneProgress(area, QL.Context())
 	if not z then return false end

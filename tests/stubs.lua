@@ -114,6 +114,7 @@ local TEST_BASELINE = {
 	planQuests = 6, planRadius = 1500, plateColorMode = "status", plateOffsetX = 0, questAreasOthers = true,
 	questCardStory = false, quickBarVertical = false, routeLineStyle = "glow", routeLineWidth = 100,
 	routeTurninWait = 250, theme = "night", plateIcon = "kind", panelBorders = true,
+	questAreas = true, mapQuestIcons = false,
 }
 local function useTestBaseline(ql)
 	for k, v in pairs(TEST_BASELINE) do

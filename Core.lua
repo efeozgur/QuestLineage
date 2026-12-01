@@ -132,7 +132,12 @@ QL.defaults = {
 	currentLocked = false, -- the current quest window pinned in place (its lock button)
 	creatureSearch = true, -- creatures by name on the Search tab and /ql find (a name list in the index)
 	hideGameTracker = true, -- hide the game's own quest tracker (QuestLineage's window replaces it)
-	questAreas = true,    -- the current quest's objective areas on the minimap and world map
+	questAreas = false,   -- the current quest's objective areas as circles (off: the quest icons show the spawns)
+	yieldToQuestie = true, -- with Questie loaded, its map icons are used and QuestLineage's own stay off (Details.lua)
+	mapQuestIcons = true, -- quest icons on the world map: objectives at every spawn, ! and ? (QuestIcons.lua)
+	minimapQuestIcons = true, -- the same on the minimap, the nearest
+	mapQuestGivers = true, -- the ! of quests to take on the shown map
+	mapObjectiveSpawns = true, -- an icon at every spawn of what your quests ask
 	questAreasOthers = false, -- the other logged quests' areas too (soft, one colour per quest)
 	hideGameAreas = false, -- hide the game's own (blue) quest area on the minimap
 	questActions = false, -- the quest tools panel: the current quest's item buttons and creatures to target (off by default since 0.2.4)
@@ -145,6 +150,8 @@ QL.defaults = {
 	hideGameQuestFrame = true, -- the game's quest window kept out of sight while the card shows (QuestLineage's windows by default)
 	acceptShow = "card", -- on a quest you accept: "card" (a card about it) | "window" (the main window) | "none"
 	acceptedCurrent = true, -- a quest you accept becomes the current quest (the arrow turns to it)
+	worldMapLegendOpen = false, -- the key's card kept open (a click on its tab); else it opens on hover
+	worldMapLegend = true, -- a key on the world map: what each QuestLineage mark means (ZoneMap.lua)
 	patrolPaths = true,   -- the way a wandering quest NPC walks, dashed on both maps (QuestAreas.lua)
 	areaIcons = true,    -- an icon in the middle of each objective area (what it asks: slay, loot, use, talk)
 	plateIcon = "item",  -- the nameplate badge: item (a dropper shows the item it drops, else what it is for) | kind | mark (!)
@@ -371,6 +378,19 @@ function QL.Command(msg)
 		if QL.FlightCardTest then QL.FlightCardTest(rest) else QL.Chat(L("The arrow is not loaded: quit the game fully and start it again (new files need a restart).")) end
 	elseif cmd == "tour" or cmd == "tur" then
 		if QL.StartTour then QL.StartTour() else QL.Chat(L("The arrow is not loaded: quit the game fully and start it again (new files need a restart).")) end
+	elseif cmd == "isaret" or cmd == "işaret" or cmd == "mark" then
+		local id = tonumber(rest)
+		if not id then
+			local f = (C_AddOns and C_AddOns.IsAddOnLoaded) or rawget(_G, "IsAddOnLoaded")
+			local ok, v = false, nil
+			if type(f) == "function" then ok, v = pcall(f, "Questie") end
+			QL.Chat(("QuestLineage: Questie table %s · addon list %s · map icons left to Questie: %s"):format(
+				type(rawget(_G, "Questie")), tostring(ok and v), tostring(QL.LeaveMapsToQuestie and QL.LeaveMapsToQuestie())))
+			QL.Chat("QuestLineage: /ql isaret <quest id>")
+		else
+			QL.Chat(("QuestLineage: %s (%d) · specialFlags %s · repeatable %s"):format(tostring(QL.QuestTitle(id)), id,
+				tostring(QL.Q(id, "specialFlags")), tostring(QL.QuestRepeatable and QL.QuestRepeatable(id))))
+		end
 	elseif cmd == "devriye" or cmd == "patrol" then
 		if QL.PatrolDebug then QL.PatrolDebug(rest) end
 	elseif cmd == "quests" or cmd == "gorevler" or cmd == "görevler" then
@@ -418,6 +438,7 @@ function QL.Command(msg)
 		QL.Chat("/ql news  " .. L("what is new in this version (also /ql yenilikler)"))
 		QL.Chat("/ql quests  " .. L("all the quests in your log, in a window of their own"))
 		QL.Chat("/ql devriye [npc]  " .. L("what the quest database knows of a creature's patrol (the target's)"))
+		QL.Chat("/ql isaret <id>  " .. L("whether the quest database calls a quest repeatable (its ! and ? blue)"))
 		QL.Chat("/ql routes  " .. L("your routes: the running one and up to 9 waiting"))
 		QL.Chat("/ql gear  " .. L("your gear against your level, and quest rewards that replace it"))
 		QL.Chat("/ql ah [scan|test]  " .. L("gear upgrades at the auction house (open it first)"))

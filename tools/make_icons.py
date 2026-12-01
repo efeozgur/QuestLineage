@@ -10,6 +10,7 @@ Needs Pillow. White on transparent, 64x64; the game tints them (muted, or the ac
   corpse.tga       a tombstone (the corpse marker on the maps)
   speaker.tga      a speaker with sound waves (the quest card's voice button)
   obj_*.tga        what an objective asks: slay (swords), loot (bag), use (hand), talk (bubble)
+  mark_*.tga       the world map's quest marks: "!" and "?" (white, tinted) and their outlines (*_edge)
   area_*.tga       the map's objective areas: soft fill, thin ring, dotted ring
   lock.tga         a closed padlock (the current quest window pinned in place)
   lock_open.tga    an open padlock (the window can be dragged)
@@ -291,6 +292,27 @@ def objective_icons():
     save(img, "obj_talk.tga")
 
 
+def quest_marks():
+    """The world map's quest marks, as the game draws its own: "!" (a quest to take) and "?" (to
+    hand in, or in progress), in Inter SemiBold (SIL OFL, shipped). mark_<k>.tga is the white glyph
+    (tinted in game: yellow, grey), mark_<k>_edge.tga the same glyph with a thick stroke, drawn dark
+    under it as the outline."""
+    from PIL import ImageFont
+    font_path = os.path.join(OUT, "Fonts", "Inter-SemiBold.ttf")
+    big = SIZE * SS
+    for key, ch in (("excl", "!"), ("query", "?")):
+        for edge in (False, True):
+            img = Image.new("RGBA", (big, big), (255, 255, 255, 0))
+            d = ImageDraw.Draw(img)
+            font = ImageFont.truetype(font_path, int(big * 0.78))
+            stroke = int(big * 0.07) if edge else 0
+            box = d.textbbox((0, 0), ch, font=font, stroke_width=stroke)
+            w, h = box[2] - box[0], box[3] - box[1]
+            d.text(((big - w) / 2 - box[0], (big - h) / 2 - box[1]), ch, font=font, fill=W,
+                   stroke_width=stroke, stroke_fill=W)
+            save(img, "mark_%s%s.tga" % (key, "_edge" if edge else ""))
+
+
 def corpse():
     """The corpse marker: a tombstone with a cross cut out (tinted in game)."""
     img, d = canvas()
@@ -508,6 +530,7 @@ if __name__ == "__main__":
     ozgurx()
     quest_mark()
     objective_icons()
+    quest_marks()
     corpse()
     area_textures()
     speaker()

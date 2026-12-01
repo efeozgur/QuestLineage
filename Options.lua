@@ -158,8 +158,8 @@ local ROWS = {
 	{ key = "logButton", page = "npc", group = "Tooltips and the quest log",
 		label = "Chain button in the quest log", note = "Opens the selected quest's chain." },
 
-	{ key = "questAreas", page = "maps", group = "Quests",
-		label = "Current quest's areas", note = "Soft rings where the objectives are, on the minimap and world map. Hover one for the quest." },
+	{ key = "questAreas", questieOff = true, page = "maps", group = "Quests",
+		label = "The current quest's areas as circles too", note = "Soft rings round where the objectives are, on the minimap and world map, besides the quest icons. Hover one for the quest." },
 	{ key = "hideGameAreas", page = "maps", group = "Quests",
 		label = "Hide the game's blue quest area on the minimap", note = "Leaves only QuestLineage's rings." },
 	{ key = "routeShow", page = "route", group = "On the maps",
@@ -207,8 +207,8 @@ local ROWS = {
 		label = "\"My route\" panel on the world map", note = "Put stops on the world map yourself (Shift+click while editing), save the route by name and let the arrow follow it." },
 	{ key = "nextQuestOffer", page = "nearby", group = "After a hand-in",
 		label = "Offer the next quest when the current one is handed in", note = "A small card for five seconds; a click switches to that quest, otherwise nothing changes." },
-	{ key = "worldMapPins", page = "maps", group = "Quests",
-		label = "The picked zone's quests on the world map", note = "The zone open on the Zones tab: its quest pins also on the game's world map, on that zone and on its continent." },
+	{ key = "worldMapPins", questieOff = true, page = "maps", group = "Quests",
+		label = "Quest marks on the world map", note = "A zone or city's quests when you open its map (Orgrimmar: Orgrimmar's): a yellow ! to take, a yellow ? to hand in, what it asks in blue while in progress. On a continent map, the zone open on the Zones tab." },
 	{ key = "currentLocked", parent = "currentQuest", page = "tracking", group = "Current quest window",
 		label = "Lock the current quest window", note = "It stays where it stands; the lock in its corner does the same." },
 	{ key = "creatureSearch", page = "general", group = "Search",
@@ -390,9 +390,35 @@ local ROWS = {
 		label = "Borders on the quest windows", note = "The edge round the current quest window, its tabs and the quest tools: the game's frame in the Blizzard theme, a thin line in the others. Off: the ground alone." },
 	{ key = "quickBarGameIcons", page = "where", group = "Size and look", parent = "quickBar",
 		label = "The game's own icons", note = "Hammer and anvil for repair, the Hearthstone for the inn, your faction's mount for flights, your class's emblem... Off: QuestLineage's plain icons." },
-	{ key = "patrolPaths", page = "maps", group = "Quests",
+	{ key = "patrolPaths", questieOff = true, page = "maps", group = "Quests",
 		label = "The way a wandering quest NPC walks", note = "Dashed on both maps, with its name where the way starts; the arrow leads to the nearest part of it. From the quest database, for the current quest's giver, the one to hand it in to and creatures it asks for." },
+	{ key = "worldMapLegend", questieOff = true, parent = "worldMapPins", page = "maps", group = "Quests",
+		label = "What the marks mean, on the world map", note = "A small tab in the world map's bottom-left corner while QuestLineage's marks are on it: hover it for what each mark means, click it to keep that open." },
+	{ key = "mapQuestIcons", questieOff = true, page = "maps", group = "Quest icons",
+		label = "Quest icons on the world map", note = "As a quest helper shows them: an icon at every spawn of what your quests ask, a ! where a quest is given (blue: repeatable), a ? where one is handed in. Hover one for the quest, click it to point the arrow." },
+	{ key = "minimapQuestIcons", questieOff = true, parent = "mapQuestIcons", page = "maps", group = "Quest icons",
+		label = "On the minimap too", note = "The nearest ones, inside the minimap's rim." },
+	{ key = "mapObjectiveSpawns", questieOff = true, parent = "mapQuestIcons", page = "maps", group = "Quest icons",
+		label = "Where your quests' creatures and objects are", note = "Swords, a bag, a hand or a bubble at every spawn of what your quests still ask." },
+	{ key = "mapQuestGivers", questieOff = true, parent = "mapQuestIcons", page = "maps", group = "Quest icons",
+		label = "Quests to take", note = "A ! at the giver of every quest you can take on the shown map; on a continent map, those of every zone on it." },
+	{ key = "yieldToQuestie", page = "maps", group = "Quest icons", questieOnly = true,
+		label = "Leave the quest icons to Questie when it is installed", note = "Questie draws objectives, quest givers and patrols itself: every quest icon on the maps is then Questie's, QuestLineage's own (icons, zone marks, objective circles, patrol lines) stay off. The route, the arrow and gathering stay." },
 }
+
+-- which kinds each map shows (QuestIcons.lua: wIcon_<group> world map, mIcon_<group> minimap)
+do
+	local kinds = {
+		{ "slay", "To slay (swords)" }, { "loot", "To collect (bag)" }, { "use", "To use (hand)" },
+		{ "talk", "To talk to (bubble)" }, { "give", "Quests to take (!)" }, { "hand", "Quests to hand in (?)" },
+		{ "dungeon", "Dungeon quests (gateway)" },
+	}
+	for _, where in ipairs({ { "w", "World map icons", "mapQuestIcons" }, { "m", "Minimap icons", "minimapQuestIcons" } }) do
+		for _, k in ipairs(kinds) do
+			ROWS[#ROWS + 1] = { key = where[1] .. "Icon_" .. k[1], questieOff = true, page = "maps", group = where[2], label = k[2] }
+		end
+	end
+end
 
 -- The menu: pages under section headings (section = the heading a page starts). Ids stay stable
 -- (QL.OpenOptions("gear") and the saved optionsPage use them); `info` is a longer note under the
@@ -848,6 +874,10 @@ end
 -- Refresh ------------------------------------------------------------------------------------------
 
 local function enabled(row, db)
+	-- a map-icon setting with nothing to do while Questie draws the quest icons (Details.lua)
+	if row.questieOff and QL.LeaveMapsToQuestie and QL.LeaveMapsToQuestie() then return false end
+	-- and the one that hands them to Questie, while Questie is not there
+	if row.questieOnly and not (QL.QuestieLoaded and QL.QuestieLoaded()) then return false end
 	if row.parent then return db[row.parent] ~= false end
 	if row.parentOff then return db[row.parentOff] == false end
 	return true

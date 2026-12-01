@@ -337,6 +337,89 @@ local function dot()
 	return d
 end
 
+-- A quest stop's picture: the game's own quest marks for a pick-up ("!") and a hand-in ("?"; the blue
+-- ones of a repeatable quest), drawn from the game's files (GossipFrame icons; QuestLineage's own
+-- mark_*.tga when the client lacks them), and for an objective what it asks (swords, a bag, a hand, a
+-- bubble: Media/obj_*, in that kind's colour). The stop's number then sits small in a corner chip.
+-- QL.RouteStopIcon(id, ctx) -> texture, colour, game (true: the game's art, never tinted) | nil
+local GAME_MARKS = {
+	excl = "Interface\\GossipFrame\\AvailableQuestIcon",
+	query = "Interface\\GossipFrame\\ActiveQuestIcon",
+	exclRep = "Interface\\GossipFrame\\DailyQuestIcon",
+	queryRep = "Interface\\GossipFrame\\DailyActiveQuestIcon",
+}
+local STOP_KIND_COLOR = { slay = { 1, 0.42, 0.36 }, loot = { 1, 0.78, 0.3 }, use = { 0.45, 0.9, 0.5 }, talk = { 0.92, 0.92, 1 } }
+local fileKnown = {}
+local function gameFile(path)
+	if fileKnown[path] == nil then
+		local find = rawget(_G, "GetFileIDFromPath")
+		if type(find) ~= "function" then
+			fileKnown[path] = true -- no way to ask: trust the classic file
+		else
+			local ok, id = pcall(find, path)
+			fileKnown[path] = (ok and id) and true or false
+		end
+	end
+	return fileKnown[path]
+end
+-- kept per context: the minimap's route is drawn 25 times a second, a quest's stage only changes
+-- with the quest log (a new context)
+local stopIcons = setmetatable({}, { __mode = "k" })
+QL.ResetRouteIconFiles = function() fileKnown = {} end -- tests
+local stopIconRaw
+function QL.RouteStopIcon(id, ctx)
+	if type(id) ~= "number" or not QL.QuestStage then return nil end
+	ctx = ctx or QL.Context()
+	local per = stopIcons[ctx]
+	if not per then per = {}; stopIcons[ctx] = per end
+	local hit = per[id]
+	if hit == nil then
+		local tex, c, game = stopIconRaw(id, ctx)
+		hit = tex and { tex, c, game } or false
+		per[id] = hit
+	end
+	if not hit then return nil end
+	return hit[1], hit[2], hit[3]
+end
+function stopIconRaw(id, ctx)
+	local stage = QL.QuestStage(id, ctx)
+	if stage == "pickup" or stage == "turnin" then
+		local glyph = stage == "pickup" and "excl" or "query"
+		local repeatable = QL.QuestRepeatable and QL.QuestRepeatable(id)
+		local path = GAME_MARKS[glyph .. (repeatable and "Rep" or "")]
+		if path and gameFile(path) then return path, { 1, 1, 1 }, true end
+		path = GAME_MARKS[glyph]
+		if not repeatable and gameFile(path) then return path, { 1, 1, 1 }, true end
+		return MEDIA .. "mark_" .. glyph, repeatable and { 0.32, 0.66, 1 } or { 1, 0.82, 0 }, false
+	elseif stage == "objective" and QL.WorldMarkLook then
+		local glyph, _, tex = QL.WorldMarkLook("active", id, ctx)
+		local kind = type(glyph) == "string" and glyph:match("^obj_(.+)$")
+		if kind then return tex, STOP_KIND_COLOR[kind] or STOP_KIND_COLOR.use, false end
+	end
+	return nil
+end
+
+-- puts a stop's picture on its badge (the number to a corner chip), or the number alone
+local function stopFace(b, id, n, size)
+	local tex, c, game = QL.RouteStopIcon(id)
+	if not tex then
+		b.icon:Hide(); b.chip:Hide(); b.chipNum:Hide()
+		b.num:Show()
+		return false
+	end
+	b.icon:SetTexture(tex)
+	b.icon:SetSize(size, size)
+	b.icon:SetVertexColor(c[1], c[2], c[3], 1)
+	b.icon:Show()
+	b.num:Hide()
+	local hasNum = n ~= nil and n ~= ""
+	b.chip:SetShown(hasNum); b.chipNum:SetShown(hasNum)
+	b.chipNum:SetText(hasNum and tostring(n) or "")
+	b.stopIcon = tex
+	return true
+end
+QL.RouteStopFace = stopFace -- for tests
+
 local function badge()
 	local T, C = QL.Theme, QL.Theme.HUD
 	used.badge = used.badge + 1
@@ -358,6 +441,19 @@ local function badge()
 		b.num = T.Text(b, 12, C.text, nil, true)
 		b.num:SetPoint("CENTER", 0, 0)
 		b.num:SetJustifyH("CENTER")
+		-- what the stop asks, in the middle; then its number in a chip at the bottom right
+		b.icon = b:CreateTexture(nil, "OVERLAY", nil, 1)
+		b.icon:SetPoint("CENTER", 0, 0)
+		b.icon:Hide()
+		b.chip = b:CreateTexture(nil, "OVERLAY", nil, 2)
+		b.chip:SetTexture(MEDIA .. "disc")
+		b.chip:SetSize(13, 13)
+		b.chip:SetPoint("CENTER", b, "BOTTOMRIGHT", -2, 2)
+		b.chip:SetVertexColor(0.05, 0.05, 0.06, 0.95)
+		b.chip:Hide()
+		b.chipNum = T.Text(b, 8, C.text, "OVERLAY", true)
+		b.chipNum:SetPoint("CENTER", b.chip, "CENTER", 0, 0)
+		b.chipNum:Hide()
 		b:SetScript("OnEnter", function(self)
 			local tip = QL.Tip()
 			tip:SetOwner(self, "ANCHOR_RIGHT")
@@ -545,6 +641,9 @@ function QL.RefreshMapRoute()
 		b.title = s.title
 		b.pathIndex = s.custom and s.n or nil
 		b.num:SetText(tostring(s.n))
+		-- a quest stop shows what it asks (! pick up, ? hand in, swords/bag/hand/bubble), its number small
+		if s.custom then b.icon:Hide(); b.chip:Hide(); b.chipNum:Hide(); b.num:Show()
+		else stopFace(b, s.id, s.n, 18) end
 		-- the next stop leads (accent, pulsing); a route only looked at or edited has no "next"
 		local lead = k == 1 and not (pts.info and pts.info.custom and not pts.info.following)
 		local c = lead and C.accent or C.accent2
@@ -815,6 +914,18 @@ local function mmBadge(i)
 	b.num = T.Text(b, 9, C.text, nil, true)
 	b.num:SetPoint("CENTER", 0, 0)
 	b.num:SetJustifyH("CENTER")
+	b.icon = b:CreateTexture(nil, "OVERLAY", nil, 1)
+	b.icon:SetPoint("CENTER", 0, 0)
+	b.icon:Hide()
+	b.chip = b:CreateTexture(nil, "OVERLAY", nil, 2)
+	b.chip:SetTexture(MEDIA .. "disc")
+	b.chip:SetSize(9, 9)
+	b.chip:SetPoint("CENTER", b, "BOTTOMRIGHT", -1, 1)
+	b.chip:SetVertexColor(0.05, 0.05, 0.06, 0.95)
+	b.chip:Hide()
+	b.chipNum = T.Text(b, 7, C.text, "OVERLAY", true)
+	b.chipNum:SetPoint("CENTER", b.chip, "CENTER", 0, 0)
+	b.chipNum:Hide()
 	mmr.badges[i] = b
 	return b
 end
@@ -928,6 +1039,7 @@ local function drawMinimapRoute()
 				local c = p.next and C.accent or C.accent2
 				b.ring:SetVertexColor(c[1], c[2], c[3], 1)
 				b.num:SetText(p.single and "" or tostring(p.n)) -- one target: no number
+				stopFace(b, p.id, not p.single and p.n or nil, 11)
 				b:SetAlpha(inside and 1 or 0.8)
 				-- icons only: the next stop as always, the later ones small and faint
 				local small = iconsOnly and not p.next

@@ -176,7 +176,8 @@ end
 
 -- Patrols: the current quest's wandering NPCs (QL.NpcPatrol, Nav.lua): the one to pick it up from,
 -- to hand it in to, or (objectives) a creature to talk to or slay; their way drawn dashed on both
--- maps, the name at its start on the world map (setting patrolPaths, on).
+-- maps (every quest in the log: QL.AllPatrols), solid red, the name at its start on the world map
+-- (setting patrolPaths, on).
 --   QL.QuestPatrols(id, ctx) -> { {npc, name, map, points = { {x, y} 0-1 }} }
 local patrolList = {}
 function QL.QuestPatrols(id, ctx)
@@ -213,6 +214,28 @@ function QL.QuestPatrols(id, ctx)
 	return out
 end
 
+-- Every quest in the log (the current one first): their wandering NPCs' ways, each once, at most 24.
+function QL.AllPatrols(ctx)
+	local out, seen = {}, {}
+	if QL.DB().patrolPaths == false or QL.LeaveMapsToQuestie() then return out end -- Questie draws them
+	ctx = ctx or QL.Context()
+	local cur = QL.CurrentQuest and QL.CurrentQuest(ctx)
+	local ids = {}
+	if cur then ids[1] = cur end
+	for id in pairs(ctx.log or {}) do if id ~= cur then ids[#ids + 1] = id end end
+	for _, id in ipairs(ids) do
+		for _, p in ipairs(QL.QuestPatrols(id, ctx)) do
+			local key = p.npc .. ":" .. p.map .. ":" .. #p.points
+			if not seen[key] then
+				seen[key] = true
+				out[#out + 1] = p
+				if #out >= 24 then return out end
+			end
+		end
+	end
+	return out
+end
+
 -- a segment cut into dashes {ax, ay, bx, by} (dash and gap in the same units)
 local function dashes(ax, ay, bx, by, dash, gap, out, max)
 	local dx, dy = bx - ax, by - ay
@@ -227,16 +250,15 @@ local function dashes(ax, ay, bx, by, dash, gap, out, max)
 	end
 end
 
-local function patrolColor()
-	local a = QL.Theme and QL.Theme.HUD and QL.Theme.HUD.accent2 or { 0.55, 0.49, 0.97 }
-	return a[1], a[2], a[3]
-end
+-- a patrol's line: red, as quest helpers draw it
+local function patrolColor() return 0.85, 0.12, 0.1 end
 
 local function recompute(force)
 	current = {}
-	local okP, plist = pcall(QL.QuestPatrols, QL.CurrentQuest and QL.CurrentQuest(), nil)
+	local okP, plist = pcall(QL.AllPatrols, nil)
 	patrolList = okP and plist or {}
-	if QL.DB().questAreas == false then return end
+	-- the circles are quest icons too: with Questie drawing them, none of ours
+	if QL.DB().questAreas == false or QL.LeaveMapsToQuestie() then return end
 	local ctx = QL.Context()
 	local id = QL.CurrentQuest and QL.CurrentQuest(ctx)
 	if QL.DB().questAreasOthers ~= false then
@@ -446,7 +468,7 @@ local function drawMinimap()
 				local nx, ny = QL.MinimapOffset((ax - px) * w, (ay - py) * h, facing, rotate, radius)
 				cur = { nx * half, ny * half }
 			end
-			if prev and cur then dashes(prev[1], prev[2], cur[1], cur[2], 5, 4, pieces, 400) end
+			if prev and cur then dashes(prev[1], prev[2], cur[1], cur[2], 1e9, 0, pieces, 400) end -- one solid piece
 			prev = cur
 		end
 	end
@@ -514,7 +536,7 @@ local function drawPatrolsOnWorld(mapID, cw, ch, zoom)
 			local x, y = QL.ProjectToMap(pt.map, q.x, q.y, mapID)
 			local cur = x and { x * cw, -y * ch } or nil
 			first = first or cur
-			if prev and cur then dashes(prev[1], prev[2], cur[1], cur[2], 9 / zoom, 6 / zoom, pieces, 600) end
+			if prev and cur then dashes(prev[1], prev[2], cur[1], cur[2], 1e9, 0, pieces, 600) end -- one solid piece
 			prev = cur
 		end
 		for _, d in ipairs(pieces) do
@@ -525,7 +547,7 @@ local function drawPatrolsOnWorld(mapID, cw, ch, zoom)
 				l:SetTexture(QL.Theme.WHITE)
 				wmLines[nl] = l
 			end
-			l:SetThickness(3 / zoom)
+			l:SetThickness(2.5 / zoom)
 			l:SetStartPoint("TOPLEFT", wm, d[1], d[2])
 			l:SetEndPoint("TOPLEFT", wm, d[3], d[4])
 			l:SetVertexColor(r, g, b, 0.95)
@@ -782,6 +804,15 @@ function QL.RefreshQuestAreas()
 	pcall(drawWorldMap)
 end
 
+QL.Event("PLAYER_LOGIN", function()
+	-- the quest icons (QuestIcons.lua) show every spawn: the circles became the second choice, off
+	-- once for saves that still had the first default; turned on again afterwards, they stay
+	local db = QL.DB()
+	if not db.questAreasIconsV1 then
+		db.questAreasIconsV1 = true
+		db.questAreas = false
+	end
+end)
 QL.Event("PLAYER_LOGIN", function()
 	if Minimap and CreateFrame then
 		mm = CreateFrame("Frame", "QuestLineageMinimapAreas", Minimap)

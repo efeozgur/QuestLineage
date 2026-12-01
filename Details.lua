@@ -861,7 +861,39 @@ function QL.ObjectiveKind(task, text, need)
 	end
 	return "slay"
 end
-QL.OBJECTIVE_ICON_PATH = "Interface\\AddOns\\QuestLineage\\Media\\obj_"
+-- Questie draws quest icons, patrols and quest-giver marks on the maps itself: while it is loaded
+-- (asked of the game's addon list; nothing of Questie is read) and setting yieldToQuestie is on,
+-- QuestLineage's own layers of that kind stay off the maps (QuestIcons.lua, the automatic zone
+-- marks of ZoneMap.lua, the patrol lines of QuestAreas.lua) so nothing is drawn twice.
+function QL.QuestieLoaded()
+	-- its global table, once it has loaded (a name in memory, not its files)
+	if type(rawget(_G, "Questie")) == "table" then return true end
+	-- both ways asked in turn (a list would stop at the first missing one: ipairs ends at a nil)
+	local ways = {}
+	if C_AddOns and type(C_AddOns.IsAddOnLoaded) == "function" then ways[#ways + 1] = C_AddOns.IsAddOnLoaded end
+	if type(rawget(_G, "IsAddOnLoaded")) == "function" then ways[#ways + 1] = rawget(_G, "IsAddOnLoaded") end
+	for _, f in ipairs(ways) do
+		do
+			for _, name in ipairs({ "Questie", "Questie-Classic" }) do
+				-- older clients answer 1 / nil, newer true / false: any true value counts
+				local ok, loaded = pcall(f, name)
+				if ok and loaded and loaded ~= 0 then return true end
+			end
+		end
+	end
+	return false
+end
+function QL.LeaveMapsToQuestie() return QL.DB().yieldToQuestie ~= false and QL.QuestieLoaded() end
+
+-- A repeatable quest (its giver's "!" and "?" are blue, as the game draws them): QuestieDB's
+-- "specialFlags" bitmask through the public API, bit 1 = repeatable. /ql isaret <id> prints the raw
+-- value, to check the field in game.
+function QL.QuestRepeatable(id)
+	local f = tonumber(QL.Q(id, "specialFlags"))
+	return f ~= nil and f % 2 == 1
+end
+
+QL.OBJECTIVE_ICON_PATH ="Interface\\AddOns\\QuestLineage\\Media\\obj_"
 
 -- A logged quest's objectives from the client. Two sources, the longer list wins: C_QuestLog's
 -- GetQuestObjectives, and the quest log's own leader boards (GetNumQuestLeaderBoards /

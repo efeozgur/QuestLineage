@@ -156,7 +156,7 @@ Settings = { RegisterCanvasLayoutCategory = function() return { GetID = function
 -- Load ------------------------------------------------------------------------------
 QuestLineageDB = nil
 local QL = {}
-for _, file in ipairs({ "Core.lua", "Locale.lua", "Data.lua", "Zone.lua", "State.lua", "Chain.lua", "Details.lua", "Nav.lua", "Theme.lua", "Brand.lua", "Tree.lua", "Inspector.lua", "ZoneMap.lua", "Window.lua", "Adventure.lua", "Arrow.lua", "Route.lua", "Plan.lua", "MapRoute.lua", "Services.lua", "Travel.lua", "FlightCard.lua", "QuickBar.lua", "Toast.lua", "Current.lua", "ZoneProgress.lua", "QuestActions.lua", "Plates.lua", "QuestAreas.lua", "Corpse.lua", "Paths.lua", "FDRDungeons.lua", "FDRFloors.lua", "FDREncounters.lua", "FDRTaxiNodes.lua", "DungeonLocator.lua", "DungeonMap.lua", "DungeonRoute.lua", "Nearby.lua", "MyQuests.lua", "Trainer.lua", "Gather.lua", "Gear.lua", "Auction.lua", "QuestCard.lua", "MinimapButton.lua", "Hooks.lua", "Items.lua", "Options.lua", "WhatsNew.lua", "Tour.lua" }) do
+for _, file in ipairs({ "Core.lua", "Locale.lua", "Data.lua", "Zone.lua", "State.lua", "Chain.lua", "Details.lua", "Nav.lua", "Theme.lua", "Brand.lua", "Tree.lua", "Inspector.lua", "ZoneMap.lua", "Window.lua", "Adventure.lua", "Arrow.lua", "Route.lua", "Plan.lua", "MapRoute.lua", "Services.lua", "Travel.lua", "FlightCard.lua", "QuickBar.lua", "Toast.lua", "Current.lua", "ZoneProgress.lua", "QuestActions.lua", "Plates.lua", "QuestAreas.lua", "Corpse.lua", "QuestIcons.lua", "Paths.lua", "FDRDungeons.lua", "FDRFloors.lua", "FDREncounters.lua", "FDRTaxiNodes.lua", "DungeonLocator.lua", "DungeonMap.lua", "DungeonRoute.lua", "Nearby.lua", "MyQuests.lua", "Trainer.lua", "Gather.lua", "Gear.lua", "Auction.lua", "QuestCard.lua", "MinimapButton.lua", "Hooks.lua", "Items.lua", "Options.lua", "WhatsNew.lua", "Tour.lua" }) do
 	assert(loadfile(file))("QuestLineage", QL)
 	if file == "Core.lua" then QL0.UseTestBaseline(QL) end -- the settings the tests were written against
 end
@@ -164,6 +164,9 @@ for _, fn in ipairs(QL.events.PLAYER_LOGIN) do fn("PLAYER_LOGIN") end
 -- the login's one-time move to the item badge ran on the fresh save: back to the baseline's
 Eq(QL.DB().plateIcon, "item", "an untouched save moves to the item badge once")
 QL.DB().plateIcon = "kind"
+-- the circles were turned off once at login (the quest icons took their place): back to the baseline's
+Eq(QL.DB().questAreas, false, "an untouched save: the circles off once")
+QL.DB().questAreas = true
 Check(SlashCmdList.QUESTLINEAGE, "slash command registered")
 Check(tooltipPost, "tooltip hook installed")
 Check(QuestLineageOption1, "options built")
@@ -483,9 +486,69 @@ do
 	local spots = QL.WorldPinSpots(1411)
 	Check(#spots >= 1, "spots on Durotar's world map: " .. #spots)
 	Check(QL.worldPins.shown >= 1, "pins drawn on the world map: " .. tostring(QL.worldPins.shown))
+	-- the key in the corner: what each mark means; the grey ! only while "level too low" is shown
+	do
+		local tab, key = QuestLineageWorldMapLegendTab, QuestLineageWorldMapLegend
+		Check(tab and tab.shown, "a small tab in the map's corner")
+		Eq(key.shown, false, "the card stays closed: the map is free")
+		tab.scripts.OnEnter(tab)
+		Eq(key.shown, true, "hovering the tab opens the card")
+		tab.scripts.OnLeave(tab)
+		Eq(key.shown, false, "leaving closes it")
+		tab.scripts.OnClick(tab)
+		Eq(QL.DB().worldMapLegendOpen, true, "a click keeps it open")
+		Eq(key.shown, true, "open without the mouse on it")
+		Eq(key.rows[1].title.text, "To take", "the ! named")
+		Eq(key.rows[1].sub.text, "A quest giver is waiting", "and explained")
+		local function row(k) for _, r in ipairs(key.rows) do if r.def.key == k then return r end end end
+		Eq(row("dungeon").title.text, "Dungeon quest", "the gateway named")
+		Eq(row("repeatable").title.text, "Repeatable", "the blue ! named")
+		Eq(row("patrol").title.text, "Patrol route", "the red line named")
+		Eq(row("toolow").title.shown, not QL.ZoneMapHidden().toolow, "the grey ! only when those are shown")
+		-- how many of each the map shows; a kind with none stays, faint
+		local total = 0
+		for _, r in ipairs(key.rows) do local n = tonumber(r.count.text); if n then total = total + n end end
+		Check(total >= 1, "counts beside the marks")
+		local faint
+		for _, r in ipairs(key.rows) do if r.title.shown and r.count.text == "–" then faint = r end end
+		Check(not faint or faint.title.alpha < 1, "a kind with none on the map is faint")
+		QL.Set("worldMapLegend", false)
+		Eq(key.shown, false, "the setting hides it")
+		Eq(tab.shown, false, "tab and all")
+		QL.Set("worldMapLegend", true)
+		Eq(key.shown, true, "and brings it back")
+		tab.scripts.OnClick(tab)
+		Eq(key.shown, false, "another click closes it")
+	end
 	local wp = QL.worldPins.pins[1]
 	wp.scripts.OnEnter(wp); wp.scripts.OnLeave(wp)
-	Eq(#QL.WorldPinSpots(1412), 0, "nothing on another zone's map (no projection in the mock)")
+	-- the game's marks: "!" to take, "?" to hand in or in progress, an outline under each
+	Check(wp.glyph == "excl" or wp.glyph == "query" or tostring(wp.glyph):find("^obj_"), "a mark: " .. tostring(wp.glyph))
+	Check(wp.core.texture and wp.edge.texture, "a picture over its outline")
+	Eq(select(1, QL.WorldMarkLook("available")), "excl", "a quest to take: !")
+	Eq(select(1, QL.WorldMarkLook("ready")), "query", "a quest to hand in: ?")
+	Eq(select(2, QL.WorldMarkLook("ready"))[2], 0.82, "yellow")
+	-- a quest in progress: what it asks, in blue (The Gathering: question Bob first, a bubble)
+	Eq(select(1, QL.WorldMarkLook("active", 3, QL.Context())), "obj_talk", "in progress: what it asks")
+	Eq(select(2, QL.WorldMarkLook("active", 3, QL.Context()))[3], 1, "in blue")
+	Eq(select(1, QL.WorldMarkLook("active", nil)), "obj_talk", "nothing to count: someone to see")
+	-- a dungeon quest: the dungeon's gateway, the "!" or "?" small in its corner
+	do
+		local realDungeon = QL.QuestDungeon
+		QL.QuestDungeon = function(id) if id == 3 then return { area = 1581 } end return realDungeon(id) end
+		local g, c, tex, _, corner = QL.WorldMarkLook("ready", 3)
+		Eq(g, "dungeon", "a dungeon quest: its own mark")
+		Check(tostring(tex):find("nav_dungeons", 1, true), "the dungeon's gateway")
+		Eq(corner, "query", "to hand in: a small ? in the corner")
+		Eq(select(5, QL.WorldMarkLook("available", 3)), "excl", "to take: a small !")
+		local _, ca, _, _, cornerA = QL.WorldMarkLook("active", 3)
+		Eq(cornerA, nil, "in progress: no corner mark")
+		Eq(ca[3], 1, "in blue")
+		QL.QuestDungeon = realDungeon
+	end
+	-- another zone's map shows its own quests, whatever the window has picked (Mulgore's here)
+	Eq(QL.WorldMapArea(1412), 215, "a zone map gives its own zone")
+	Check(#QL.WorldPinSpots(1412) >= 1, "its own quests on it")
 	QL.Set("worldMapPins", false)
 	QL.RefreshWorldPins()
 	Eq(QL.worldPins.shown, 0, "the setting turns them off")
@@ -493,6 +556,8 @@ do
 	WorldMapFrame.shown = false
 	QL.RefreshWorldPins()
 	Eq(QL.worldPins.shown, 0, "none while the world map is closed")
+	Eq(QuestLineageWorldMapLegend.shown, false, "nor the key")
+	Eq(QuestLineageWorldMapLegendTab.shown, false, "nor its tab")
 	Eq(#QL.errors, 0, "world pins without errors: " .. table.concat(QL.errors, " | "))
 	local shared
 	for _, p in ipairs(pins) do if #p.ids == 2 then shared = p end end
@@ -4207,6 +4272,11 @@ do
 	Eq(w.shown, false, "a second /ql zone closes it")
 	-- by itself: the first visit shows it, the same zone again does not
 	QuestLineageDB.zoneSeen = nil
+	-- the first-run tour comes first: no second window beside it
+	local tourWas = QuestLineageDB.tourDone
+	QuestLineageDB.tourDone = nil
+	Eq(QL.CheckZoneProgress(14), false, "the tour not done yet: the progress window waits")
+	QuestLineageDB.tourDone = true
 	Eq(QL.CheckZoneProgress(14), true, "a first visit shows it")
 	Eq(w.auto, true, "as an auto window")
 	w:Hide()
@@ -4618,6 +4688,134 @@ do
 	QL.ResetContext()
 end
 
+-- Quest icons on the maps (QuestIcons.lua): every spawn of what a logged quest asks, the ! of quests
+-- to take (blue when repeatable), the ? of those to hand in; on the world map in place of the
+-- one-pin-per-quest layer, and the nearest on the minimap
+;(function()
+	local realContext, realQ = QL.Context, QL.Q
+	local ctx = QL0.TestContext({ log = { [3] = true } })
+	QL.Context = function() return ctx end
+	QL.Set("mapQuestIcons", true)
+	QL.ClearQuestIcons()
+	local icons = QL.QuestMapIcons(1411, ctx)
+	local talk, giver
+	for _, e in ipairs(icons) do
+		if e.id == 3 and e.kind == "talk" then talk = e end
+		if e.kind == "excl" then giver = e end
+	end
+	Check(talk, "The Gathering: a bubble where Bob stands")
+	Check(talk and math.abs(talk.x - 0.452) < 1e-6, "at his spawn")
+	Check(giver, "a ! for a quest to take on Durotar")
+	Eq(giver and giver.color[2], 0.82, "yellow")
+	-- repeatable: blue
+	QL.Q = function(id, field) if field == "specialFlags" and giver and id == giver.id then return 1 end return realQ(id, field) end
+	QL.ClearQuestIcons()
+	local blue
+	for _, e in ipairs(QL.QuestMapIcons(1411, ctx)) do if e.kind == "excl" and e.id == giver.id then blue = e end end
+	Check(blue and blue.repeatable and blue.color[3] == 1, "a repeatable quest's ! is blue")
+	QL.Q = realQ
+	-- ready: the ? at the one to hand it in to, no objective icons any more
+	ctx.complete = { [3] = true }
+	QL.ClearQuestIcons()
+	local q, obj
+	for _, e in ipairs(QL.QuestMapIcons(1411, ctx)) do
+		if e.id == 3 and e.kind == "query" then q = e end
+		if e.id == 3 and e.kind == "talk" then obj = e end
+	end
+	Check(q and q.status == "ready", "ready: a ? to hand it in")
+	Check(not obj, "and no objective icons")
+	ctx.complete = {}
+	QL.ClearQuestIcons()
+	-- the world map: drawn there; the old one-pin-per-quest layer steps aside
+	WorldMapFrame.shown = true
+	QL.QuestIconsHook()
+	QL.RefreshQuestIcons()
+	Check((QL.questIconsShown or 0) >= 2, "icons on the world map: " .. tostring(QL.questIconsShown))
+	QL.RefreshWorldPins()
+	Eq(QL.worldPins.shown, 0, "the old pins step aside")
+	-- spawns close together on screen share one icon (a cell of 24 pixels), each kind in its colour
+	Check(QL.questIconsShown <= #QL.QuestMapIcons(1411, ctx), "no more icons than spots")
+	local talkPin
+	for _, b in ipairs(QL.questIconsWorld.pins) do if b.shown and b.entries[1].kind == "talk" then talkPin = b end end
+	Check(talkPin and talkPin.icon.vertex[3] == 1 and talkPin.icon.vertex[1] > 0.9, "a bubble is white, not the old blue")
+	local pin = QL.questIconsWorld.pins[1]
+	pin.scripts.OnEnter(pin)
+	Check(QL.Tip().shown, "hover: the quest")
+	pin.scripts.OnLeave(pin)
+	-- the key counts from them
+	local counts = QL.QuestIconCounts()
+	Check(counts.active >= 1 and counts.available >= 1, "the key counts what the map shows")
+	-- the settings
+	QL.Set("mapObjectiveSpawns", false)
+	local onlyMarks = true
+	for _, e in ipairs(QL.QuestMapIcons(1411, ctx)) do if e.kind == "talk" or e.kind == "slay" or e.kind == "loot" then onlyMarks = false end end
+	Check(onlyMarks, "objective icons off: the ! and ? stay")
+	QL.Set("mapObjectiveSpawns", true)
+	QL.Set("mapQuestGivers", false)
+	local noGiver = true
+	for _, e in ipairs(QL.QuestMapIcons(1411, ctx)) do if e.kind == "excl" then noGiver = false end end
+	Check(noGiver, "quests to take off: no !")
+	QL.Set("mapQuestGivers", true)
+	-- the minimap: the nearest within its rim
+	QL.DrawMinimapQuestIcons(true)
+	Check((QL.questIconsOnMinimap or 0) >= 1, "icons on the minimap: " .. tostring(QL.questIconsOnMinimap))
+	QL.Set("minimapQuestIcons", false)
+	Eq(QL.questIconsOnMinimap, 0, "the minimap setting turns them off")
+	QL.Set("minimapQuestIcons", true)
+	-- per-kind switches: every kind off on the world map leaves nothing there
+	for _, g in ipairs(QL.QUEST_ICON_GROUPS) do QL.Set("wIcon_" .. g, false) end
+	QL.RefreshQuestIcons()
+	Eq(QL.questIconsShown, 0, "all world map kinds off: no icons")
+	for _, g in ipairs(QL.QUEST_ICON_GROUPS) do QL.Set("wIcon_" .. g, nil) end
+	QL.RefreshQuestIcons()
+	Check((QL.questIconsShown or 0) >= 1, "back on: icons again")
+	-- Questie loaded: its icons are used; ours, the automatic zone marks and the patrol lines step aside
+	local realAddOns = C_AddOns
+	C_AddOns = { IsAddOnLoaded = function(name) return name == "Questie" end }
+	Eq(QL.QuestieLoaded(), true, "Questie found in the addon list")
+	QL.RefreshQuestIcons()
+	Eq(QL.questIconsShown, 0, "Questie loaded: our world icons step aside")
+	QL.DrawMinimapQuestIcons(true)
+	Eq(QL.questIconsOnMinimap, 0, "and the minimap's")
+	Eq(QL.WorldMapArea(1412), nil, "no automatic zone marks either")
+	Eq(#QL.AllPatrols(ctx), 0, "nor our patrol lines")
+	-- their settings dim: nothing to do while Questie draws the icons
+	QL.OpenOptions("maps")
+	local function optionNamed(text)
+		for i = 1, 400 do
+			local c = _G["QuestLineageOption" .. i]
+			if c and type(c.Text) == "table" and c.Text.text == text then return c end
+		end
+	end
+	Eq(optionNamed("Quest icons on the world map").qlDisabled, true, "Questie loaded: our icon settings dimmed")
+	Eq(optionNamed("Leave the quest icons to Questie when it is installed").qlDisabled, false, "the hand-over itself stays live")
+	QuestLineageSettings:Hide()
+	QL.RefreshWorldPins()
+	Eq(QL.worldPins.shown, 0, "nor the zone picked in the window: every quest icon is Questie's")
+	QL.Set("questAreas", true)
+	QL.RefreshQuestAreas()
+	Eq(QL.minimapAreasDrawn or 0, 0, "nor the circles, even when turned on")
+	QL.Set("questAreas", false)
+	QL.Set("yieldToQuestie", false)
+	Check((QL.questIconsShown or 0) >= 1, "the setting off: ours again beside Questie")
+	QL.Set("yieldToQuestie", true)
+	C_AddOns = realAddOns
+	-- older clients answer 1 for a loaded addon; Questie's global table is enough too
+	local realIs = IsAddOnLoaded
+	C_AddOns, IsAddOnLoaded = nil, function(name) if name == "Questie" then return 1 end return nil end
+	Eq(QL.QuestieLoaded(), true, "an addon list that answers 1")
+	IsAddOnLoaded = realIs
+	Questie = {}
+	Eq(QL.QuestieLoaded(), true, "Questie's global table")
+	Questie = nil
+	C_AddOns = realAddOns
+	QL.Set("mapQuestIcons", false)
+	Eq(QL.questIconsShown, 0, "the world map setting turns them off")
+	WorldMapFrame.shown = false
+	QL.Context = realContext
+	QL.ClearQuestIcons()
+end)()
+
 -- The Blizzard theme: the game's frame on the current window, its tabs and the quest tools panel, the
 -- game's red button on every T.Button; another theme gives the flat look back
 ;(function()
@@ -4905,3 +5103,60 @@ end
 Eq(#QL.errors, 0, "no captured errors: " .. table.concat(QL.errors, " | "))
 
 print("ui: ok")
+
+-- route stops: a hand-in shows the game's "?", a stop with no quest keeps its number
+;(function()
+	-- a fresh context (icons are kept per context), whichever stage the fixture gives quest 2
+	local c = {}
+	for k, v in pairs(QL.Context()) do c[k] = v end
+	local stage = QL.QuestStage(2, c)
+	local tex = QL.RouteStopIcon(2, c)
+	if stage == "turnin" or stage == "pickup" then
+		Check(type(tex) == "string" and tex:find("GossipFrame", 1, true) ~= nil, "a pick-up or hand-in stop: the game's mark")
+	end
+	Eq(QL.RouteStopIcon(nil, c), nil, "no quest: the number alone")
+end)()
+
+-- consistency: while a route runs and you have not pointed elsewhere, the route's next stop, the
+-- arrow's quest and the current quest are one and the same, whatever happens around it
+;(function()
+	local function same(label)
+		if not QL.RouteActive() or QL.RouteOff() then return end
+		local nxt = QL.RouteInfo().next
+		Eq(QL.ArrowQuest(), nxt, label .. ": arrow = the route's next stop")
+		Eq(QL.CurrentQuest(), nxt, label .. ": current = the route's next stop")
+	end
+	QL.StopRoute()
+	QL.StartRoute({ 5, 2 }, true)
+	same("a route starts")
+	for _, fn in ipairs(QL.events.QUEST_ACCEPTED) do fn("QUEST_ACCEPTED", 3) end
+	same("another quest is accepted")
+	for _, fn in ipairs(QL.events.STATE_CHANGED or {}) do fn("STATE_CHANGED") end
+	QL.Fire("STATE_CHANGED")
+	same("the state changes")
+	QL.SetArrowTarget(3)
+	Eq(QL.RouteOff(), true, "a hand pick leaves the route")
+	Eq(QL.CurrentQuest(), 3, "current follows the hand pick")
+	QL.ResumeRoute()
+	same("back to the route")
+	-- postponing the current stop moves it to the end; the next one leads
+	QL.PostponeCurrent(QL.CurrentQuest())
+	same("after postponing")
+	-- a stop handed in: the route moves on
+	local before = QL.RouteInfo().next
+	for _, fn in ipairs(QL.events.QUEST_TURNED_IN) do fn("QUEST_TURNED_IN", before) end
+	if QL.RouteActive() then same("after a hand-in") end
+	-- an own path parks the route; stopping it brings the route back or says so
+	QL.StopRoute()
+	QL.StartRoute({ 5, 2 }, true)
+	if QL.PathFollow then
+		QL.DB().paths = QL.DB().paths or {}
+		QL.DB().paths["__t"] = { points = { { map = 1411, x = 0.4, y = 0.4 }, { map = 1411, x = 0.5, y = 0.5 } } }
+		pcall(QL.PathFollow, "__t")
+		local parked = QL.RouteActive()
+		pcall(QL.PathStop)
+		QL.DB().paths["__t"] = nil
+		Check(QL.RouteActive() or not parked, "an own path ended: the parked route is not lost silently")
+	end
+	QL.StopRoute()
+end)()
