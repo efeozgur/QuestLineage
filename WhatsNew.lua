@@ -20,36 +20,32 @@ local MEDIA = "Interface\\AddOns\\QuestLineage\\Media\\"
 QL.WHATS_NEW = {
 	version = "0.2.4",
 	slides = {
-		{ tag = "new", title = "Dungeon quests in one place", icon = "nav_dungeons",
+		{ tag = "new", title = "Dungeon quests, maps and loot", icon = "nav_dungeons",
 			points = {
-				"Every dungeon, raid and battleground, the ones for your level first.",
-				"Quests split into Inside, Outside and a Plan in the right order: pick up, do, hand in.",
-				"A Loot tab: the gear every boss drops, dungeons with upgrades for you marked.",
+				"Every dungeon with its quests split into Inside, Outside and a Plan in the right order.",
+				"Its map, your own route through it with its bosses, and your place inside.",
+				"A Loot tab: what every boss drops, upgrades for you marked.",
 			},
 			try = function() if QL.OpenDungeons then QL.OpenDungeons() end end },
-		{ tag = "new", title = "Your own route through a dungeon", icon = "nav_zones",
+		{ tag = "new", title = "The game's own look", icon = "nav_class",
 			points = {
-				"Open a dungeon's map and press Edit: click to put points down, drag to move, right-click to remove.",
-				"Give a point its boss: its face shows on the map and its kill moves the route on.",
-				"Every floor on its own; zoom with the mouse wheel.",
+				"A Blizzard theme: the game's frames, gold title plaques, red buttons and check boxes on every QuestLineage window.",
+				"A simple quest list, written as the game's tracker writes it.",
+				"The Where? bar with the game's own icons.",
 			},
-			try = function()
-				local area = QL.DB().dungeonsArea
-				if type(area) == "number" and QL.ShowDungeonMapWindow then QL.ShowDungeonMapWindow(area)
-				elseif QL.OpenDungeons then QL.OpenDungeons() end
-			end },
-		{ tag = "new", title = "Where you are inside a dungeon", icon = "svc_flight",
+			try = function() if QL.OpenOptions then QL.OpenOptions("appearance") end end },
+		{ tag = "new", title = "Your quests, easier to follow", icon = "nav_quests",
 			points = {
-				"The game hides your position inside; with the map open, QuestLineage works it out from your distances to flight masters.",
-				"Your dot follows you, and a route point you reach is passed by itself.",
-				"Bosses you kill wait on the map for next time.",
+				"All my quests: a fourth tab beside the quest window, every quest in your log in a window of its own.",
+				"A creature's nameplate shows the very item it drops for your quest; the maps show what each objective asks.",
+				"A wandering quest NPC: its route shows on the maps, and the arrow meets it on the way.",
 			},
-			try = function() if QL.OpenOptions then QL.OpenOptions("dungeons") end end },
+			try = function() if QL.ShowMyQuests then QL.ShowMyQuests() end end },
 		{ tag = "better", title = "Also new", icon = "svc_armor",
 			points = {
-				"A new gear window, right beside the character window (C).",
-				"The arrow turns off when you arrive.",
 				"A window to read while you fly: where you land, your session, tips.",
+				"A new gear window, right beside the character window (C).",
+				"Quest items beside their quests in the list; the quest window down to 0 % opacity.",
 			},
 			try = function() if QL.ShowGearWindow then QL.ShowGearWindow() end end },
 	},
@@ -65,6 +61,8 @@ QL.NEW_SPOTS = {
 	optionsGear = { version = "0.2.4", tip = "The gear window beside the character window, its look" },
 	lootRail = { version = "0.2.4", tip = "What every boss drops, upgrades for you marked" },
 	optionsFlightCard = { version = "0.2.4", tip = "A card to read while you fly: where you land, your session, tips" },
+	myQuestsTab = { version = "0.2.4", tip = "Every quest in your log in a window of its own" },
+	optionsAppearance = { version = "0.2.4", tip = "The Blizzard theme: the game's own frames" },
 }
 
 local TAGS = { new = "NEW", better = "BETTER", fix = "FIX" }
@@ -202,6 +200,9 @@ local function build()
 	f.count:SetJustifyH("RIGHT")
 	f.close = T.CloseButton(f)
 	f.close:SetPoint("TOPRIGHT", -8, -8)
+	-- the Blizzard theme: the game's frame edge, "WHAT'S NEW · version" in the gold plaque, the
+	-- game's close button; the accent wash goes
+	T.SkinWindow(f, { hide = { f.wash }, close = f.close, titleFs = f.kicker, glow = C.accent })
 	local line = f:CreateTexture(nil, "ARTWORK")
 	line:SetTexture(T.WHITE)
 	line:SetPoint("TOPLEFT", 28, -84); line:SetPoint("TOPRIGHT", -28, -84)
@@ -369,6 +370,7 @@ local function draw()
 	local s = slides[f.index]
 	if not s then return end
 	f.kicker:SetText(L("WHAT'S NEW · %s"):format(QL.WHATS_NEW.version))
+	T.RefreshWindowSkin(f)
 	f.title:SetText(L("QuestLineage has been updated"))
 	f.count:SetText(L("%d / %d"):format(f.index, #slides))
 	-- the scene

@@ -255,6 +255,9 @@ local function build()
 	f.icon:SetTexture(MEDIA .. "svc_flight")
 	f.close = T.CloseButton(f)
 	f.close:SetPoint("TOPRIGHT", -8, -8)
+	-- the Blizzard theme: the game's frame edge, "IN FLIGHT · page" in the gold plaque, the game's
+	-- close button, above the scene's map and 3D model (80 levels up); the accent wash goes
+	T.SkinWindow(f, { hide = { f.wash }, close = f.close, titleFs = f.kicker, glow = C.accent, level = 80 })
 	local line = f:CreateTexture(nil, "ARTWORK")
 	line:SetTexture(T.WHITE)
 	line:SetPoint("TOPLEFT", PAD, -(HEAD - 16)); line:SetPoint("TOPRIGHT", -PAD, -(HEAD - 16))
@@ -793,6 +796,7 @@ function QL.FlightCardDraw()
 	if not def then return end
 	f.pageId = def.id
 	f.kicker:SetText(L("IN FLIGHT") .. "  ·  " .. L(def.kicker))
+	QL.Theme.RefreshWindowSkin(f)
 	f.head:SetText(flight.name or (flight.arrival and flight.arrival.name) or L("Flight"))
 	-- every part hidden; each page shows and places what it uses
 	f.sub:Hide(); f.body:Hide(); f.foot:Hide(); f.foot:SetText("")

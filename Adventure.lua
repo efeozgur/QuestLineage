@@ -172,7 +172,10 @@ end
 local function chip(parent, w, onClick)
 	local T = QL.Theme
 	local b = T.Button(parent, w, 26)
-	b:SetScript("OnClick", onClick)
+	b:SetScript("OnClick", function(...)
+		onClick(...)
+		if QL.AdventureControlsChanged then QL.AdventureControlsChanged() end
+	end)
 	return b
 end
 
@@ -194,6 +197,7 @@ local function stepper(parent, key, min, max, step, show)
 		local v = tonumber(QL.DB()[key]) or QL.defaults[key] or min
 		v = math.max(min, math.min(max, v + d))
 		QL.Set(key, v)
+		if QL.AdventureControlsChanged then QL.AdventureControlsChanged() end
 	end
 	s.minus:SetScript("OnClick", function() set(-step) end)
 	s.plus:SetScript("OnClick", function() set(step) end)
@@ -537,7 +541,7 @@ function QL.BuildAdventure(f, left, top)
 	page.generate:SetPoint("LEFT", page.stepRadius, "RIGHT", 14, 0)
 	page.generate:SetScript("OnClick", function()
 		page.plan, page.regionStamp, page.edited = nil, nil, false
-		QL.RenderWindow(false)
+		if QL.AdventureControlsChanged then QL.AdventureControlsChanged() else QL.RenderWindow(false) end
 	end)
 	page.update = T.Button(hero, 240, 30)
 	page.update:SetPoint("RIGHT", page.start, "LEFT", -12, 0)
@@ -1030,6 +1034,19 @@ local function drawControls()
 	page.update:SetShown(page.updateAvailable == true)
 end
 
+-- A control of this page was used: its chips and steppers show the new state at once, with
+-- "Planning…", and the plan is made on the next frame. (The window's own repaint after a setting
+-- change waits half a second, Window.lua schedule, and making the plan takes a moment: the buttons
+-- seemed not to answer.)
+function QL.AdventureControlsChanged()
+	if not page or not page:IsShown() then return end
+	local T, C = QL.Theme, QL.Theme.C
+	drawControls()
+	page.message:SetText(T.Hex(C.dim) .. "·  " .. L("Planning…") .. "|r")
+	local function run() if page:IsShown() then QL.RenderWindow(false) end end
+	if C_Timer and C_Timer.After then C_Timer.After(0, run) else run() end
+end
+
 function QL.RenderAdventure()
 	if not page then return end
 	local ctx = QL.Context()
@@ -1102,7 +1119,11 @@ end
 local PLAN_SETTINGS = { routeForecast = true, adventureAvailable = true, planLevelAbove = true, routeTurninWait = true,
 	planGrey = true, planQuests = true, planRadius = true, planFilter = true }
 QL.On("SETTING_CHANGED", function(key)
-	if page and PLAN_SETTINGS[key] then page.plan, page.regionStamp, page.edited = nil, nil, false end
+	if page and PLAN_SETTINGS[key] then
+		page.plan, page.edited = nil, false
+		-- the region cards only follow the level band (QL.SuggestRegions reads planLevelAbove alone)
+		if key == "planLevelAbove" then page.regionStamp = nil end
+	end
 	if page and (key == "routeLineStyle" or key == "routeLineWidth" or key == "routeLineColorMode" or key == "routeLineColor") then page.mapShown = nil end
 end)
 QL.Event("PLAYER_LEVEL_UP", function() if page then page.dirty = true end end)

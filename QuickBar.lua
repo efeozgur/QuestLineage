@@ -10,6 +10,8 @@
 -- its end (a bar and knob that swing between a row and a column) lays the bar out horizontally or
 -- vertically (setting quickBarVertical); tips and the "more" panel open on the side with room.
 -- A padlock beside it pins the bar where it stands (setting quickBarLocked): no drag moves it then.
+-- Icons: the game's own (setting quickBarGameIcons, on; QL.QuickBarIcon), else QuestLineage's.
+-- The Blizzard theme puts the bar and the panel in the game's frame, with the action bars' hover glow.
 
 local _, QL = ...
 
@@ -84,6 +86,97 @@ local function iconPath(name)
 	return MEDIA .. "svc_" .. name
 end
 
+-- The game's own icons (setting quickBarGameIcons, on): Interface\\Icons files, the first of each
+-- list the client has (GetFileIDFromPath where it exists, as QL.TripIcon picks its icons); the
+-- flight master is the faction's mount (QL.TripIcon "fly"), the innkeeper the Hearthstone's own icon,
+-- the class trainer the class's emblem. Nothing is copied into the addon: the client draws its files.
+-- QuestLineage's own white icon is the fallback, and stays when the setting is off.
+local ICON_DIR = "Interface\\Icons\\"
+local GAME_ICONS = {
+	repair = { "Trade_BlackSmithing", "INV_Hammer_20" },
+	inn = { "INV_Misc_Rune_01" },
+	classTrainer = { "INV_Misc_Book_11" }, -- when the class's emblem is not to be had
+	profTrainer = { "INV_Misc_Book_09", "INV_Misc_Book_11" },
+	food = { "INV_Misc_Food_15", "INV_Drink_05" },
+	mail = { "INV_Letter_15", "INV_Letter_01" },
+	weaponmaster = { "INV_Sword_04", "Ability_MeleeDamage" },
+	riding = { "Ability_Mount_RidingHorse" },
+	reagent = { "INV_Misc_Dust_02", "INV_Misc_Herb_10" },
+	trade = { "INV_Fabric_Linen_01", "INV_Misc_Bag_10" },
+	weapon = { "INV_Sword_27", "INV_Sword_04" },
+	armor = { "INV_Chest_Plate06", "INV_Chest_Chain_05" },
+	ammo = { "INV_Ammo_Arrow_02", "INV_Ammo_Bullet_02" },
+	general = { "INV_Misc_Bag_08", "INV_Misc_Bag_10" },
+	bank = { "INV_Misc_Coin_02", "INV_Misc_Coin_01" },
+	auction = { "INV_Misc_Coin_03", "INV_Misc_Note_02" },
+	stable = { "Ability_Hunter_BeastCall", "Ability_Hunter_BeastTaming" },
+	spirit = { "Spell_Holy_Resurrection" },
+}
+local PROF_ICONS = {
+	Alchemy = { "Trade_Alchemy" }, Blacksmithing = { "Trade_BlackSmithing" }, Enchanting = { "Trade_Engraving" },
+	Engineering = { "Trade_Engineering" }, Herbalism = { "Trade_Herbalism", "Spell_Nature_NatureTouchGrow" },
+	Leatherworking = { "Trade_LeatherWorking", "INV_Misc_ArmorKit_17" }, Mining = { "Trade_Mining" },
+	Skinning = { "INV_Misc_Pelt_Wolf_01" }, Tailoring = { "Trade_Tailoring" }, Cooking = { "INV_Misc_Food_15" },
+	["First Aid"] = { "Spell_Holy_SealOfSacrifice" }, Fishing = { "Trade_Fishing" },
+}
+QL.QUICKBAR_GAME_ICONS, QL.QUICKBAR_PROF_ICONS = GAME_ICONS, PROF_ICONS
+local gamePick = {}
+local function firstFile(list)
+	if not list then return nil end
+	local find = rawget(_G, "GetFileIDFromPath")
+	if type(find) ~= "function" then return ICON_DIR .. list[1] end
+	for _, name in ipairs(list) do
+		local ok, fid = pcall(find, ICON_DIR .. name)
+		if ok and fid then return ICON_DIR .. name end
+	end
+	return nil
+end
+
+-- The icon of a category (or "prof:<Profession>") -> path, coords (the class emblem's part of its
+-- sheet), fullColour (a game icon: not tinted). QL.QuickBarIcon(key)
+function QL.QuickBarIcon(key)
+	local s = QL.SERVICE_BY_KEY and QL.SERVICE_BY_KEY[key]
+	local own = iconPath(key:sub(1, 5) == "prof:" and "book" or (s and s.icon or "book"))
+	if QL.DB().quickBarGameIcons == false then return own, nil, false end
+	if gamePick[key] == nil then
+		local pick = false
+		if key == "flight" and QL.TripIcon then
+			pick = { QL.TripIcon("fly") }
+		elseif key == "inn" and QL.ItemIcon then
+			local ok, icon = pcall(QL.ItemIcon, 6948) -- the Hearthstone item's own icon
+			if ok and icon then pick = { icon } end
+		elseif key == "classTrainer" and QL.PlayerClass then
+			local ok, pc = pcall(QL.PlayerClass)
+			-- the class emblems' sheet that CLASS_ICON_TCOORDS describes
+			if ok and pc and type(pc.coords) == "table" then pick = { "Interface\\TargetingFrame\\UI-Classes-Circles", pc.coords } end
+		end
+		if not pick then
+			local path = key:sub(1, 5) == "prof:" and firstFile(PROF_ICONS[key:sub(6)]) or firstFile(GAME_ICONS[key])
+			pick = path and { path } or false
+		end
+		gamePick[key] = pick
+	end
+	local pick = gamePick[key]
+	if pick and pick[1] then return pick[1], pick[2], true end
+	return own, nil, false
+end
+
+-- Sets a button's (or pin's) icon for a category: the game's, cropped and untinted, or our own.
+local function setIcon(b, key)
+	local path, coords, full = QL.QuickBarIcon(key)
+	b.icon:SetTexture(path)
+	if coords then
+		b.icon:SetTexCoord(coords[1], coords[2], coords[3], coords[4])
+	elseif full then
+		b.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+	else
+		b.icon:SetTexCoord(0, 1, 0, 1)
+	end
+	b.fullColor = full or nil
+	if b.paint then b.paint(b, false) end
+end
+QL.QuickBarSetIcon = setIcon
+
 local function now() return GetTime and GetTime() or os.time() end
 
 -- What a category is called; a profession tile carries its own name.
@@ -142,6 +235,13 @@ local function serviceButton(parent, key, size, caption)
 	local icon = s and s.icon or "book"
 	local b = QL.Theme.IconButton(parent, iconPath(icon), size, caption)
 	b.key = key
+	setIcon(b, key)
+	-- the Blizzard theme: the game's square glow on hover, as on the action bars
+	b.bzHi = b:CreateTexture(nil, "HIGHLIGHT")
+	b.bzHi:SetTexture("Interface\\Buttons\\ButtonHilight-Square")
+	b.bzHi:SetAllPoints(b.icon)
+	if b.bzHi.SetBlendMode then b.bzHi:SetBlendMode("ADD") end
+	b.bzHi:SetShown(QL.Theme.Skinned and QL.Theme.Skinned() or false)
 	b:SetScript("OnClick", function(self)
 		QL.GoToService(self.key)
 		if panel and panel:IsShown() and parent == panel then panel:Hide() end
@@ -160,13 +260,15 @@ local function buildPanel()
 	panel = CreateFrame("Frame", "QuestLineageQuickPanel", bar)
 	panel:SetFrameStrata("DIALOG")
 	panel:SetFrameLevel(bar:GetFrameLevel() + 10)
-	T.Fill(panel, { QL.Theme.PanelA(0.96) })
+	local fill = T.Fill(panel, { QL.Theme.PanelA(0.96) })
 	T.Border(panel, C.line)
 	local top = panel:CreateTexture(nil, "ARTWORK")
 	top:SetTexture(T.WHITE)
 	top:SetPoint("TOPLEFT", 1, -1); top:SetPoint("TOPRIGHT", -1, -1)
 	top:SetHeight(2)
 	T.Gradient(top, "HORIZONTAL", C.accent, C.accent2)
+	-- the Blizzard theme: the game's tooltip frame
+	T.SkinPanel(panel, "panel", { fill, top }, function() return 0.96 end)
 	panel.parts = {}
 	panel:Hide()
 end
@@ -216,7 +318,6 @@ local function fillPanel()
 				local isProf = key:sub(1, 5) == "prof:"
 				local short = isProf and L(key:sub(6)) or (QL.SERVICE_BY_KEY[key] and L(QL.SERVICE_BY_KEY[key].label) or key)
 				b = serviceButton(panel, key, 30, short)
-				if isProf then b.icon:SetTexture(iconPath("book")) end
 				b:SetSize(TILE_W, TILE_H)
 				panel.tiles[key] = b
 			end
@@ -274,6 +375,8 @@ local function build()
 	bar.bg = T.Fill(bar, { QL.Theme.PanelA(0.88) })
 	QL.ApplyQuickBarLook()
 	T.Border(bar, C.line)
+	-- the Blizzard theme: the game's tooltip frame, at the bar's own opacity
+	T.SkinPanel(bar, "panel", { bar.bg }, function() return math.max(0.2, math.min(1, (tonumber(QL.DB().quickBarAlpha) or 88) / 100)) end)
 	-- the grip: small dots at the start (two columns of three; turned with the bar)
 	bar.dots = {}
 	for row = 0, 2 do
@@ -434,6 +537,7 @@ function QL.ApplyQuickBarLook()
 	if not bar then return end
 	local a = math.max(0.2, math.min(1, (tonumber(QL.DB().quickBarAlpha) or 88) / 100))
 	if bar.bg then bar.bg:SetVertexColor(QL.Theme.PanelA(a)) end
+	if QL.Theme.RefreshSkin then QL.Theme.RefreshSkin(bar) end
 end
 
 -- Places the grip, icons and turn button in a row or a column (setting quickBarVertical).
@@ -489,6 +593,20 @@ function QL.LayoutQuickBar()
 	QL.PlaceQuickPanel()
 end
 
+-- Every icon of the bar and the panel again (icon set or theme changed).
+function QL.RefreshQuickBarIcons()
+	if not bar then return end
+	local skinned = QL.Theme.Skinned and QL.Theme.Skinned() or false
+	local function each(b, key)
+		setIcon(b, key)
+		if b.bzHi then b.bzHi:SetShown(skinned) end
+	end
+	for key, b in pairs(bar.pool) do each(b, key) end
+	for key, b in pairs(panel and panel.tiles or {}) do each(b, key) end
+	pcall(QL.RefreshServiceMap)
+end
+QL.On("THEME_CHANGED", function() if bar then QL.RefreshQuickBarIcons() end end)
+
 function QL.ResetQuickBarPosition()
 	QL.DB().quickBarPoint = nil
 	if bar then
@@ -523,6 +641,10 @@ QL.On("SETTING_CHANGED", function(key)
 		if panel and panel:IsShown() then panel:Hide() end
 	end
 	if key == "quickBarAlpha" and bar then QL.ApplyQuickBarLook() end
+	if key == "quickBarGameIcons" then
+		gamePick = {} -- picked again (a client's files can differ between sessions)
+		if bar then QL.RefreshQuickBarIcons() end
+	end
 	if key == "quickBarScale" and bar then
 		-- keep the top left corner where it was while the bar grows or shrinks
 		local old = bar:GetScale() or 1
@@ -551,9 +673,7 @@ end)
 local smap = { pins = {} }
 
 local function serviceIcon(key)
-	if key:sub(1, 5) == "prof:" then return iconPath("book") end
-	local s = QL.SERVICE_BY_KEY[key]
-	return iconPath(s and s.icon or "book")
+	return QL.QuickBarIcon(key)
 end
 
 local function mapScale()
@@ -652,7 +772,7 @@ function QL.RefreshServiceMap()
 				b.back:SetSize(size * 1.45, size * 1.45)
 				b.ring:SetSize(size * 1.6, size * 1.6)
 				b.icon:SetSize(size, size)
-				b.icon:SetTexture(icon)
+				setIcon(b, s.key)
 				if chosen then
 					b.ring:SetVertexColor(accent[1], accent[2], accent[3], 1)
 					b.name:SetText(e.name)

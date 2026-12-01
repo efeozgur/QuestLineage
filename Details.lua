@@ -841,6 +841,28 @@ function QL.QuestTasks(id)
 	return out
 end
 
+-- What an objective asks for, for its icon (Media/obj_<kind>.tga): "slay" | "loot" | "use" |
+-- "talk" | nil. task = a QL.QuestTasks entry (or an ObjectiveRows row's task); text and need from
+-- the live objective when there is one. A creature is to slay unless its text says to talk to it
+-- (the client's own words, English: "Bob questioned", "Speak with ..."); an item is loot; an object
+-- is used. Reputation and tasks without a database entry have none.
+local TALK_WORDS = { "question", "spoke", "speak", "talk", "inform", "greet", "consult", "listen" }
+local SLAY_WORDS = { "slain", "kill", "destroy", "defeat", "slay" }
+function QL.ObjectiveKind(task, text, need)
+	if type(task) ~= "table" then return nil end
+	if task.kind == "item" then return "loot" end
+	if task.kind == "object" then return "use" end
+	if task.kind ~= "npc" then return nil end
+	local low = type(text) == "string" and text:lower() or ""
+	if low == "" and type(task.text) == "string" then low = task.text:lower() end
+	for _, w in ipairs(SLAY_WORDS) do if low:find(w, 1, true) then return "slay" end end
+	if (tonumber(need) or 0) <= 1 then
+		for _, w in ipairs(TALK_WORDS) do if low:find(w, 1, true) then return "talk" end end
+	end
+	return "slay"
+end
+QL.OBJECTIVE_ICON_PATH = "Interface\\AddOns\\QuestLineage\\Media\\obj_"
+
 -- A logged quest's objectives from the client. Two sources, the longer list wins: C_QuestLog's
 -- GetQuestObjectives, and the quest log's own leader boards (GetNumQuestLeaderBoards /
 -- GetQuestLogLeaderBoard, "Name slain: 3/10"), which classic clients fill in full even where the

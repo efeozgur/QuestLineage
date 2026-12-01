@@ -32,6 +32,13 @@ local function mock(kind, name)
 	function mt.SetGradient(self, dir, c1, c2) self.gradient = { dir, c1, c2 } end
 	function mt.SetRotation(self, r) self.rotation = r end
 	function mt.SetTexture(self, path) self.texture = path end
+	-- the game's frame (the Blizzard theme): what was set, and the colours given to it
+	function mt.SetBackdrop(self, info) self.backdrop = info end
+	-- frame levels, so a test can tell which frame takes the clicks where two overlap
+	function mt.SetFrameLevel(self, l) self.level = l end
+	function mt.GetFrameLevel(self) return self.level or 0 end
+	function mt.SetBackdropColor(self, ...) numbers("SetBackdropColor", ...); self.backdropColor = { ... } end
+	function mt.SetBackdropBorderColor(self, ...) numbers("SetBackdropBorderColor", ...); self.backdropBorder = { ... } end
 	function mt.SetScale(self, v) self.scale = v end
 	function mt.IsForbidden() return false end
 	function mt.SetPoint(self, ...) self.point = { ... } end
@@ -149,10 +156,14 @@ Settings = { RegisterCanvasLayoutCategory = function() return { GetID = function
 -- Load ------------------------------------------------------------------------------
 QuestLineageDB = nil
 local QL = {}
-for _, file in ipairs({ "Core.lua", "Locale.lua", "Data.lua", "Zone.lua", "State.lua", "Chain.lua", "Details.lua", "Nav.lua", "Theme.lua", "Brand.lua", "Tree.lua", "Inspector.lua", "ZoneMap.lua", "Window.lua", "Adventure.lua", "Arrow.lua", "Route.lua", "Plan.lua", "MapRoute.lua", "Services.lua", "Travel.lua", "FlightCard.lua", "QuickBar.lua", "Toast.lua", "Current.lua", "ZoneProgress.lua", "QuestActions.lua", "Plates.lua", "QuestAreas.lua", "Corpse.lua", "Paths.lua", "FDRDungeons.lua", "FDRFloors.lua", "FDREncounters.lua", "FDRTaxiNodes.lua", "DungeonLocator.lua", "DungeonMap.lua", "DungeonRoute.lua", "Nearby.lua", "Trainer.lua", "Gather.lua", "Gear.lua", "Auction.lua", "QuestCard.lua", "MinimapButton.lua", "Hooks.lua", "Items.lua", "Options.lua", "WhatsNew.lua", "Tour.lua" }) do
+for _, file in ipairs({ "Core.lua", "Locale.lua", "Data.lua", "Zone.lua", "State.lua", "Chain.lua", "Details.lua", "Nav.lua", "Theme.lua", "Brand.lua", "Tree.lua", "Inspector.lua", "ZoneMap.lua", "Window.lua", "Adventure.lua", "Arrow.lua", "Route.lua", "Plan.lua", "MapRoute.lua", "Services.lua", "Travel.lua", "FlightCard.lua", "QuickBar.lua", "Toast.lua", "Current.lua", "ZoneProgress.lua", "QuestActions.lua", "Plates.lua", "QuestAreas.lua", "Corpse.lua", "Paths.lua", "FDRDungeons.lua", "FDRFloors.lua", "FDREncounters.lua", "FDRTaxiNodes.lua", "DungeonLocator.lua", "DungeonMap.lua", "DungeonRoute.lua", "Nearby.lua", "MyQuests.lua", "Trainer.lua", "Gather.lua", "Gear.lua", "Auction.lua", "QuestCard.lua", "MinimapButton.lua", "Hooks.lua", "Items.lua", "Options.lua", "WhatsNew.lua", "Tour.lua" }) do
 	assert(loadfile(file))("QuestLineage", QL)
+	if file == "Core.lua" then QL0.UseTestBaseline(QL) end -- the settings the tests were written against
 end
 for _, fn in ipairs(QL.events.PLAYER_LOGIN) do fn("PLAYER_LOGIN") end
+-- the login's one-time move to the item badge ran on the fresh save: back to the baseline's
+Eq(QL.DB().plateIcon, "item", "an untouched save moves to the item badge once")
+QL.DB().plateIcon = "kind"
 Check(SlashCmdList.QUESTLINEAGE, "slash command registered")
 Check(tooltipPost, "tooltip hook installed")
 Check(QuestLineageOption1, "options built")
@@ -1178,6 +1189,14 @@ QL.Set("acceptedCurrent", false)
 for _, fn in ipairs(QL.events.QUEST_ACCEPTED) do fn("QUEST_ACCEPTED", 3) end
 Eq(QL.ArrowQuest(), 2, "left alone when the setting is off")
 QL.Set("acceptedCurrent", true)
+-- asked first: the arrow waits for the answer
+QL.Set("acceptedAsk", true)
+for _, fn in ipairs(QL.events.QUEST_ACCEPTED) do fn("QUEST_ACCEPTED", 3) end
+Eq(QL.ArrowQuest(), 2, "asked: the arrow waits")
+Eq(QuestLineageConfirm.shown, true, "the question shows")
+QuestLineageConfirm.yes.scripts.OnClick(QuestLineageConfirm.yes)
+Eq(QL.ArrowQuest(), 3, "Show the way: the arrow turns")
+QL.Set("acceptedAsk", false)
 QL.SetArrowTarget(3)
 local openedId
 local realOpen = QL.Open
@@ -1953,6 +1972,28 @@ local qb = QuestLineageQuickBar
 Check(qb and qb.shown, "the quick bar is up")
 Eq(#qb.buttons, 7, "seven service icons")
 Eq(qb.buttons[1].key, "repair", "repair first")
+-- the game's own icons: the repair icon from Interface\Icons, cropped and never tinted; off = ours
+do
+	local b = qb.buttons[1]
+	Check(tostring(b.icon.texture):find("Icons", 1, true), "the game's repair icon: " .. tostring(b.icon.texture))
+	Eq(b.fullColor, true, "a game icon is not tinted")
+	Eq(b.icon.vertex[1], b.icon.vertex[2], "kept grey-free (no theme tint)")
+	local realCoords = CLASS_ICON_TCOORDS
+	CLASS_ICON_TCOORDS = { WARRIOR = { 0, 0.25, 0, 0.25 } }
+	QL.Set("quickBarGameIcons", false); QL.Set("quickBarGameIcons", true) -- picked again
+	local path, coords = QL.QuickBarIcon("classTrainer")
+	Check(path:find("UI-Classes-Circles", 1, true) and coords and coords[2] == 0.25, "the class trainer: the class's emblem")
+	CLASS_ICON_TCOORDS = nil
+	QL.Set("quickBarGameIcons", false); QL.Set("quickBarGameIcons", true)
+	Check(QL.QuickBarIcon("classTrainer"):find("Icons", 1, true), "no emblem sheet: the game's book")
+	CLASS_ICON_TCOORDS = realCoords
+	QL.Set("quickBarGameIcons", false); QL.Set("quickBarGameIcons", true)
+	QL.Set("quickBarGameIcons", false)
+	Check(tostring(b.icon.texture):find("svc_repair", 1, true), "off: QuestLineage's own icon")
+	Eq(b.fullColor, nil, "and tinted again")
+	QL.Set("quickBarGameIcons", true)
+	Check(tostring(b.icon.texture):find("Icons", 1, true), "on again")
+end
 qb.buttons[1].scripts.OnClick(qb.buttons[1])
 Eq(QL.ArrowTarget().kind, "place", "the arrow points at a place")
 QL.UpdateArrow()
@@ -2310,6 +2351,20 @@ Check(cur.logRows[1].objs[2] and cur.logRows[1].objs[2].shown, "one line per obj
 Eq(cur.logRows[1].objs[2].count.text, "3/5", "its counter on the right")
 Check(cur.logRows[1].objs[2].bar.shown, "and a bar under it")
 Check(cur.logRows[1].where.shown, "a where-to-go line")
+-- the simple look: no card or bar, "- Boar Ribs: 3/5" lines, the level before the title
+do
+	QL.Set("currentLogStyle", "simple")
+	local r = cur.logRows[1]
+	Eq(r.card.shown, false, "simple: no card")
+	Eq(r.edge.shown, false, "no coloured edge")
+	Eq(r.where.shown, false, "no where-to-go line")
+	Eq(r.objs[2].bar.shown, false, "no bar")
+	Eq(r.objs[2].text.text, "- Boar Ribs: 3/5", "the game's way of writing it")
+	Check((r.title.text or ""):find("[", 1, true), "the level before the title: " .. tostring(r.title.text))
+	QL.Set("currentLogStyle", "cards")
+	Eq(r.card.shown, true, "cards again")
+	Eq(r.objs[2].count.text, "3/5", "the counter back on the right")
+end
 -- minimise one quest's objectives, then every quest's from the header
 local lr = cur.logRows[1]
 Eq(lr.fold.shown, true, "a minimise button on the row")
@@ -2444,6 +2499,59 @@ Eq(#QL.QuestAreas(2, QL.Context()), 0, "a quest without objectives has none")
 QL.RefreshQuestAreas()
 Eq(QL.minimapAreasDrawn, 1, "Bob's area drawn on the minimap")
 Eq(QL.minimapRimMarks, 0, "inside the minimap: no rim mark")
+-- what the objective asks, as an icon in the middle (Bob is to be questioned: a bubble)
+Eq(areas[1].kind, "talk", "Bob questioned: talk")
+do
+	local mmp = QL.AreaParts()
+	Eq(mmp[1].iconKind, "talk", "a bubble in Bob's area")
+	Eq(mmp[1].icon.shown, true, "shown")
+	QL.Set("areaIcons", false)
+	QL.RefreshQuestAreas()
+	Eq(mmp[1].icon.shown, false, "the setting hides it")
+	QL.Set("areaIcons", true)
+	QL.RefreshQuestAreas()
+end
+Eq(QL.ObjectiveKind({ kind = "npc" }, "Kobold Vermin slain: 2/8", 8), "slay", "slain: swords")
+Eq(QL.ObjectiveKind({ kind = "npc" }, "", 1), "slay", "a creature without words: swords")
+Eq(QL.ObjectiveKind({ kind = "npc" }, "Speak with Marshal Dughan", 1), "talk", "speak: a bubble")
+Eq(QL.ObjectiveKind({ kind = "item" }, "Boar Ribs: 2/5", 5), "loot", "an item: a bag")
+Eq(QL.ObjectiveKind({ kind = "object" }), "use", "an object: a hand")
+Eq(QL.ObjectiveKind({ kind = "rep" }), nil, "reputation: none")
+-- a wandering quest NPC: Bob walks a way (the database's waypoints, either shape); it is drawn dashed
+-- on the minimap and the arrow can meet him along it
+do
+	local realN = QL.N
+	QL.N = function(npc, field)
+		if field == "waypoints" then
+			if npc == 100 then return { [14] = { { { 40, 60 }, { 45, 60 }, { 46, 64 } } } } end -- several paths
+			if npc == 101 then return { [14] = { { 10, 10 }, { 20, 20 } } } end -- one path
+		end
+		return realN(npc, field)
+	end
+	QL.ClearPatrols(); if QL.ClearAreaGeometry then QL.ClearAreaGeometry() end
+	local bob = QL.NpcPatrol(100)
+	Eq(#bob, 1, "Bob: one way")
+	Eq(#bob[1].points, 3, "of three points")
+	Check(math.abs(bob[1].points[2].x - 0.45) < 1e-9, "in map units")
+	Eq(#QL.NpcPatrol(101), 1, "the single-path shape is read too")
+	Eq(#QL.NpcPatrol(207), 0, "a creature without waypoints has none")
+	local patrolSpots = 0
+	for _, p in ipairs(QL.SpawnPoints("npc", 100)) do if p.patrol then patrolSpots = patrolSpots + 1 end end
+	Eq(patrolSpots, 3, "the arrow can meet him anywhere along it")
+	local list = QL.QuestPatrols(3, QL.Context())
+	Eq(#list, 1, "the current quest's wandering NPC")
+	Eq(list[1].name, "Bob", "named")
+	QL.RefreshQuestAreas()
+	Check((QL.patrolsOnMinimap or 0) > 0, "his way dashed on the minimap: " .. tostring(QL.patrolsOnMinimap))
+	QL.Set("patrolPaths", false)
+	Eq(#QL.QuestPatrols(3, QL.Context()), 0, "the setting turns it off")
+	QL.RefreshQuestAreas()
+	Eq(QL.patrolsOnMinimap or 0, 0, "and the minimap with it")
+	QL.Set("patrolPaths", true)
+	QL.N = realN
+	QL.ClearPatrols(); if QL.ClearAreaGeometry then QL.ClearAreaGeometry() end
+	QL.RefreshQuestAreas()
+end
 -- zoomed in far: the area lies beyond the rim and shows as a mark on it
 Minimap.GetZoom = function() return 5 end
 QL.RefreshQuestAreas()
@@ -2580,6 +2688,26 @@ Eq(badgeOf("nameplate2").text.text, "0/1", "Bob's plate counts the questioning")
 Eq(badgeOf("nameplate3"), nil, "no badge on a creature no quest needs")
 Eq(QL.DB().plateColorMode, "status", "colour by quest by default")
 Eq(badgeOf("nameplate1").icon.vertex[2], QL.PLATE_CURRENT[2], "the current quest's creature: light green")
+Check(tostring(badgeOf("nameplate1").icon.texture):find("obj_", 1, true), "the badge says what it is for: " .. tostring(badgeOf("nameplate1").icon.texture))
+QL.Set("plateIcon", "mark")
+QL.RefreshPlates()
+Check(tostring(badgeOf("nameplate1").icon.texture):find("quest_mark", 1, true), "the old quest mark when asked for")
+-- the default since the badges got pictures: a dropper shows the item it drops, in its own colours
+do -- (a block of its own: the main chunk is at Lua's 200-locals limit)
+local realItemIcon = GetItemIcon
+GetItemIcon = function() return "Interface\Icons\INV_Misc_Food_14" end -- the ribs' picture
+QL.Set("plateIcon", "item")
+QL.RefreshPlates()
+Check(not tostring(badgeOf("nameplate1").icon.texture):find("obj_loot", 1, true), "the boar drops the ribs: their picture, not the bag: " .. tostring(badgeOf("nameplate1").icon.texture))
+Eq(badgeOf("nameplate1").icon.vertex[1], 1, "the item's own colours (not tinted)")
+Check(tostring(badgeOf("nameplate2").icon.texture):find("obj_talk", 1, true), "Bob is to be questioned: still the bubble")
+GetItemIcon = nil
+QL.RefreshPlates()
+Check(tostring(badgeOf("nameplate1").icon.texture):find("obj_loot", 1, true), "an item whose picture is not known yet: the bag meanwhile")
+GetItemIcon = realItemIcon
+end
+QL.Set("plateIcon", "kind")
+QL.RefreshPlates()
 Eq(badgeOf("nameplate1").alpha, 1, "at full strength")
 -- a dropper the database does not list: looting the ribs from creature 206 teaches it
 GetNumLootItems = function() return 2 end
@@ -3029,6 +3157,16 @@ do
 	local ctx3 = QL0.TestContext({ log = { [3] = true } })
 	QL.Context = function() return ctx3 end
 	QL.CurrentQuest = function() return 3 end
+	-- off by default; a save from before (which holds a copy of the old default, on) is turned off
+	-- once at login, and whoever turns it on afterwards keeps it on
+	Eq(QL.defaults.questActions, false, "the quest tools panel is off by default")
+	QL.DB().questActionsOffV1, QL.DB().questActions = nil, true
+	for _, fn in ipairs(QL.handlers.LOGIN or {}) do pcall(fn) end
+	Eq(QL.DB().questActions, false, "an older save: turned off once")
+	Eq(QuestLineageQuestActions and QuestLineageQuestActions.shown or false, false, "so no panel")
+	QL.Set("questActions", true)
+	for _, fn in ipairs(QL.handlers.LOGIN or {}) do pcall(fn) end
+	Eq(QL.DB().questActions, true, "turned on by hand: it stays on")
 	QL.RefreshQuestActions()
 	local shown = QL.questActionsShown
 	Eq(shown.quest, 3, "the panel is for the current quest")
@@ -3083,6 +3221,16 @@ do
 	for _, fn in ipairs(QL.events.PLAYER_REGEN_ENABLED or {}) do fn("PLAYER_REGEN_ENABLED") end
 	Eq(#QL.questActionsShown.items, 1, "after combat: the item button")
 	Eq(QuestLineageItemButton1.shown, true, "item button shown")
+	-- the "–" button folds it down to its header; the buttons keep their item for the key
+	QuestLineageQuestActions.fold.scripts.OnClick(QuestLineageQuestActions.fold)
+	Eq(QL.DB().questActionsCollapsed, true, "folded")
+	Eq(QuestLineageItemButton1.shown, false, "folded: no rows")
+	Eq(QuestLineageTargetButton1.shown, false, "folded: no target rows")
+	Eq(QuestLineageQuestActions.shown, true, "folded: the header stays")
+	Eq(QuestLineageItemButton1:GetAttribute("item"), "item:777", "folded: the item key still works")
+	Check(QuestLineageQuestActions.kicker.text:find("1 to use", 1, true), "folded: the header counts them: " .. tostring(QuestLineageQuestActions.kicker.text))
+	QuestLineageQuestActions.fold.scripts.OnClick(QuestLineageQuestActions.fold)
+	Eq(QuestLineageItemButton1.shown, true, "open again")
 	-- the setting hides it
 	QL.Set("questActions", false)
 	Eq(QuestLineageQuestActions.shown, false, "off: hidden")
@@ -3332,6 +3480,20 @@ do
 	Check(tipText:find('Rests on', 1, true) and tipText:find('Not known', 1, true), 'the region says what it rests on and what is missing')
 	Check(tipText:find('no XP per hour', 1, true), 'and that it is not XP per hour')
 	ap.regions[1].scripts.OnLeave(ap.regions[1])
+	-- a control answers at once and the plan is made again; the region cards are worked out again
+	-- only for the level band (the only plan setting they read)
+	do
+		local scans, renders = regionScans, QL.windowRenders or 0
+		ap.grey.scripts.OnClick(ap.grey)
+		Eq(QL.DB().planGrey, true, "grey quests on")
+		Eq(ap.grey.active, true, "the chip lit at once")
+		Check((QL.windowRenders or 0) > renders, "the page drawn again without the half-second wait")
+		Eq(regionScans, scans, "grey quests: the region cards are kept")
+		ap.grey.scripts.OnClick(ap.grey)
+		ap.stepLevel.plus.scripts.OnClick(ap.stepLevel.plus)
+		Eq(regionScans, scans + 1, "the level band: the region cards worked out again")
+		ap.stepLevel.minus.scripts.OnClick(ap.stepLevel.minus)
+	end
 	-- the stops
 	Check(ap.rows[1].title.text:find('Do:', 1, true) and ap.rows[1].title.text:find('The Gathering', 1, true), 'stop 1 names the step: ' .. ap.rows[1].title.text)
 	Check(ap.rows[3].title.text:find('Turn in:', 1, true), 'stop 3 is the shared turn-in: ' .. ap.rows[3].title.text)
@@ -4232,7 +4394,7 @@ do
 	Check(w and w.shown, "the window shows")
 	Eq(QL.whatsNewShown.index, 1, "on the first page")
 	Eq(w.title.text, "QuestLineage has been updated", "its heading")
-	Eq(w.slideTitle.text, "Dungeon quests in one place", "the first page's title: dungeons first")
+	Eq(w.slideTitle.text, "Dungeon quests, maps and loot", "the first page's title: dungeons first")
 	Check(n <= 4, "four pages at most")
 	for _, sl in ipairs(QL.WHATS_NEW.slides) do Check(#sl.points >= 2 and #sl.points <= 3, "two or three short points: " .. sl.title) end
 	Check(w.points[1].text.text ~= "", "with its points")
@@ -4322,7 +4484,7 @@ do
 		local b = _G["QuestLineageOptionsPage" .. i]
 		if b and b.newDot then found = found + 1 end
 	end
-	Eq(found, 3, "three settings pages marked new")
+	Eq(found, 4, "four settings pages marked new (Appearance too)")
 	-- a new player: none at all (the tour explains instead)
 	QuestLineageDB.tourDone, QuestLineageDB.whatsNewSeen = nil, nil
 	QL.CheckWhatsNew()
@@ -4396,6 +4558,346 @@ do
 	QL.Command("ucus")
 	Eq(card.shown, false, "again: landed")
 	QL.TaxiNodeArea, QL.SetArrowTarget = realArea, realTarget
+end
+
+-- The current quest window's opacity: its ground and the list's cards
+do
+	local cur = QuestLineageCurrent
+	QL.Set("currentAlpha", 40)
+	local a = cur.bgFill.vertex and cur.bgFill.vertex[4]
+	Check(math.abs((a or 0) - 0.4) < 0.01, "the ground at 40%: " .. tostring(a))
+	QL.Set("currentAlpha", 0)
+	Eq(cur.bgFill.vertex and cur.bgFill.vertex[4], 0, "at 0% no ground at all: the text alone")
+	QL.Set("currentAlpha", 92)
+end
+
+-- All my quests: the fourth side tab opens every logged quest grouped as the game's log groups
+-- them, ready ones first; a row click shows it in the detail panel; the tab again closes it
+do
+	local savedLog = C_QuestLog
+	C_QuestLog = {
+		GetNumQuestLogEntries = function() return 4 end,
+		GetInfo = function(i)
+			return ({
+				{ title = "Durotar", isHeader = true },
+				{ title = "Quest 3", questID = 3 },
+				{ title = "Quest 2", questID = 2 },
+				{ title = "Warrior", isHeader = true },
+			})[i]
+		end,
+		IsComplete = function(id) return id == 2 end,
+		IsQuestFlaggedCompleted = function() return false end,
+	}
+	QL.ResetContext()
+	local ctx = QL.Context()
+	Eq(ctx.logHeader[3], "Durotar", "the context knows each quest's log header")
+	local groups, totals = QL.MyQuestGroups(ctx)
+	Eq(#groups, 1, "one header, one group")
+	Eq(groups[1].name, "Durotar", "named as the game's log names it")
+	Eq(groups[1].ids[1], 2, "the quest ready to hand in first")
+	Eq(totals.ready, 1, "one ready")
+	Eq(totals.active, 1, "one in progress")
+	Eq(#QL.MyQuestGroups(ctx, "zzz-no-such"), 0, "the search box filters")
+	local tab = QuestLineageCurrent.myQuestsTab
+	Check(tab and tab == QuestLineageMyQuestsButton, "a fourth side tab")
+	Eq(QuestLineageCurrent.sideTabs[4], tab, "under the other three")
+	tab.scripts.OnClick(tab)
+	local mq = QuestLineageMyQuests
+	Eq(mq.shown, true, "the tab opens the window")
+	Eq(QL.myQuestsShown.pick, 2, "the first quest picked")
+	Eq(QuestLineageMyQuestsRow2.questId, 3, "the other quest under it")
+	QuestLineageMyQuestsRow2.scripts.OnClick(QuestLineageMyQuestsRow2, "LeftButton")
+	Eq(QL.myQuestsShown.pick, 3, "a click picks it")
+	Eq(mq.inspector.shownId, 3, "and shows it in the detail panel")
+	Check(mq.heading.text:find("2", 1, true), "the count in the heading: " .. tostring(mq.heading.text))
+	tab.scripts.OnClick(tab)
+	Eq(mq.shown, false, "the tab again closes it")
+	C_QuestLog = savedLog
+	QL.ResetContext()
+end
+
+-- The Blizzard theme: the game's frame on the current window, its tabs and the quest tools panel, the
+-- game's red button on every T.Button; another theme gives the flat look back
+;(function()
+	local T = QL.Theme
+	local cur = QuestLineageCurrent
+	local btn = T.Button(cur, 100, 24)
+	btn:SetLabel("Try")
+	local outside = T.Button(UIParent, 100, 24)
+	QL.Set("theme", "blizzard")
+	Eq(T.Skinned(), true, "the Blizzard theme is on")
+	Check(cur.backdrop ~= nil and cur.backdrop.edgeFile:find("UI-Tooltip-Border", 1, true), "the window in the game's frame")
+	Eq(cur.bgFill.shown, false, "its flat ground hidden")
+	Eq(cur.topLine.shown, false, "its accent line hidden")
+	Eq(cur.qlEdges[1].shown, false, "its hairlines hidden")
+	-- the tabs on the window's edges are the game's red buttons, whatever the borders setting says
+	Check(cur.lock.bzParts and cur.lock.bzParts[1].shown, "the lock tab is a game button")
+	Check(cur.gear.bzParts and cur.gear.bzParts[1].shown, "the settings tab too")
+	Check(cur.zoneTab and cur.zoneTab.bzParts and cur.zoneTab.bzParts[1].shown, "the zone tab too")
+	Check(QuestLineagePlannerButton.bzParts and QuestLineagePlannerButton.bzParts[1].shown, "a side tab too")
+	Eq(QuestLineagePlannerButton.stripe.shown, false, "without its flat stripe")
+	local halves = cur.logHead.lang.halves
+	QL.RefreshLangPill()
+	local onHalf = halves[1].on and halves[1] or halves[2]
+	local offHalf = onHalf == halves[1] and halves[2] or halves[1]
+	Check(onHalf.bzParts and tostring(onHalf.bzParts[2].texture):find("Down", 1, true), "the language in use is pressed")
+	Check(tostring(offHalf.bzParts[2].texture):find("Up", 1, true), "the other is not")
+	Eq(onHalf.text.testTextColor[1], 1, "in white")
+	QL.Set("panelBorders", false)
+	Check(cur.lock.bzParts[1].shown, "borders off: the tabs keep their buttons")
+	QL.Set("panelBorders", true)
+	Eq(cur.lock.qlEdges[1].shown, false, "a tab skinned before its hairlines were made keeps them hidden")
+	Check(QuestLineageQuestActions.backdrop ~= nil, "the quest tools panel too")
+	Check(math.abs((T.C.accent[2] or 0) - 0.815) < 0.001, "gold accent")
+	Check(btn.bzParts and btn.bzParts[1].shown, "a button gets the game's red button")
+	Eq(btn.bg.shown, false, "without its flat ground")
+	Check(not outside.bzParts, "a button outside the skinned windows stays flat")
+	Eq(btn.label.testTextColor[2], 0.82, "a gold label, as the game's buttons")
+	btn.scripts.OnEnter(btn)
+	Eq(btn.label.testTextColor[2], 1, "white while hovered")
+	btn.scripts.OnLeave(btn)
+	Eq(btn.label.testTextColor[2], 0.82, "gold again")
+	btn:SetActive(true)
+	Check(tostring(btn.bzParts[2].texture):find("Down", 1, true), "an active button stays pressed")
+	btn:SetActive(false)
+	Check(tostring(btn.bzParts[2].texture):find("Up", 1, true), "and pops up again")
+	-- opacity reaches the game's frame
+	QL.Set("currentAlpha", 50)
+	Check(cur.backdropColor and math.abs(cur.backdropColor[4] - 0.5) < 0.01, "the frame's ground follows the opacity")
+	QL.Set("currentAlpha", 92)
+	-- the borders can be turned off: the game's frame without its edge, the ground kept
+	QL.Set("panelBorders", false)
+	Check(cur.backdrop and cur.backdrop.edgeFile == nil and cur.backdrop.bgFile ~= nil, "no edge, the ground kept")
+	QL.Set("panelBorders", true)
+	Check(cur.backdrop and cur.backdrop.edgeFile ~= nil, "the edge back")
+	-- the header in the game's title plaque, the rest moved down, the title in gold; the window's
+	-- own buttons (chips, folds, minimise) as the game's
+	QL.SetArrowTarget(3)
+	QL.RefreshCurrent()
+	Check(cur.questId ~= nil, "a current quest for the header checks")
+	Eq(cur.plaque.mid.shown, true, "the label in the game's title plaque")
+	Eq(cur.headerShift, 32, "the header moved down under it")
+	Eq(cur.title.testTextColor[2], 0.82, "the title in the game's gold")
+	local chipOn
+	for _, c in ipairs(cur.logChips) do if c.shown and c.active then chipOn = c end end
+	Check(chipOn and chipOn.bzParts and chipOn.bzParts[1].shown, "the chosen filter chip is a game button")
+	Check(chipOn and tostring(chipOn.bzParts[2].texture):find("Down", 1, true), "pressed while chosen")
+	Eq(chipOn and chipOn.under.shown, false, "without its flat underline")
+	Check(cur.mini.bzFold and cur.mini.bzFold.shown, "minimise uses the game's minus button")
+	Eq(cur.mini.text.alpha or (cur.mini.text.GetAlpha and cur.mini.text:GetAlpha()), 0, "its own glyph hidden")
+	Check(cur.logHead.bzFold and cur.logHead.bzFold.shown, "the list header too")
+	QL.Set("currentMinimized", true)
+	Eq(cur.plaque.mid.shown, true, "minimised: the plaque stays")
+	QL.Set("currentMinimized", false)
+	-- the main window: the game's edge on a layer above its panels, the name in the plaque, the
+	-- game's close button, its buttons red
+	local mw = QuestLineageFrame
+	Check(mw.qlSkinEdge and mw.qlSkinEdge.shown, "the main window's edge layer")
+	Check(mw.qlSkinEdge.backdrop and mw.qlSkinEdge.backdrop.edgeFile and not mw.qlSkinEdge.backdrop.bgFile, "edge only: the panels keep their grounds")
+	Eq(mw.bzPlaque.mid.shown, true, "the name in the title plaque")
+	Eq(mw.logo.shown, false, "the logo gives way to it")
+	Check(mw.bzClose and mw.bzClose.shown, "the game's close button")
+	Eq(mw.close.shown, false, "the flat cross hidden")
+	-- the game's close button sits in the corner the resize grips cover: it must be above them all
+	for point, g in pairs(mw.grips) do
+		Check(mw.bzClose:GetFrameLevel() > g:GetFrameLevel(), "the close button above the " .. point .. " grip")
+	end
+	Check(mw.langTR.bzParts and mw.langTR.bzParts[1].shown, "a header button is red")
+	QL.Set("panelBorders", false)
+	Eq(mw.qlSkinEdge.shown, false, "borders off: no edge on the main window")
+	QL.Set("panelBorders", true)
+	-- the windows My adventure opens: quest preview, My routes, the confirm dialog
+	QL.ShowQuestPreview({ 3 }, 3, { kicker = "MY ADVENTURE", heading = "Stop 1 of 2", note = "here" })
+	local pv = QuestLineageQuestPreview
+	local pw = pv.qlWindowSkin
+	Check(pw and pw.plaque.mid.shown, "preview: the gold plaque")
+	Eq(pw.title.text, "MY ADVENTURE", "preview: the kicker in it")
+	Eq(pv.kicker.alpha, 0, "preview: the kicker itself hidden")
+	Check(pw.gameClose and pw.gameClose.shown, "preview: the game's close button")
+	Eq(pv.close.shown, false, "preview: the flat cross hidden")
+	Check(pw.gameClose:GetFrameLevel() > pv.inspector.frame:GetFrameLevel(), "preview: the close button above the detail panel")
+	Eq(pv.qlGlow[1][1].shown, false, "preview: no outer glow")
+	Check(pv.plan.bzParts and pv.plan.bzParts[1].shown, "preview: a button made before the skin is red too")
+	QL.ShowRoutesWindow()
+	local rw = QuestLineageRoutes.qlWindowSkin
+	Check(rw and rw.plaque.mid.shown and rw.title.text == "My routes", "My routes: its name in the plaque")
+	QL.Theme.Confirm("A ROUTE IS RUNNING", "Add it?", "Add to the route", function() end)
+	local cw = QuestLineageConfirm.qlWindowSkin
+	Check(cw and cw.plaque.mid.shown and cw.title.text == "A ROUTE IS RUNNING", "confirm: its title in the plaque")
+	Eq(QuestLineageConfirm.yes.label.testTextColor[2], 0.82, "confirm: the main button keeps the gold label, not the tone's")
+	Eq(QuestLineageConfirm.qlGlow[1][1].shown, false, "confirm: no tone glow")
+	QuestLineageConfirm:Hide()
+	-- the Where? bar in the game's frame, its icons with the action bars' hover glow
+	Check(QuestLineageQuickBar.backdrop ~= nil, "the Where? bar in the game's frame")
+	Eq(QuestLineageQuickBar.bg.shown, false, "its flat ground hidden")
+	Eq(QuestLineageQuickBar.buttons[1].bzHi.shown, true, "an icon glows as on the action bars")
+	-- the settings window: the game's frame, "Settings" in the plaque, the game's check boxes and
+	-- radio buttons in place of the flat switches
+	QL.OpenOptions("appearance")
+	local opt = { sw = QuestLineageSettings.qlWindowSkin, box = QuestLineageOption1, radio = QuestLineageTheme1 }
+	Check(opt.sw and opt.sw.plaque.mid.shown and opt.sw.title.text == "Settings", "settings: the plaque")
+	Check(opt.sw.gameClose and opt.sw.gameClose.shown, "settings: the game's close button")
+	QL.RefreshOptions()
+	Check(opt.box.bzBox and opt.box.bzBox.shown, "a setting: the game's box")
+	Check(tostring(opt.box.bzBox.texture):find("UI-", 1, true), "drawn from the game's files: " .. tostring(opt.box.bzBox.texture))
+	Check(opt.radio.bzBox and tostring(opt.radio.bzBox.texture):find("UI-RadioButton", 1, true), "a choice: the game's radio button")
+	for i = 1, 20 do local r = _G["QuestLineageTheme" .. i]; if r and r:GetChecked() then opt.themeOn = r end end
+	Check(opt.themeOn and opt.themeOn.bzMark.shown, "the chosen theme's radio is marked")
+	-- the sliders as the game's options slider, the chosen page with the quest log's highlight
+	opt.slider = QuestLineageArrowScale
+	Check(opt.slider.backdrop and opt.slider.backdrop.edgeFile:find("UI-SliderBar-Border", 1, true), "a slider: the game's slider frame")
+	Eq(opt.slider.track.shown, false, "its flat track hidden")
+	for i = 1, 30 do local b = _G["QuestLineageOptionsPage" .. i]; if b and b.active then opt.page = b end end
+	Check(opt.page and opt.page.bzSel and opt.page.bzSel.shown, "the chosen page lit with the quest log's highlight")
+	Eq(opt.page.bar.shown, false, "without the flat accent bar")
+	-- the zone progress window
+	QL.ShowZoneProgress(14)
+	opt.zp = QuestLineageZoneProgress
+	Check(opt.zp.qlWindowSkin and opt.zp.qlWindowSkin.plaque.mid.shown, "zone progress: the gold plaque")
+	Eq(opt.zp.qlWindowSkin.title.text, "ZONE PROGRESS", "zone progress: its kicker in it")
+	Check(opt.zp.worldBtn.bzParts and opt.zp.worldBtn.bzParts[1].shown, "zone progress: its button red")
+	Check(opt.zp.qlWindowSkin.gameClose.shown, "zone progress: the game's close button")
+	-- QuestLineage's tooltip: the game's own (its border on the game's navy ground)
+	opt.tip = QL.Tip()
+	opt.tip:SetOwner(UIParent, "ANCHOR_RIGHT"); opt.tip:AddLine("Grezz", 1, 1, 1); opt.tip:Show()
+	Check(opt.tip.backdrop and opt.tip.backdrop.edgeFile:find("UI-Tooltip-Border", 1, true), "tooltip: the game's border")
+	Eq(opt.tip.backdropColor and opt.tip.backdropColor[3], 0.19, "tooltip: on the game's navy")
+	Eq(opt.tip.top.shown, false, "tooltip: no accent line")
+	opt.tip:Hide()
+	-- the quest card: the kicker in the plaque, the foot's buttons red
+	QL.ShowQuestCardMode("detail", 3)
+	opt.card = QuestLineageQuestCard
+	Check(opt.card.qlWindowSkin and opt.card.qlWindowSkin.plaque.mid.shown, "quest card: the gold plaque")
+	Check((opt.card.qlWindowSkin.title.text or "") ~= "", "quest card: its kicker in it: " .. tostring(opt.card.qlWindowSkin.title.text))
+	Check(opt.card.accept.bzParts and opt.card.accept.bzParts[1].shown, "quest card: Accept is a red button")
+	Eq(opt.card.accept.label.testTextColor[1], 1, "quest card: Accept's label white, not the dark text of the flat fill")
+	Eq(opt.card.accept.label.testTextColor[3], 1, "quest card: white through")
+	Eq(opt.card.decline.label.testTextColor[2], 0.82, "quest card: Decline in the game's gold")
+	Check(opt.card.qlWindowSkin.gameClose.shown, "quest card: the game's close button")
+	opt.card:Hide()
+	-- a notification card, What's new, the flight card, the search box
+	opt.toast = QL.Toast("Repaired", "success")
+	Check(opt.toast.backdrop ~= nil, "toast: the game's frame")
+	Eq(opt.toast.bar.shown, false, "toast: no side stripe")
+	QL.ClearToasts()
+	QL.ShowWhatsNew(1)
+	opt.news = QuestLineageWhatsNew.qlWindowSkin
+	Check(opt.news and opt.news.plaque.mid.shown and (opt.news.title.text or ""):find("WHAT'S NEW", 1, true), "What's new: its kicker in the plaque")
+	QL.HideWhatsNew()
+	QL.Command("ucus 14")
+	opt.fly = QuestLineageFlightCard.qlWindowSkin
+	Check(opt.fly and opt.fly.plaque.mid.shown and (opt.fly.title.text or ""):find("IN FLIGHT", 1, true), "flight card: its kicker in the plaque")
+	QL.Command("ucus")
+	opt.search = QuestLineageOptionsSearch
+	Check(opt.search.bzInput and opt.search.bzInput[2].shown, "the search box: the game's edit box")
+	Eq(opt.search.bg.shown, false, "the search box: its flat ground hidden")
+	QL.ShowMyQuests()
+	opt.my = QuestLineageMyQuests.qlWindowSkin
+	Check(opt.my and opt.my.plaque.mid.shown and opt.my.title.text == "ALL MY QUESTS", "All my quests: the gold plaque")
+	QuestLineageMyQuests:Hide()
+	-- a new button made while the theme is on is skinned at once
+	local late = T.Button(QuestLineageQuestActions, 80, 22)
+	Check(late.bzParts and late.bzParts[1].shown, "a button made later is skinned too")
+	QL.Set("theme", "night")
+	Eq(T.Skinned(), false, "back to night")
+	Eq(cur.backdrop, nil, "the game's frame taken off")
+	Eq(cur.bgFill.shown, true, "the flat ground back")
+	Eq(cur.topLine.shown, true, "the accent line back")
+	Eq(cur.qlEdges[1].shown, true, "the hairlines back")
+	Eq(btn.bzParts[1].shown, false, "the red button gone")
+	Eq(btn.bg.shown, true, "the flat button back")
+	Eq(btn.under.shown, false, "an inactive button has no underline")
+	QL.RefreshCurrent()
+	Eq(cur.plaque.mid.shown, false, "night: no plaque")
+	Eq(cur.headerShift, 0, "the header back in its place")
+	Check(not (chipOn and chipOn.bzParts[1].shown), "the chip flat again")
+	Eq(cur.mini.bzFold.shown, false, "the minus button gone")
+	Eq(cur.lock.bzParts[1].shown, false, "the lock tab flat again")
+	Eq(mw.qlSkinEdge.shown, false, "the main window's edge gone")
+	Eq(mw.bzPlaque.mid.shown, false, "the plaque gone")
+	Eq(mw.logo.shown, true, "the logo back")
+	Eq(mw.close.shown, true, "the flat cross back")
+	Eq(mw.bzClose.shown, false, "the game's close button hidden")
+	Eq(mw.langTR.bzParts[1].shown, false, "the header button flat again")
+	Eq(pw.plaque.mid.shown, false, "preview: no plaque")
+	Eq(pv.kicker.alpha, 1, "preview: the kicker back")
+	Eq(pv.close.shown, true, "preview: the flat cross back")
+	Eq(pv.qlGlow[1][1].shown, true, "preview: its glow back")
+	Eq(rw.plaque.mid.shown, false, "My routes: no plaque")
+	Eq(QuestLineageQuickBar.backdrop, nil, "the Where? bar flat again")
+	QL.RefreshOptions()
+	Eq(opt.box.bzBox.shown, false, "settings: the flat switch back")
+	Eq(opt.box.knob.shown, true, "its knob shown again")
+	Eq(opt.slider.backdrop, nil, "the slider flat again")
+	Eq(opt.slider.track.shown, true, "its track back")
+	Eq(opt.page.bzSel.shown, false, "no quest-log highlight")
+	Eq(opt.page.bar.shown, true, "the accent bar back")
+	Eq(opt.zp.qlWindowSkin.plaque.mid.shown, false, "zone progress: no plaque")
+	Eq(opt.zp.kicker.alpha, 1, "zone progress: its kicker back")
+	Eq(opt.tip.backdrop, nil, "tooltip: flat again")
+	Eq(opt.tip.fill.shown, true, "tooltip: its own ground back")
+	Eq(opt.card.qlWindowSkin.plaque.mid.shown, false, "quest card: no plaque")
+	Eq(opt.card.accept.bzParts[1].shown, false, "quest card: Accept flat again")
+	Eq(opt.search.bzInput[2].shown, false, "the search box flat again")
+	Eq(opt.search.bg.shown, true, "its ground back")
+	Eq(opt.news.plaque.mid.shown, false, "What's new: no plaque")
+	opt.zp:Hide()
+	Eq(opt.sw.plaque.mid.shown, false, "settings: no plaque")
+	QuestLineageSettings:Hide()
+	Eq(QuestLineageQuickBar.buttons[1].bzHi.shown, false, "no action-bar glow")
+	pv:Hide(); QuestLineageRoutes:Hide()
+	Eq(QuestLineagePlannerButton.stripe.shown, true, "the side tab's stripe back")
+	-- in the flat look the setting hides the hairlines
+	QL.Set("panelBorders", false)
+	Eq(cur.qlEdges[1].shown, false, "flat look: no hairlines")
+	Eq(cur.lock.qlEdges[1].shown, false, "nor on the tabs")
+	QL.Set("panelBorders", true)
+	Eq(cur.qlEdges[1].shown, true, "hairlines back")
+end)() -- a function of its own: the main chunk is near Lua's 200-locals limit
+
+-- Quests under a header folded in the game's log: the client lists only open headers' quests, so the
+-- scan opens folded headers, reads, and folds them back (log: Durotar folded {2}, Barrens open {3})
+do
+	local savedLog, savedSel = C_QuestLog, GetQuestLogSelection
+	local entries = {
+		{ title = "Durotar", isHeader = true, isCollapsed = true },
+		{ title = "Quest 2", questID = 2 },
+		{ title = "The Barrens", isHeader = true, isCollapsed = false },
+		{ title = "Quest 3", questID = 3 },
+	}
+	local function visible()
+		local out, hidden = {}, false
+		for _, e in ipairs(entries) do
+			if e.isHeader then out[#out + 1] = e; hidden = e.isCollapsed
+			elseif not hidden then out[#out + 1] = e end
+		end
+		return out
+	end
+	C_QuestLog = {
+		GetNumQuestLogEntries = function() return #visible() end,
+		GetInfo = function(i) return visible()[i] end,
+		IsComplete = function() return false end,
+		IsQuestFlaggedCompleted = function() return false end,
+	}
+	local selected = 0
+	GetQuestLogSelection = function() return selected end
+	SelectQuestLogEntry = function(i) selected = i end
+	ExpandQuestHeader = function(i) local e = visible()[i]; if e and e.isHeader then e.isCollapsed = false end end
+	CollapseQuestHeader = function(i) local e = visible()[i]; if e and e.isHeader then e.isCollapsed = true end end
+	selected = 3
+	QL.ResetContext()
+	local ctx = QL.Context()
+	Eq(ctx.log[2], true, "a quest under a folded header is in the log")
+	Eq(ctx.log[3], true, "and the open header's quest")
+	Eq(entries[1].isCollapsed, true, "the header is folded again")
+	Eq(entries[3].isCollapsed, false, "the open one stays open")
+	Eq(selected, 3, "the log's selection is kept")
+	-- the echo of its own toggles does not drop what it read
+	for _, fn in ipairs(QL.events.QUEST_LOG_UPDATE or {}) do fn("QUEST_LOG_UPDATE") end
+	Check(QL.Context() == ctx, "its own quest-log events are ignored")
+	C_QuestLog, GetQuestLogSelection = savedLog, savedSel
+	SelectQuestLogEntry, ExpandQuestHeader, CollapseQuestHeader = nil, nil, nil
+	QL.ResetContext()
 end
 
 Eq(#QL.errors, 0, "no captured errors: " .. table.concat(QL.errors, " | "))

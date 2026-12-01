@@ -109,5 +109,26 @@ Check(near(fill.c, { 0.094, 0.11, 0.141 }), "back to night: the fill is the orig
 Check(near(text.c, { 0.925, 0.937, 0.957 }), "back to night: the text too")
 Check(math.abs(wash.c[1] - 1) < 1e-6, "back to night: the wash is light again")
 
+-- Texture paths in the source: "Interface\\Buttons\\..." in Lua. A single backslash ("Interface\Buttons")
+-- is eaten as an escape and the path is broken: the game then draws nothing (the Blizzard theme's
+-- title plaque and +/- buttons once vanished that way, with every test passing).
+do
+	local toc = io.open("QuestLineage.toc", "r")
+	for line in toc:lines() do
+		local file = line:match("^([%w_]+%.lua)%s*$")
+		if file then
+			local f = io.open(file, "r")
+			local n = 0
+			for src in f:lines() do
+				n = n + 1
+				local code = src:gsub("^%s*%-%-.*$", "") -- comments may name a path the Windows way
+				if code:find("Interface\\%a") then Check(false, file .. ":" .. n .. ": a texture path with a single backslash") end
+			end
+			f:close()
+		end
+	end
+	toc:close()
+end
+
 if failures > 0 then error(failures .. " theme check(s) failed") end
 print("theme: ok")

@@ -13,6 +13,8 @@
 -- Hovering an area on either map shows the quest in a tooltip beside the cursor (no mouse frames
 -- are added over the maps, so clicks, pings and map dragging work as before: the cursor is
 -- tested against the drawn circles).
+-- An icon in the middle of each of the current quest's areas says what the objective asks: obj_slay,
+-- obj_loot, obj_use, obj_talk (QL.ObjectiveKind; setting areaIcons, on).
 -- Settings: questAreas (on/off), hideGameAreas (the game's own blue quest area on the minimap).
 --
 --   QL.QuestAreas(id, ctx) -> { {map, x, y (0-1), r (yards), color, label, count}, ... }  (pure)
@@ -132,6 +134,7 @@ function QL.QuestAreas(id, ctx)
 					map = g.map, x = g.x, y = g.y, r = g.r, size = g.size,
 					color = colors[(i - 1) % #colors + 1],
 					label = label, count = count, questId = id,
+					kind = QL.ObjectiveKind and QL.ObjectiveKind(row.task, row.text, row.need) or nil,
 				}
 			end
 		end
@@ -171,8 +174,68 @@ local function rebuildOthers(ctx, currentId)
 	othersAt, othersFor = clock(), currentId
 end
 
+-- Patrols: the current quest's wandering NPCs (QL.NpcPatrol, Nav.lua): the one to pick it up from,
+-- to hand it in to, or (objectives) a creature to talk to or slay; their way drawn dashed on both
+-- maps, the name at its start on the world map (setting patrolPaths, on).
+--   QL.QuestPatrols(id, ctx) -> { {npc, name, map, points = { {x, y} 0-1 }} }
+local patrolList = {}
+function QL.QuestPatrols(id, ctx)
+	local out = {}
+	if not id or QL.DB().patrolPaths == false or not QL.NpcPatrol then return out end
+	ctx = ctx or QL.Context()
+	local stage = QL.QuestStage and QL.QuestStage(id, ctx)
+	local npcs, seen = {}, {}
+	local function add(npc)
+		npc = tonumber(npc)
+		if npc and not seen[npc] then seen[npc] = true; npcs[#npcs + 1] = npc end
+	end
+	local function people(field)
+		local by = QL.Q(id, field)
+		if type(by) == "table" then for _, npc in ipairs(QL.Ids(by[1])) do add(npc) end end
+	end
+	if stage == "pickup" then
+		people("startedBy")
+	elseif stage == "turnin" then
+		people("finishedBy")
+	elseif stage == "objective" then
+		for _, row in ipairs(QL.ObjectiveRows(id, ctx)) do
+			if not row.done and row.task and row.task.kind == "npc" then add(row.task.id) end
+		end
+		if #npcs == 0 then people("finishedBy") end -- nothing to count: the one to see
+	end
+	for _, npc in ipairs(npcs) do
+		for _, path in ipairs(QL.NpcPatrol(npc)) do
+			if #out >= 8 then return out end
+			local name = QL.N(npc, "name")
+			out[#out + 1] = { npc = npc, name = type(name) == "string" and name or nil, map = path.map, points = path.points }
+		end
+	end
+	return out
+end
+
+-- a segment cut into dashes {ax, ay, bx, by} (dash and gap in the same units)
+local function dashes(ax, ay, bx, by, dash, gap, out, max)
+	local dx, dy = bx - ax, by - ay
+	local len = math.sqrt(dx * dx + dy * dy)
+	if len < 0.5 then return end
+	local ux, uy = dx / len, dy / len
+	local t = 0
+	while t < len and #out < max do
+		local e = math.min(len, t + dash)
+		out[#out + 1] = { ax + ux * t, ay + uy * t, ax + ux * e, ay + uy * e }
+		t = e + gap
+	end
+end
+
+local function patrolColor()
+	local a = QL.Theme and QL.Theme.HUD and QL.Theme.HUD.accent2 or { 0.55, 0.49, 0.97 }
+	return a[1], a[2], a[3]
+end
+
 local function recompute(force)
 	current = {}
+	local okP, plist = pcall(QL.QuestPatrols, QL.CurrentQuest and QL.CurrentQuest(), nil)
+	patrolList = okP and plist or {}
 	if QL.DB().questAreas == false then return end
 	local ctx = QL.Context()
 	local id = QL.CurrentQuest and QL.CurrentQuest(ctx)
@@ -193,9 +256,23 @@ local hover -- (which, owner, list): the area tooltip; defined under "Hover", al
 local function lit(a) return hot.minimap[a] or hot.world[a] end
 
 -- Paints one area's parts (disc = soft fill, ring = thin or dotted circle) at a point.
-local function style(p, a, size, anchor, point, x, y)
+local function style(p, a, size, anchor, point, x, y, iconSize)
 	local c = a.color
 	local on = lit(a)
+	-- what the objective asks (swords, bag, hand, bubble) in the middle; the current quest's only
+	if p.icon then
+		local show = a.kind and not a.other and QL.DB().areaIcons ~= false and iconSize and size >= iconSize * 1.2
+		if show then
+			p.icon:SetTexture(MEDIA .. "obj_" .. a.kind)
+			p.icon:SetSize(iconSize, iconSize)
+			p.icon:ClearAllPoints(); p.icon:SetPoint("CENTER", anchor, point, x, y)
+			p.icon:SetVertexColor(1, 1, 1, on and 1 or 0.9)
+			p.icon:Show()
+		else
+			p.icon:Hide()
+		end
+		p.iconKind = show and a.kind or nil
+	end
 	p.disc:SetSize(size, size)
 	p.disc:ClearAllPoints(); p.disc:SetPoint("CENTER", anchor, point, x, y)
 	p.ring:SetSize(size, size)
@@ -263,6 +340,8 @@ local function mmPart(i)
 	p.disc:SetTexture(MEDIA .. "area_soft")
 	p.ring = mm:CreateTexture(nil, "ARTWORK", nil, 1)
 	p.ring:SetTexture(MEDIA .. "area_ring")
+	p.icon = mm:CreateTexture(nil, "OVERLAY", nil, 2)
+	p.icon:Hide()
 	mmParts[i] = p
 	return p
 end
@@ -282,8 +361,20 @@ end
 local mmLast = {}
 local mmDirty = true
 
+local mmLines = {}
+local function mmLine(i)
+	local l = mmLines[i]
+	if l then return l end
+	l = mm:CreateLine(nil, "ARTWORK", nil, 3)
+	l:SetTexture(QL.Theme.WHITE)
+	mmLines[i] = l
+	return l
+end
+
 local function clearMinimap()
-	for _, p in ipairs(mmParts) do p.disc:Hide(); p.ring:Hide() end
+	for _, l in ipairs(mmLines) do l:Hide() end
+	QL.patrolsOnMinimap = 0
+	for _, p in ipairs(mmParts) do p.disc:Hide(); p.ring:Hide(); p.icon:Hide() end
 	for _, d in ipairs(rimParts) do d:Hide() end
 	QL.minimapAreasDrawn, QL.minimapRimMarks = 0, 0 -- what was drawn last (tests read it)
 	QL.minimapAreaHits = {} -- { {x, y, r, area} } in minimap units from its centre
@@ -291,7 +382,7 @@ end
 
 local function drawMinimap()
 	local map, px, py
-	if #current > 0 and Minimap:IsVisible() then map, px, py = QL.PlayerPosition() end
+	if (#current > 0 or #patrolList > 0) and Minimap:IsVisible() then map, px, py = QL.PlayerPosition() end
 	local w, h
 	if map and px then w, h = mapSize(map) end
 	if not w then
@@ -328,7 +419,7 @@ local function drawMinimap()
 				if fit then
 					n = n + 1
 					local p = mmPart(n)
-					style(p, a, fit * 2, Minimap, "CENTER", cx, cy)
+					style(p, a, fit * 2, Minimap, "CENTER", cx, cy, 12)
 					QL.minimapAreaHits[#QL.minimapAreaHits + 1] = { x = cx, y = cy, r = fit, area = a }
 				end
 			end
@@ -344,6 +435,37 @@ local function drawMinimap()
 		end
 	end
 	QL.minimapAreasDrawn, QL.minimapRimMarks = n, rims
+	-- the patrols: dashed, cut at the rim
+	local pieces = {}
+	for _, pt in ipairs(patrolList) do
+		local prev
+		for _, q in ipairs(pt.points) do
+			local ax, ay = QL.ProjectToMap(pt.map, q.x, q.y, map)
+			local cur
+			if ax then
+				local nx, ny = QL.MinimapOffset((ax - px) * w, (ay - py) * h, facing, rotate, radius)
+				cur = { nx * half, ny * half }
+			end
+			if prev and cur then dashes(prev[1], prev[2], cur[1], cur[2], 5, 4, pieces, 400) end
+			prev = cur
+		end
+	end
+	local r, g, b = patrolColor()
+	local nl = 0
+	for _, d in ipairs(pieces) do
+		local ax, ay, bx, by = d[1], d[2], d[3], d[4]
+		if QL.ClipToCircle then ax, ay, bx, by = QL.ClipToCircle(ax, ay, bx, by, edge) end
+		if ax then
+			nl = nl + 1
+			local l = mmLine(nl)
+			l:SetThickness(2)
+			l:SetStartPoint("CENTER", Minimap, ax, ay)
+			l:SetEndPoint("CENTER", Minimap, bx, by)
+			l:SetVertexColor(r, g, b, 0.95)
+			l:Show()
+		end
+	end
+	QL.patrolsOnMinimap = nl
 end
 
 -- World map --------------------------------------------------------------------------------------------
@@ -361,6 +483,8 @@ local function wmPart(i)
 	p.disc:SetTexture(MEDIA .. "area_soft")
 	p.ring = wm:CreateTexture(nil, "ARTWORK", nil, 1)
 	p.ring:SetTexture(MEDIA .. "area_ring")
+	p.icon = wm:CreateTexture(nil, "OVERLAY", nil, 2)
+	p.icon:Hide()
 	p.label = T.Text(wm, 11, T.HUD.text, "OVERLAY", true)
 	p.label:SetJustifyH("CENTER")
 	p.label:SetShadowOffset(1, -1)
@@ -377,15 +501,70 @@ local function canvasScale()
 	return 1
 end
 
+local wmLines, wmNames = {}, {}
+local function drawPatrolsOnWorld(mapID, cw, ch, zoom)
+	for _, l in ipairs(wmLines) do l:Hide() end
+	for _, t in ipairs(wmNames) do t:Hide() end
+	QL.patrolsOnWorld = 0
+	local r, g, b = patrolColor()
+	local nl, nn = 0, 0
+	for _, pt in ipairs(patrolList) do
+		local pieces, prev, first = {}, nil, nil
+		for _, q in ipairs(pt.points) do
+			local x, y = QL.ProjectToMap(pt.map, q.x, q.y, mapID)
+			local cur = x and { x * cw, -y * ch } or nil
+			first = first or cur
+			if prev and cur then dashes(prev[1], prev[2], cur[1], cur[2], 9 / zoom, 6 / zoom, pieces, 600) end
+			prev = cur
+		end
+		for _, d in ipairs(pieces) do
+			nl = nl + 1
+			local l = wmLines[nl]
+			if not l then
+				l = wm:CreateLine(nil, "OVERLAY", nil, 3)
+				l:SetTexture(QL.Theme.WHITE)
+				wmLines[nl] = l
+			end
+			l:SetThickness(3 / zoom)
+			l:SetStartPoint("TOPLEFT", wm, d[1], d[2])
+			l:SetEndPoint("TOPLEFT", wm, d[3], d[4])
+			l:SetVertexColor(r, g, b, 0.95)
+			l:Show()
+		end
+		-- the name where the way starts: who walks it
+		if first and #pieces > 0 and pt.name then
+			nn = nn + 1
+			local t = wmNames[nn]
+			if not t then
+				t = QL.Theme.Text(wm, 11, QL.Theme.HUD.text, "OVERLAY", true)
+				t:SetShadowOffset(1, -1)
+				wmNames[nn] = t
+			end
+			t:SetText(pt.name .. "  " .. QL.Theme.Hex({ r, g, b }) .. QL.L("· walks this way") .. "|r")
+			t:SetScale(1 / zoom)
+			t:ClearAllPoints()
+			t:SetPoint("BOTTOM", wm, "TOPLEFT", first[1] * zoom, first[2] * zoom + 6)
+			t:Show()
+		end
+	end
+	QL.patrolsOnWorld = nl
+end
+
 local function drawWorldMap()
-	for _, p in ipairs(wmParts) do p.glow:Hide(); p.disc:Hide(); p.ring:Hide(); p.label:Hide() end
+	for _, p in ipairs(wmParts) do p.glow:Hide(); p.disc:Hide(); p.ring:Hide(); p.icon:Hide(); p.label:Hide() end
 	QL.worldAreaHits = {} -- { {x, y, rx, ry, area} } in the shown map's 0-1 coordinates
-	if not wm or #current == 0 then return end
+	if not wm then return end
+	if #current == 0 and #patrolList == 0 then
+		for _, l in ipairs(wmLines) do l:Hide() end
+		for _, t in ipairs(wmNames) do t:Hide() end
+		return
+	end
 	local mapID = WorldMapFrame and WorldMapFrame.GetMapID and WorldMapFrame:GetMapID()
 	local cw, ch = wm:GetWidth() or 0, wm:GetHeight() or 0
 	local mw = mapID and mapSize(mapID)
 	if not mapID or cw <= 0 or not mw then return end
 	local zoom = canvasScale()
+	pcall(drawPatrolsOnWorld, mapID, cw, ch, zoom)
 	local n = 0
 	local labelled = {}
 	for _, a in ipairs(current) do
@@ -396,7 +575,7 @@ local function drawWorldMap()
 			local r = math.max(10 / zoom, a.r / mw * cw)
 			local c = a.color
 			local px, py = x * cw, -y * ch
-			style(p, a, r * 2, wm, "TOPLEFT", px, py)
+			style(p, a, r * 2, wm, "TOPLEFT", px, py, 20 / zoom)
 			p.glow:Hide()
 			QL.worldAreaHits[#QL.worldAreaHits + 1] = { x = x, y = y, rx = r / cw, ry = r / ch, area = a }
 			-- one label per objective, on its biggest area
@@ -632,6 +811,7 @@ for _, m in ipairs({ "STATE_CHANGED", "ARROW_CHANGED" }) do
 end
 QL.On("INDEX_READY", function() QL.ClearAreaGeometry(); pcall(QL.RefreshQuestAreas) end)
 QL.On("SETTING_CHANGED", function(key)
-	if key == "questAreas" or key == "questAreasOthers" then othersAt = -999; pcall(QL.RefreshQuestAreas) end
+	if key == "areaIcons" then mmDirty = true end
+	if key == "questAreas" or key == "questAreasOthers" or key == "patrolPaths" then othersAt = -999; pcall(QL.RefreshQuestAreas) end
 	if key == "hideGameAreas" then pcall(QL.ApplyGameAreas) end
 end)

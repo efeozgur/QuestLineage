@@ -55,6 +55,7 @@ Plates.lua
 QuestAreas.lua
 Corpse.lua
 Nearby.lua
+MyQuests.lua
 Trainer.lua
 Gather.lua
 Gear.lua

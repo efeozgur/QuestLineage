@@ -2527,6 +2527,7 @@ function QL.OpenRecommendedZone(s)
 end
 
 function QL.RenderWindow(animate)
+	QL.windowRenders = (QL.windowRenders or 0) + 1 -- the half-second repaint skips when one came since
 	if not win or not win:IsShown() then return end
 	local page = QL.DB().page or "quests"
 	win.adventureTab:SetLabel(L("Adventure"))
@@ -2724,7 +2725,7 @@ local function createWindow()
 	f:SetClampedToScreen(true)
 	f:SetMovable(true)
 	f:EnableMouse(true)
-	T.Fill(f, C.bg)
+	f.fill = T.Fill(f, C.bg)
 	T.Border(f, C.line)
 	if UISpecialFrames then table.insert(UISpecialFrames, "QuestLineageFrame") end
 	addResizeGrips(f)
@@ -2739,6 +2740,8 @@ local function createWindow()
 	glowLine:SetPoint("BOTTOMLEFT"); glowLine:SetPoint("BOTTOMRIGHT")
 	glowLine:SetHeight(2)
 	T.Gradient(glowLine, "HORIZONTAL", C.accent, C.accent2)
+	-- registered before any button is made, so the buttons inside know they are in the game's frame
+	T.SkinPanel(f, "overlay", { glowLine })
 	header:EnableMouse(true)
 	header:RegisterForDrag("LeftButton")
 	header:SetScript("OnDragStart", function() f:StartMoving() end)
@@ -2780,6 +2783,47 @@ local function createWindow()
 	local close = T.CloseButton(f)
 	close:SetPoint("TOPRIGHT", -10, -10)
 	close:SetFrameLevel(header:GetFrameLevel() + 5)
+	-- The Blizzard theme (Theme.lua T.Skinned): the game's frame edge over the window (T.SkinPanel
+	-- "overlay": nothing inside moves), the name in the game's gold title plaque across the top edge
+	-- (in place of the logo and its mark), the game's own close button. Buttons inside turn into the
+	-- game's red buttons by themselves.
+	f.bzPlaqueHost = CreateFrame("Frame", nil, f)
+	f.bzPlaqueHost:SetAllPoints()
+	f.bzPlaqueHost:SetFrameLevel((f:GetFrameLevel() or 1) + 62)
+	if f.bzPlaqueHost.EnableMouse then f.bzPlaqueHost:EnableMouse(false) end
+	f.bzPlaque = T.Plaque(f.bzPlaqueHost)
+	f.bzPlaque:Place("TOP", f, "TOP", 0, 12)
+	f.bzTitle = T.Text(f.bzPlaqueHost, 13, T.SKIN_GOLD, "OVERLAY", true)
+	f.bzTitle:SetText("QuestLineage")
+	f.bzTitle:Hide()
+	local okClose, gameClose = pcall(CreateFrame, "Button", nil, f, "UIPanelCloseButton")
+	if okClose and gameClose then
+		gameClose:SetPoint("TOPRIGHT", -2, -2)
+		-- above the resize grips (addResizeGrips: 60 levels up, the top-right corner and the edges),
+		-- which otherwise took the clicks on part of the X
+		gameClose:SetFrameLevel((f:GetFrameLevel() or 1) + 66)
+		gameClose:SetScript("OnClick", function() f:Hide() end)
+		gameClose:Hide()
+		f.bzClose = gameClose
+	end
+	f.close = close
+	f.logo, f.logoMark = logo, mark
+	local function windowSkin()
+		local on = T.Skinned()
+		f.bzPlaque:SetShown(on)
+		f.bzTitle:SetShown(on)
+		if on then f.bzPlaque:Set(f.bzTitle, 110, 220) end
+		logo:SetShown(not on)
+		mark:SetShown(not on)
+		-- the line under the logo starts where the logo stood
+		f.headerSub:ClearAllPoints()
+		if on then f.headerSub:SetPoint("LEFT", header, "LEFT", 20, -1) else f.headerSub:SetPoint("LEFT", logo, "RIGHT", 12, -1) end
+		close:SetShown(not (on and f.bzClose))
+		if f.bzClose then f.bzClose:SetShown(on) end
+	end
+	f.windowSkin = windowSkin
+	windowSkin()
+	QL.On("THEME_CHANGED", function() pcall(windowSkin) end)
 	-- language switch: EN | TR (TR needs WoWTR; dimmed without it)
 	local function langButton(code, label)
 		local b = T.Button(header, 36, 24)
@@ -3446,7 +3490,9 @@ local pending
 local function schedule()
 	if not win or not win:IsShown() or pending then return end
 	pending = true
-	local run = function() pending = nil; QL.RenderWindow(false) end
+	local asked = QL.windowRenders or 0
+	-- a repaint since the change (a control that answered at once) already showed it
+	local run = function() pending = nil; if (QL.windowRenders or 0) > asked then return end; QL.RenderWindow(false) end
 	if C_Timer and C_Timer.After then C_Timer.After(0.5, run) else run() end
 end
 QL.On("STATE_CHANGED", schedule)

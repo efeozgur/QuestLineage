@@ -676,6 +676,11 @@ local function buildPreview()
 	f.inspector.frame:SetPoint("BOTTOMRIGHT", -1, 1)
 	-- the corner cross above the detail panel (it would hide under its hero)
 	f.close:SetFrameLevel((f.inspector.frame:GetFrameLevel() or 1) + 50)
+	-- the Blizzard theme: the game's frame edge, the kicker in the gold plaque, the game's close
+	-- button, all above the detail panel's hero (3D models climb high)
+	f.stripe = stripe
+	T.SkinWindow(f, { hide = { stripe }, close = f.close, titleFs = f.kicker, glow = C.accent,
+		level = (f.inspector.frame:GetFrameLevel() or 1) - (f:GetFrameLevel() or 1) + 48 })
 	f:Hide()
 	if UISpecialFrames then table.insert(UISpecialFrames, "QuestLineageQuestPreview") end
 	if T.RewriteOnFirstShow then T.RewriteOnFirstShow(f) end
@@ -691,6 +696,7 @@ local function drawPreview()
 	local ids = f.ids or {}
 	local o = f.opts or {}
 	f.kicker:SetText(o.kicker or (#ids == 1 and L("A NEW QUEST NEARBY") or L("NEW QUESTS NEARBY")))
+	T.RefreshWindowSkin(f)
 	f.heading:SetText(o.heading or (#ids == 1 and L("While you are passing by") or L("%d quests around you"):format(#ids)))
 	f.note:SetText(o.note or L("Not taken yet, at your level. Pick one to see what it asks, where it starts and what it gives."))
 	f.plan:SetLabel(L("Plan them in My adventure"))

@@ -2,14 +2,36 @@
 
 ## 0.2.4 (2026-12-01)
 
-### Fixed
-- **Quest card: the game's quest window showed beside it.** The game's window no longer opens at
-  all while the card stands in for it (it showed beside the card, WoWTR's parts on it). Should the
-  card not show for a quest, the game's window opens instead. `/ql kart` reports the state.
-- **Quest card: hand-in and progress texts in Turkish.** They came in English although WoWTR has
-  them; now WoWTR's text is used, with your name, race, class and $G forms filled in.
-
 ### New
+- **Blizzard theme.** A new theme (Appearance > Theme) in the game's own look, kept in
+  QuestLineage's font (the game's fonts lack Turkish letters on this client): black grounds, the
+  game's gold and white text, and the game's own frames on every QuestLineage window (the current
+  quest window and its tabs, the main window and what it opens, zone progress, the quest card, the
+  settings, What's new, the flight card, the Where? bar, notification cards and tooltips): a gold
+  title plaque on each window, the game's close buttons, red buttons, the quest log's +/- buttons,
+  check boxes, radio buttons, sliders and edit boxes. Another theme gives the usual look back at
+  once. "Borders on the quest windows" (Appearance > Window size, off by default) adds their edges.
+- **All my quests.** A fourth tab beside the current quest window (and `/ql quests`) opens every
+  quest in your log in a window of its own, grouped as the game's quest log groups them (your zone
+  first, quests ready to hand in first): level, how far each is, the distance, a search box, how
+  many are ready and how much quest XP they hold, where finishing them all leaves you (an
+  estimate), and the picked quest's details on the right. A right-click opens it in the main window.
+- **A simple look for the quest list.** "Quest list look" on the Quest window page: Simple drops
+  the cards, bars and where-to lines and writes each quest as the game's tracker does: "[12] Title"
+  and "- Boar Ribs: 3/5" lines. Clicks, filters, routes and item buttons work as before.
+- **Icons for what an objective asks.** The current quest's areas on the minimap and the world
+  map carry an icon in the middle: swords to slay, a bag to collect, a hand to use, a bubble to talk
+  (setting on the Maps page). Nameplate badges show the same instead of the quest mark, and a
+  creature that drops what you collect shows that item's own picture (the Nameplates page can
+  show the bag instead, or the old mark).
+- **Where a wandering quest NPC walks.** When the current quest's giver, the one to hand it in to or
+  a creature it asks for walks a route (the quest database's patrol), the route shows dashed on the
+  minimap and the world map, with its name where it starts, and the arrow leads to the nearest part
+  of it. Setting on the Maps page; `/ql devriye` tells what the database knows of the target's patrol.
+- **The game's own icons on the Where? bar.** Hammer and anvil for repair, the Hearthstone for the
+  inn, your faction's mount for flights, your class's emblem, each profession's own icon in the
+  "..." panel, the same on the world map's marks. "The game's own icons" on the Where? page turns
+  them off. In the Blizzard theme the bar and its panel sit in the game's frame.
 - **Dungeon loot.** A "Loot" tab under Dungeons lists every dungeon with how many upgrades for you it
   drops; open one for the gear every boss drops (weapons and
   armour only, none above your level), in the game's boss order, then the dungeon's other creatures: each item with its slot, item level and required level,
@@ -21,17 +43,24 @@
   it replaces, who drops it and which other dungeons drop it too.
   Settings (Dungeons page, Loot): gear above your level, lowest quality, only upgrades, the dungeon's
   other creatures, remembering what you loot.
-- **Quest items in the quest list.** A quest in the current window's list that has an item to use
-  shows it beside its name, as the quest tools panel does: click to use it. Placed out of combat
-  (the game allows no more); in a fight they stay where they were.
 - **A window while you fly.** On a taxi a large window opens and the game's interface fades out
   (it comes back when you land, a fight starts or the window closes; also a button for it). Three
   pages: where you land (the zone on its map, the quests to hand in and to take there; click one for
   its giver in 3D, objective and story, and "Point the way on landing"), this session (quests, XP,
   XP per hour, about when your next level comes: an estimate) and tips about QuestLineage. The time
   left is in its header. Settings: Route page, "In flight". `/ql ucus` shows it without flying.
-- **What's new.** After an update, four short pages on what changed (dungeon quests, your own route
-  through a dungeon, your place inside), each with a "Try it" button. Once per version; again with
+- **Quest items in the quest list.** A quest in the current window's list that has an item to use
+  shows it beside its name, as the quest tools panel does: click to use it. Placed out of combat
+  (the game allows no more); in a fight they stay where they were.
+- **Current quest window opacity.** A slider under Appearance > Window size (0-100 %; at 0 only
+  the text is left).
+- **Ask before showing the way.** With "Ask before showing the way to a quest I accept" (Quest
+  window page), a quest you accept asks first: Show the way, or leave the arrow and the route.
+- **Fold the quest tools panel.** A "–" button in its header folds it down to the header, which
+  still says how many items and creatures it holds; "+" opens it again. Its key bindings keep working.
+  Also a setting on the Quest window page.
+- **What's new.** After an update, a few short pages on what changed, each with a "Try it"
+  button. Once per version; again with
   `/ql news`, the General settings or the "NEW" badge in the header. New features also carry a small
   "NEW" dot on their own buttons until you click them.
 - **"Where?" bar: arrival.** Reaching the place you picked on the bar (flight master, repair, inn...)
@@ -110,6 +139,31 @@
   the Horde's, the Alliance's or all of them.
 - **A Dungeons side tab** on the current quest window, under Route planner and Zone progress: it
   opens the Dungeons page, on the current quest's dungeon when it is a dungeon quest.
+
+### Changed
+- **New installs start from the author's own settings:** the Blizzard theme, the simple quest list,
+  a see-through current quest window (20 %) without borders, the classic arrow, the route line with
+  arrows, smaller route plans around you (5 quests within 500 yd, up to 2 levels above you), "ask
+  before showing the way", only the current quest's areas on the maps, the Where? bar standing
+  upright, no flight card. Existing settings are kept as they are.
+- **The quest tools panel is off by default.** Turn it on with "Quest tools panel" on the Quest
+  window page (it was turned off once for everyone; quest items still sit beside their quests in the
+  current window's list).
+- **Nameplates show the item a creature drops** instead of the bag (also for existing settings that
+  still had the first default).
+
+### Fixed
+- **My adventure: the plan buttons answered late.** "Not taken yet", "Grey quests", the filters and
+  the steppers waited half a second before anything changed; now they light at once and the plan
+  follows on the next frame, and the region cards are only worked out again for the level band.
+- **Quests taken before QuestLineage were missing.** The game lists only the quests under open
+  headers of its quest log; a zone folded there hid its quests from every list. QuestLineage now
+  opens folded headers while it reads the log and folds them back at once.
+- **Quest card: the game's quest window showed beside it.** The game's window no longer opens at
+  all while the card stands in for it (it showed beside the card, WoWTR's parts on it). Should the
+  card not show for a quest, the game's window opens instead. `/ql kart` reports the state.
+- **Quest card: hand-in and progress texts in Turkish.** They came in English although WoWTR has
+  them; now WoWTR's text is used, with your name, race, class and $G forms filled in.
 
 ## 0.2.3 (2026-11-30)
 

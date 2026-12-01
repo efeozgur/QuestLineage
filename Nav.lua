@@ -51,11 +51,91 @@ local function addSpawns(points, kind, id)
 	end
 end
 
+-- An NPC's patrol from the database (QuestieDB's "waypoints", read through its public API like every
+-- other field): per zone either one path { {x, y}, ... } or several { { {x, y}, ... }, ... }, 0-100;
+-- both shapes are taken. -> { {map, points = { {x, y} 0-1 }} }, paths of two points or more; cached.
+local patrols = {}
+function QL.NpcPatrol(npc)
+	npc = tonumber(npc)
+	if not npc then return {} end
+	if patrols[npc] then return patrols[npc] end
+	local out = {}
+	local wp = QL.N(npc, "waypoints")
+	if type(wp) == "table" then
+		for area, list in pairs(wp) do
+			local map = QL.AreaUiMap(area)
+			if map and type(list) == "table" then
+				local paths = (type(list[1]) == "table" and type(list[1][1]) == "table") and list or { list }
+				for _, path in ipairs(paths) do
+					local pts = {}
+					for _, p in ipairs(type(path) == "table" and path or {}) do
+						if type(p) == "table" and type(p[1]) == "number" and type(p[2]) == "number" and p[1] >= 0 and p[2] >= 0 then
+							pts[#pts + 1] = { x = p[1] / 100, y = p[2] / 100 }
+						end
+					end
+					if #pts >= 2 then out[#out + 1] = { map = map, points = pts } end
+				end
+			end
+		end
+	end
+	patrols[npc] = out
+	return out
+end
+QL.ClearPatrols = function() patrols = {} end
+-- asked before the database was ready, a patrol would stay empty: ask again once it is
+if QL.On then QL.On("INDEX_READY", function() patrols = {} end) end
+
+-- A wanderer (an NPC with at most two spawn points and a patrol): the points along its way join its
+-- spawn points (at most 24 per path), so the arrow leads to the nearest part of its route, where
+-- it can be met, and not only to where the database saw it first.
+local function addPatrol(points, npc)
+	local n = 0
+	local spawns = QL.N(npc, "spawns")
+	if type(spawns) == "table" then
+		for _, list in pairs(spawns) do if type(list) == "table" then n = n + #list end end
+	end
+	if n > 2 then return end
+	for _, path in ipairs(QL.NpcPatrol(npc)) do
+		local step = math.max(1, math.ceil(#path.points / 24))
+		for i = 1, #path.points, step do
+			if #points >= MAX_POINTS then return end
+			local p = path.points[i]
+			points[#points + 1] = { map = path.map, x = p.x, y = p.y, patrol = true }
+		end
+	end
+end
+
+-- /ql devriye [npc]: what the database holds for an NPC's patrol (the target's when no id)
+function QL.PatrolDebug(rest)
+	local chat = QL.Chat or print
+	local npc = tonumber(rest)
+	if not npc and UnitGUID then
+		local ok, guid = pcall(UnitGUID, "target")
+		local kind, id = nil, nil
+		if ok and type(guid) == "string" then
+			local parts = { strsplit and strsplit("-", guid) }
+			kind, id = parts[1], parts[6]
+		end
+		if kind == "Creature" then npc = tonumber(id) end
+	end
+	if not npc then chat("QuestLineage: /ql devriye <npc id>, or target the creature"); return end
+	local wp = QL.N(npc, "waypoints")
+	chat(("QuestLineage: %s (%d) · waypoints: %s"):format(tostring(QL.N(npc, "name")), npc, type(wp)))
+	if type(wp) == "table" then
+		for area, list in pairs(wp) do
+			local nested = type(list) == "table" and type(list[1]) == "table" and type(list[1][1]) == "table"
+			chat(("  zone %s -> map %s · %s · %d entries"):format(tostring(area), tostring(QL.AreaUiMap(area)), nested and "several paths" or "one path", type(list) == "table" and #list or 0))
+		end
+	end
+	for i, path in ipairs(QL.NpcPatrol(npc)) do chat(("  path %d: map %d, %d points"):format(i, path.map, #path.points)) end
+end
+
 -- Where an NPC or object stands, or (an item) where it drops: { {map, x, y}, ... }
 function QL.SpawnPoints(kind, id)
 	local points = {}
 	if kind == "npc" or kind == "object" then
 		addSpawns(points, kind, id)
+		if kind == "npc" then addPatrol(points, id) end
 	elseif kind == "item" then
 		for n, npc in ipairs(QL.Ids(QL.I(id, "npcDrops"))) do
 			if n > 5 then break end
@@ -76,6 +156,7 @@ local function personPoints(field, id)
 	local name
 	for _, npc in ipairs(QL.Ids(by[1])) do
 		addSpawns(points, "npc", npc)
+		addPatrol(points, npc) -- a wandering giver or ender: met along its way
 		name = name or QL.N(npc, "name")
 	end
 	for _, obj in ipairs(QL.Ids(by[2])) do
@@ -96,6 +177,7 @@ local function objectivePoints(id)
 			local before = #points
 			if t.kind == "npc" then
 				addSpawns(points, "npc", t.id)
+				addPatrol(points, t.id)
 			elseif t.kind == "object" then
 				addSpawns(points, "object", t.id)
 			elseif t.kind == "item" then
