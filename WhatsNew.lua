@@ -18,15 +18,8 @@ local L = QL.L
 local MEDIA = "Interface\\AddOns\\QuestLineage\\Media\\"
 
 QL.WHATS_NEW = {
-	version = "0.2.4",
+	version = "0.2.5",
 	slides = {
-		{ tag = "new", title = "Dungeon quests, maps and loot", icon = "nav_dungeons",
-			points = {
-				"Every dungeon with its quests split into Inside, Outside and a Plan in the right order.",
-				"Its map, your own route through it with its bosses, and your place inside.",
-				"A Loot tab: what every boss drops, upgrades for you marked.",
-			},
-			try = function() if QL.OpenDungeons then QL.OpenDungeons() end end },
 		{ tag = "new", title = "The game's own look", icon = "nav_class",
 			points = {
 				"A Blizzard theme: the game's frames, gold title plaques, red buttons and check boxes on every QuestLineage window.",
@@ -41,28 +34,20 @@ QL.WHATS_NEW = {
 				"A wandering quest NPC: its route shows on the maps, and the arrow meets it on the way.",
 			},
 			try = function() if QL.ShowMyQuests then QL.ShowMyQuests() end end },
-		{ tag = "better", title = "Also new", icon = "svc_armor",
+		{ tag = "better", title = "Also new", icon = "svc_more",
 			points = {
-				"A window to read while you fly: where you land, your session, tips.",
-				"A new gear window, right beside the character window (C).",
-				"Quest items beside their quests in the list; the quest window down to 0 % opacity.",
+				"The quest window down to 0 % opacity, its borders only if you want them.",
+				"Asked first before the arrow turns to a quest you accept.",
+				"The quest tools panel folds away, and is off until you turn it on.",
 			},
-			try = function() if QL.ShowGearWindow then QL.ShowGearWindow() end end },
+			try = function() if QL.OpenOptions then QL.OpenOptions("tracking") end end },
 	},
 }
 
 -- "NEW" dots on the features themselves (QL.NewDot): a key per spot, shown for this version only
 QL.NEW_SPOTS = {
-	dungeonsRail = { version = "0.2.4", tip = "Dungeon quests, maps and your own route" },
-	dungeonsTab = { version = "0.2.4", tip = "Dungeon quests, maps and your own route" },
-	dungeonEdit = { version = "0.2.4", tip = "Click on the map to put points down: draw your own route" },
-	dungeonPlay = { version = "0.2.4", tip = "Finds your place inside and moves your route on" },
-	optionsDungeons = { version = "0.2.4", tip = "Dungeon maps, your place inside, your routes" },
-	optionsGear = { version = "0.2.4", tip = "The gear window beside the character window, its look" },
-	lootRail = { version = "0.2.4", tip = "What every boss drops, upgrades for you marked" },
-	optionsFlightCard = { version = "0.2.4", tip = "A card to read while you fly: where you land, your session, tips" },
-	myQuestsTab = { version = "0.2.4", tip = "Every quest in your log in a window of its own" },
-	optionsAppearance = { version = "0.2.4", tip = "The Blizzard theme: the game's own frames" },
+	myQuestsTab = { version = "0.2.5", tip = "Every quest in your log in a window of its own" },
+	optionsAppearance = { version = "0.2.5", tip = "The Blizzard theme: the game's own frames" },
 }
 
 local TAGS = { new = "NEW", better = "BETTER", fix = "FIX" }

@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.4 (2026-12-01)
+## 0.2.5 (2026-12-01)
 
 ### New
 - **Blizzard theme.** A new theme (Appearance > Theme) in the game's own look, kept in
@@ -32,6 +32,44 @@
   inn, your faction's mount for flights, your class's emblem, each profession's own icon in the
   "..." panel, the same on the world map's marks. "The game's own icons" on the Where? page turns
   them off. In the Blizzard theme the bar and its panel sit in the game's frame.
+- **Current quest window opacity.** A slider under Appearance > Window size (0-100 %; at 0 only
+  the text is left).
+- **Ask before showing the way.** With "Ask before showing the way to a quest I accept" (Quest
+  window page), a quest you accept asks first: Show the way, or leave the arrow and the route.
+- **Fold the quest tools panel.** A "–" button in its header folds it down to the header, which
+  still says how many items and creatures it holds; "+" opens it again. Its key bindings keep working.
+  Also a setting on the Quest window page.
+
+### Changed
+- **New installs start from the author's own settings:** the Blizzard theme, the simple quest list,
+  a see-through current quest window (20 %) without borders, the classic arrow, the route line with
+  arrows, smaller route plans around you (5 quests within 500 yd, up to 2 levels above you), "ask
+  before showing the way", only the current quest's areas on the maps, the Where? bar standing
+  upright, no flight card. Existing settings are kept as they are.
+- **The quest tools panel is off by default.** Turn it on with "Quest tools panel" on the Quest
+  window page (it was turned off once for everyone; quest items still sit beside their quests in the
+  current window's list).
+- **Nameplates show the item a creature drops** instead of the bag (also for existing settings that
+  still had the first default).
+
+### Fixed
+- **My adventure: the plan buttons answered late.** "Not taken yet", "Grey quests", the filters and
+  the steppers waited half a second before anything changed; now they light at once and the plan
+  follows on the next frame, and the region cards are only worked out again for the level band.
+- **Quests taken before QuestLineage were missing.** The game lists only the quests under open
+  headers of its quest log; a zone folded there hid its quests from every list. QuestLineage now
+  opens folded headers while it reads the log and folds them back at once.
+
+## 0.2.4 (2026-12-01)
+
+### Fixed
+- **Quest card: the game's quest window showed beside it.** The game's window no longer opens at
+  all while the card stands in for it (it showed beside the card, WoWTR's parts on it). Should the
+  card not show for a quest, the game's window opens instead. `/ql kart` reports the state.
+- **Quest card: hand-in and progress texts in Turkish.** They came in English although WoWTR has
+  them; now WoWTR's text is used, with your name, race, class and $G forms filled in.
+
+### New
 - **Dungeon loot.** A "Loot" tab under Dungeons lists every dungeon with how many upgrades for you it
   drops; open one for the gear every boss drops (weapons and
   armour only, none above your level), in the game's boss order, then the dungeon's other creatures: each item with its slot, item level and required level,
@@ -43,24 +81,17 @@
   it replaces, who drops it and which other dungeons drop it too.
   Settings (Dungeons page, Loot): gear above your level, lowest quality, only upgrades, the dungeon's
   other creatures, remembering what you loot.
+- **Quest items in the quest list.** A quest in the current window's list that has an item to use
+  shows it beside its name, as the quest tools panel does: click to use it. Placed out of combat
+  (the game allows no more); in a fight they stay where they were.
 - **A window while you fly.** On a taxi a large window opens and the game's interface fades out
   (it comes back when you land, a fight starts or the window closes; also a button for it). Three
   pages: where you land (the zone on its map, the quests to hand in and to take there; click one for
   its giver in 3D, objective and story, and "Point the way on landing"), this session (quests, XP,
   XP per hour, about when your next level comes: an estimate) and tips about QuestLineage. The time
   left is in its header. Settings: Route page, "In flight". `/ql ucus` shows it without flying.
-- **Quest items in the quest list.** A quest in the current window's list that has an item to use
-  shows it beside its name, as the quest tools panel does: click to use it. Placed out of combat
-  (the game allows no more); in a fight they stay where they were.
-- **Current quest window opacity.** A slider under Appearance > Window size (0-100 %; at 0 only
-  the text is left).
-- **Ask before showing the way.** With "Ask before showing the way to a quest I accept" (Quest
-  window page), a quest you accept asks first: Show the way, or leave the arrow and the route.
-- **Fold the quest tools panel.** A "–" button in its header folds it down to the header, which
-  still says how many items and creatures it holds; "+" opens it again. Its key bindings keep working.
-  Also a setting on the Quest window page.
-- **What's new.** After an update, a few short pages on what changed, each with a "Try it"
-  button. Once per version; again with
+- **What's new.** After an update, four short pages on what changed (dungeon quests, your own route
+  through a dungeon, your place inside), each with a "Try it" button. Once per version; again with
   `/ql news`, the General settings or the "NEW" badge in the header. New features also carry a small
   "NEW" dot on their own buttons until you click them.
 - **"Where?" bar: arrival.** Reaching the place you picked on the bar (flight master, repair, inn...)
@@ -139,31 +170,6 @@
   the Horde's, the Alliance's or all of them.
 - **A Dungeons side tab** on the current quest window, under Route planner and Zone progress: it
   opens the Dungeons page, on the current quest's dungeon when it is a dungeon quest.
-
-### Changed
-- **New installs start from the author's own settings:** the Blizzard theme, the simple quest list,
-  a see-through current quest window (20 %) without borders, the classic arrow, the route line with
-  arrows, smaller route plans around you (5 quests within 500 yd, up to 2 levels above you), "ask
-  before showing the way", only the current quest's areas on the maps, the Where? bar standing
-  upright, no flight card. Existing settings are kept as they are.
-- **The quest tools panel is off by default.** Turn it on with "Quest tools panel" on the Quest
-  window page (it was turned off once for everyone; quest items still sit beside their quests in the
-  current window's list).
-- **Nameplates show the item a creature drops** instead of the bag (also for existing settings that
-  still had the first default).
-
-### Fixed
-- **My adventure: the plan buttons answered late.** "Not taken yet", "Grey quests", the filters and
-  the steppers waited half a second before anything changed; now they light at once and the plan
-  follows on the next frame, and the region cards are only worked out again for the level band.
-- **Quests taken before QuestLineage were missing.** The game lists only the quests under open
-  headers of its quest log; a zone folded there hid its quests from every list. QuestLineage now
-  opens folded headers while it reads the log and folds them back at once.
-- **Quest card: the game's quest window showed beside it.** The game's window no longer opens at
-  all while the card stands in for it (it showed beside the card, WoWTR's parts on it). Should the
-  card not show for a quest, the game's window opens instead. `/ql kart` reports the state.
-- **Quest card: hand-in and progress texts in Turkish.** They came in English although WoWTR has
-  them; now WoWTR's text is used, with your name, race, class and $G forms filled in.
 
 ## 0.2.3 (2026-11-30)
 

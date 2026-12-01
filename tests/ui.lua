@@ -4394,7 +4394,7 @@ do
 	Check(w and w.shown, "the window shows")
 	Eq(QL.whatsNewShown.index, 1, "on the first page")
 	Eq(w.title.text, "QuestLineage has been updated", "its heading")
-	Eq(w.slideTitle.text, "Dungeon quests, maps and loot", "the first page's title: dungeons first")
+	Eq(w.slideTitle.text, "The game's own look", "the first page's title: the release's headline")
 	Check(n <= 4, "four pages at most")
 	for _, sl in ipairs(QL.WHATS_NEW.slides) do Check(#sl.points >= 2 and #sl.points <= 3, "two or three short points: " .. sl.title) end
 	Check(w.points[1].text.text ~= "", "with its points")
@@ -4410,16 +4410,16 @@ do
 	w.scripts.OnMouseWheel(w, -1)
 	Eq(QL.whatsNewShown.index, 2, "the wheel down: next")
 	QL.WhatsNewGo(n)
-	Eq(QL.whatsNewShown.index, n, "the last page (gear and the rest)")
+	Eq(QL.whatsNewShown.index, n, "the last page (the rest)")
 	-- "Try it" opens the feature, the window steps aside, seen
-	local realGear, opened = QL.ShowGearWindow, false
-	QL.ShowGearWindow = function() opened = true end
+	local realOptions, opened = QL.OpenOptions, nil
+	QL.OpenOptions = function(page) opened = page end
 	Eq(w.try.shown, true, "this page can be tried")
 	w.try.scripts.OnClick(w.try)
-	Check(opened, "Try it opens the gear window")
+	Eq(opened, "tracking", "Try it opens the quest window's settings")
 	Eq(w.shown, false, "the pages step aside")
 	Eq(QuestLineageDB.whatsNewSeen, QL.WHATS_NEW.version, "seen")
-	QL.ShowGearWindow = realGear
+	QL.OpenOptions = realOptions
 	-- /ql news opens them again on the same page
 	QL.Command("news")
 	Eq(w.shown, true, "/ql news opens them")
@@ -4465,29 +4465,31 @@ do
 	local before = #QL.errors
 	QuestLineageDB.tourDone, QuestLineageDB.newSeen, QuestLineageDB.newDotsOff = true, nil, nil
 	QL.NewDotRefresh()
-	local mw = QuestLineageFrame
-	local rail = mw.dungeonsTab
-	Check(rail.newDot, "the Dungeons rail button has a dot")
-	Eq(rail.newDot.shown, true, "shown after an update")
-	local side = QuestLineageDungeonsButton
-	Check(side and side.newDot, "the Dungeons side tab has one too")
-	rail.newDot.scripts.OnEnter(rail.newDot)
-	rail.newDot.scripts.OnLeave(rail.newDot)
-	rail.scripts.OnClick(rail)
-	Eq(rail.newDot.shown, false, "a click: seen, the dot goes")
-	Eq(QuestLineageDB.newSeen.dungeonsRail, true, "kept")
-	Eq(side.newDot.shown, true, "the other spots keep theirs")
-	-- the settings menu: Dungeons, Gear and Route (the flight card)
+	-- this version's spot: the All my quests side tab; the last version's spots are gone
+	local tab = QuestLineageMyQuestsButton
+	Check(tab and tab.newDot, "the All my quests tab has a dot")
+	Eq(tab.newDot.shown, true, "shown after an update")
+	local rail = QuestLineageFrame.dungeonsTab
+	Check(not (rail.newDot and rail.newDot.shown), "the last version's dots are gone (Dungeons rail)")
+	tab.newDot.scripts.OnEnter(tab.newDot)
+	tab.newDot.scripts.OnLeave(tab.newDot)
+	tab.scripts.OnClick(tab)
+	Eq(tab.newDot.shown, false, "a click: seen, the dot goes")
+	Eq(QuestLineageDB.newSeen.myQuestsTab, true, "kept")
+	if QuestLineageMyQuests then QuestLineageMyQuests:Hide() end
+	local side = tab
+	-- the settings menu: Appearance (the Blizzard theme)
 	QL.OpenOptions("general")
 	local found = 0
 	for i = 1, 30 do
 		local b = _G["QuestLineageOptionsPage" .. i]
 		if b and b.newDot then found = found + 1 end
 	end
-	Eq(found, 4, "four settings pages marked new (Appearance too)")
+	Eq(found, 1, "the settings page with this version's new setting is marked new (Appearance)")
 	-- a new player: none at all (the tour explains instead)
-	QuestLineageDB.tourDone, QuestLineageDB.whatsNewSeen = nil, nil
+	QuestLineageDB.tourDone, QuestLineageDB.whatsNewSeen, QuestLineageDB.newSeen = nil, nil, nil
 	QL.CheckWhatsNew()
+	QL.NewDotRefresh()
 	Eq(side.newDot.shown, false, "a new player sees no dots")
 	QuestLineageDB.tourDone, QuestLineageDB.newDotsOff = true, nil
 	QL.NewDotRefresh()
