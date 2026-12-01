@@ -143,12 +143,23 @@ local function indexItem(index, itemId)
 		if not list then list = {}; index.rewards[q] = list end
 		list[#list + 1] = itemId
 	end
-	-- index.drops = { {item, npcDrops}, ... }: items creatures drop, matched to a dungeon's bosses
-	-- later (QL.DungeonLoot, DungeonRoute.lua); the creatures pass runs after the items
+	-- index.dropsByNpc[npc] = { items }: what each creature drops (QuestieDB's npcDrops), built here in
+	-- the sliced index pass at login, so a dungeon's loot (QL.DungeonLoot, DungeonRoute.lua) only looks
+	-- up its own creatures and the Loot tab has nothing heavy to do when it opens
 	local drops = QL.I(itemId, "npcDrops")
 	if type(drops) == "table" and next(drops) ~= nil then
-		index.drops = index.drops or {}
-		index.drops[#index.drops + 1] = { itemId, drops }
+		local map = index.dropsByNpc
+		if not map then map = {}; index.dropsByNpc = map end
+		local npcs = QL.Ids(drops)
+		-- index.dropCount[item] = how many creatures drop it: a world drop has dozens (QL.IsWorldDrop)
+		index.dropCount = index.dropCount or {}
+		index.dropCount[itemId] = #npcs
+		for _, npc in ipairs(npcs) do
+			local list = map[npc]
+			if not list then list = {}; map[npc] = list end
+			list[#list + 1] = itemId
+		end
+		index.dropItems = (index.dropItems or 0) + 1
 	end
 end
 

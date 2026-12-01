@@ -24,7 +24,7 @@ QL.WHATS_NEW = {
 			points = {
 				"Every dungeon, raid and battleground, the ones for your level first.",
 				"Quests split into Inside, Outside and a Plan in the right order: pick up, do, hand in.",
-				"A Loot tab: what every boss drops, upgrades for you marked.",
+				"A Loot tab: the gear every boss drops, dungeons with upgrades for you marked.",
 			},
 			try = function() if QL.OpenDungeons then QL.OpenDungeons() end end },
 		{ tag = "new", title = "Your own route through a dungeon", icon = "nav_zones",
@@ -63,7 +63,7 @@ QL.NEW_SPOTS = {
 	dungeonPlay = { version = "0.2.4", tip = "Finds your place inside and moves your route on" },
 	optionsDungeons = { version = "0.2.4", tip = "Dungeon maps, your place inside, your routes" },
 	optionsGear = { version = "0.2.4", tip = "The gear window beside the character window, its look" },
-	dungeonLoot = { version = "0.2.4", tip = "What every boss drops, upgrades for you marked" },
+	lootRail = { version = "0.2.4", tip = "What every boss drops, upgrades for you marked" },
 }
 
 local TAGS = { new = "NEW", better = "BETTER", fix = "FIX" }

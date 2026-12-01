@@ -10,7 +10,8 @@
   them; now WoWTR's text is used, with your name, race, class and $G forms filled in.
 
 ### New
-- **Dungeon loot.** A "Loot" switch over a dungeon lists the gear every boss drops (weapons and
+- **Dungeon loot.** A "Loot" tab under Dungeons lists every dungeon with how many upgrades for you it
+  drops; open one for the gear every boss drops (weapons and
   armour only, none above your level), in the game's boss order, then the dungeon's other creatures: each item with its slot, item level and required level,
   the game's tooltip with a comparison, and a ▲ when it beats what you wear. From the database and
   from what you loot inside yourself (remembered, so the list fills in over time). No drop rates: no
@@ -18,6 +19,8 @@
   `/ql dungeon loot` shows what the list is made of. The right-hand pane lists what in the dungeon is
   an upgrade for you, the quests that need the picked boss, and the item you click: its stats, what
   it replaces, who drops it and which other dungeons drop it too.
+  Settings (Dungeons page, Loot): gear above your level, lowest quality, only upgrades, the dungeon's
+  other creatures, remembering what you loot.
 - **What's new.** After an update, four short pages on what changed (dungeon quests, your own route
   through a dungeon, your place inside), each with a "Try it" button. Once per version; again with
   `/ql news`, the General settings or the "NEW" badge in the header. New features also carry a small

@@ -151,6 +151,21 @@ function QL.ItemFacts(item)
 	return f
 end
 
+-- An item's stats (GetItemStats' table, ITEM_MOD_*_SHORT keys), read once per item id: they never change,
+-- and the client makes a new table on every call (the Loot tab asks for every item of every dungeon).
+-- An item the client has not cached yet gives nothing and is asked again next time.
+local statsCache = {}
+function QL.ItemStats(item)
+	if type(item) ~= "number" then return nil end
+	local st = statsCache[item]
+	if st ~= nil then return st end
+	local getStats = rawget(_G, "GetItemStats")
+	if type(getStats) ~= "function" then return nil end
+	local ok, res = pcall(getStats, ("item:%d"):format(item))
+	if ok and type(res) == "table" then statsCache[item] = res; return res end
+	return nil
+end
+
 -- Gear: an item you can wear in a slot (a weapon or armour, rings, necks, trinkets, cloaks), not bags,
 -- ammo, shirts or tabards. Unknown items (not cached yet) are not gear until the client knows them.
 local NOT_GEAR = { INVTYPE_BAG = true, INVTYPE_QUIVER = true, INVTYPE_AMMO = true, INVTYPE_NON_EQUIP = true,
@@ -319,13 +334,7 @@ function QL.QuestGearUpgrades(id, ctx)
 	local items = {}
 	for _, item in ipairs(QL.RewardItems and QL.RewardItems(id) or {}) do
 		-- the reward's main stats, for the class check (the client knows them once the item is cached)
-		local stats
-		local getStats = rawget(_G, "GetItemStats")
-		if type(getStats) == "function" then
-			local ok, st = pcall(getStats, ("item:%d"):format(item))
-			if ok and type(st) == "table" then stats = st end
-		end
-		items[#items + 1] = { item = item, facts = QL.ItemFacts(item), stats = stats }
+		items[#items + 1] = { item = item, facts = QL.ItemFacts(item), stats = QL.ItemStats(item) }
 	end
 	local out = #items > 0 and QL.GearUpgradesFor(items, QL.EquippedGear(), classFile(), level) or {}
 	upgradeCache[key] = out

@@ -214,16 +214,46 @@ end
 -- knows one (for its face).
 --   QL.DungeonEncounters(area) -> { {id, ids, name, npc}, ... }
 local encounterCache = {}
+-- A boss's name as a key: the game's boss list and the database's creatures do not always write a
+-- name alike ("Rhahk'Zor" / "Rhahk'zor", "The Unforgiven" / "Unforgiven", punctuation), so names are
+-- compared lower case, without "the ", punctuation and extra spaces.
+function QL.BossKey(name)
+	if type(name) ~= "string" then return nil end
+	local k = name:lower():gsub("^the%s+", ""):gsub("[%p]", ""):gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+	return k ~= "" and k or nil
+end
+
+-- A boss's level: the highest level of the dungeon's creatures with its name (QuestieDB), else the
+-- dungeon's top level as an estimate. -> level, approximate (true when it is the dungeon's)
+function QL.BossLevel(area, entry)
+	if not entry then return nil end
+	local want = QL.BossKey(entry.name)
+	local best
+	local function take(npc)
+		local lv = tonumber(QL.N(npc, "maxLevel")) or tonumber(QL.N(npc, "minLevel"))
+		if lv and lv > 0 and (not best or lv > best) then best = lv end
+	end
+	if entry.npc then take(entry.npc) end
+	for _, npc in ipairs(QL.index and QL.index.dungeonNpcs and QL.index.dungeonNpcs[area] or {}) do
+		if want and QL.BossKey(QL.N(npc, "name")) == want then take(npc) end
+	end
+	if best then return best, false end
+	for _, d in ipairs(QL.DungeonOverview and QL.DungeonOverview(QL.Context()) or {}) do
+		if d.area == area and d.maxLevel then return d.maxLevel, true end
+	end
+	return nil
+end
+
 function QL.DungeonEncounters(area)
 	if encounterCache[area] then return encounterCache[area] end
 	local d = QL.FDRDungeon and QL.FDRDungeon(area)
 	local list = d and QL.FDR and QL.FDR.Encounters and QL.FDR.Encounters[d.instanceID]
 	local byName = {}
-	for _, c in ipairs(QL.DungeonCreatures(area)) do byName[c.name:lower()] = c.npc end
+	for _, c in ipairs(QL.DungeonCreatures(area)) do byName[QL.BossKey(c.name) or ""] = c.npc end
 	local out = {}
 	for _, e in ipairs(type(list) == "table" and list or {}) do
 		if type(e.ids) == "table" and e.ids[1] and type(e.name) == "string" then
-			out[#out + 1] = { id = e.ids[1], ids = e.ids, name = e.name, npc = byName[e.name:lower()] }
+			out[#out + 1] = { id = e.ids[1], ids = e.ids, name = e.name, npc = byName[QL.BossKey(e.name) or ""] }
 		end
 	end
 	if QL.index then encounterCache[area] = out end
@@ -231,7 +261,7 @@ function QL.DungeonEncounters(area)
 end
 
 -- Loot ------------------------------------------------------------------------------------------------
--- What a dungeon's creatures drop: QuestieDB's npcDrops (index.drops, Data.lua) and what the player
+-- What a dungeon's creatures drop: QuestieDB's npcDrops (index.dropsByNpc, Data.lua) and what the player
 -- looted inside themselves (QuestLineageDB.dungeonLoot[npc][item], below: QuestieDB lists drops mainly
 -- for quest items, so this fills the rest over time). Grouped by boss in the game's order
 -- (QL.DungeonEncounters; every creature of the dungeon with a boss's name counts as that boss), then
@@ -247,9 +277,27 @@ local function learnedLoot()
 	return db.dungeonLoot
 end
 
+-- index.dropsByNpc[npc] = { items }: built in the index pass at login (Data.lua). Before, each dungeon
+-- scanned every item with drops (tens of thousands of checks per dungeon: the Loot tab's list asks for
+-- all of them, and the window took seconds to open), then a map was built when the tab first opened.
+local function dropsByNpc(index)
+	index.dropsByNpc = index.dropsByNpc or {}
+	return index.dropsByNpc
+end
+QL.DropsByNpc = function() return QL.index and dropsByNpc(QL.index) or {} end
+
+-- A world drop: an item dozens of creatures drop (QuestieDB lists the random greens "...of the Bear" on
+-- every creature that can drop them), not a boss's own loot. More than WORLD_DROP_MIN creatures.
+local WORLD_DROP_MIN = 15
+QL.WORLD_DROP_MIN = WORLD_DROP_MIN
+function QL.IsWorldDrop(item)
+	local c = QL.index and QL.index.dropCount and QL.index.dropCount[item]
+	return c ~= nil and c > WORLD_DROP_MIN
+end
+
 function QL.DungeonLoot(area)
 	if lootCache[area] then return lootCache[area] end
-	local res = { bosses = {}, others = {}, total = 0 }
+	local res = { bosses = {}, others = {}, world = {}, total = 0 }
 	local index = QL.index
 	if not index then return res end
 	local inDungeon, bossOf = {}, {}
@@ -257,16 +305,22 @@ function QL.DungeonLoot(area)
 	for i, e in ipairs(QL.DungeonEncounters(area)) do
 		local b = { name = e.name, npc = e.npc, encounter = e.id, items = {}, has = {} }
 		res.bosses[i] = b
-		bosses[e.name:lower()] = b
+		bosses[QL.BossKey(e.name) or ""] = b
 	end
 	for _, npc in ipairs(index.dungeonNpcs and index.dungeonNpcs[area] or {}) do
 		inDungeon[npc] = true
 		local name = QL.N(npc, "name")
-		local b = type(name) == "string" and bosses[name:lower()]
+		local b = type(name) == "string" and bosses[QL.BossKey(name) or ""]
 		if b then bossOf[npc] = b end
 	end
 	local others, otherHas, counted = res.others, {}, {}
+	local worldHas = {}
 	local function add(item, npc)
+		-- world drops apart: they would bury each boss's own loot
+		if QL.IsWorldDrop(item) then
+			if (bossOf[npc] or inDungeon[npc]) and not worldHas[item] then worldHas[item] = true; res.world[#res.world + 1] = item end
+			return
+		end
 		local b = bossOf[npc]
 		if b then
 			if not b.has[item] then b.has[item] = true; b.items[#b.items + 1] = item end
@@ -277,8 +331,9 @@ function QL.DungeonLoot(area)
 		end
 		if not counted[item] then counted[item] = true; res.total = res.total + 1 end
 	end
-	for _, d in ipairs(index.drops or {}) do
-		for _, npc in ipairs(QL.Ids(d[2])) do add(d[1], npc) end
+	local byNpc = dropsByNpc(index)
+	for npc in pairs(inDungeon) do
+		for _, item in ipairs(byNpc[npc] or {}) do add(item, npc) end
 	end
 	for npc, items in pairs(learnedLoot() or {}) do
 		if type(items) == "table" then for item in pairs(items) do add(tonumber(item), tonumber(npc)) end end
@@ -315,11 +370,14 @@ function QL.LearnDungeonLoot(npc, item)
 end
 
 QL.Event("LOOT_OPENED", function()
+	if QL.DB().lootLearn == false then return end
 	local area = QL.PlayerDungeon and QL.PlayerDungeon()
 	if not area then return end
 	if not (GetNumLootItems and GetLootSlotLink and GetLootSourceInfo and strsplit) then return end
 	local okN, n = pcall(GetNumLootItems)
 	if not okN or type(n) ~= "number" then return end
+	local mine = {}
+	for _, id in ipairs(QL.index and QL.index.dungeonNpcs and QL.index.dungeonNpcs[area] or {}) do mine[id] = true end
 	for slot = 1, n do
 		local okL, link = pcall(GetLootSlotLink, slot)
 		local item = okL and type(link) == "string" and tonumber(link:match("item:(%d+)"))
@@ -331,21 +389,27 @@ QL.Event("LOOT_OPENED", function()
 		if item and (quality == nil or quality >= 2) then
 			local okS, guid = pcall(GetLootSourceInfo, slot)
 			local npc = okS and npcOfGuid(guid)
-			if npc and QL.index and QL.index.dungeonNpcs and QL.index.dungeonNpcs[area] then
-				for _, id in ipairs(QL.index.dungeonNpcs[area]) do
-					if id == npc then QL.LearnDungeonLoot(npc, item); break end
-				end
-			end
+			if npc and mine[npc] then QL.LearnDungeonLoot(npc, item) end
 		end
 	end
 end)
 
--- the client sends item details later than asked: the Loot list is drawn again (at most every 0.5 s)
+-- the client sends item details later than asked: an open dungeon's loot is drawn again (at most every
+-- 0.5 s), only when the item that came is one it shows. The dungeon list is never redrawn for it.
 local lootRedrawDue = false
-QL.Event("GET_ITEM_INFO_RECEIVED", function()
+QL.Event("GET_ITEM_INFO_RECEIVED", function(_, item)
 	if lootRedrawDue then return end
 	local w = rawget(_G, "QuestLineageFrame")
-	if not (w and w:IsShown() and QL.DB().page == "dungeons" and QL.DungeonScope and QL.DungeonScope() == "loot") then return end
+	if not (w and w:IsShown() and QL.DB().page == "loot" and type(QL.DB().lootArea) == "number") then return end
+	local data = w.lootPage and w.lootPage.lootData
+	item = tonumber(item)
+	if not (data and item) then return end
+	local shown = false
+	for _, e in ipairs(data.entries or {}) do
+		for _, it in ipairs(e.items) do if it == item then shown = true; break end end
+		if shown then break end
+	end
+	if not shown then return end
 	lootRedrawDue = true
 	local function go() lootRedrawDue = false; if QL.RenderWindow then pcall(QL.RenderWindow, false) end end
 	if C_Timer and C_Timer.After then C_Timer.After(0.5, go) else go() end
@@ -355,10 +419,9 @@ end)
 local function bossNpcSet(area, entry)
 	local set = {}
 	if entry.npc then set[entry.npc] = true end
-	local want = entry.name and entry.name:lower()
+	local want = QL.BossKey(entry.name)
 	for _, npc in ipairs(QL.index and QL.index.dungeonNpcs and QL.index.dungeonNpcs[area] or {}) do
-		local n = QL.N(npc, "name")
-		if want and type(n) == "string" and n:lower() == want then set[npc] = true end
+		if want and QL.BossKey(QL.N(npc, "name")) == want then set[npc] = true end
 	end
 	return set
 end
@@ -389,13 +452,18 @@ end
 function QL.DungeonLootDebug(area)
 	area = tonumber(area) or QL.PlayerDungeon() or QL.DB().dungeonsArea
 	if type(area) ~= "number" then QL.Chat(L("Open a dungeon on the Dungeons tab, or go into one.")); return end
+	local clock = rawget(_G, "debugprofilestop")
+	local t0 = type(clock) == "function" and clock() or nil
 	local loot = QL.DungeonLoot(area)
+	local ms = t0 and (clock() - t0) or nil
 	local info = QL.DungeonInfo(area)
-	QL.Chat(("loot of %s (%d): %d items · database drops indexed: %d"):format(tostring(info and info.name), area, loot.total, #(QL.index and QL.index.drops or {})))
+	QL.Chat(("loot of %s (%d): %d items · database items with drops: %d"):format(tostring(info and info.name), area, loot.total, QL.index and QL.index.dropItems or 0))
 	for _, b in ipairs(loot.bosses) do
 		QL.Chat(("  %s (creature %s): %d items"):format(b.name, tostring(b.npc), #b.items))
 	end
 	QL.Chat(("  other creatures: %d items"):format(#loot.others))
+	QL.Chat(("  world drops (more than %d creatures drop them): %d items"):format(WORLD_DROP_MIN, #(loot.world or {})))
+	if ms then QL.Chat(("  worked out in %.1f ms (cached after the first time)"):format(ms)) end
 end
 
 -- a point's boss name: the creature's, else the encounter's

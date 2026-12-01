@@ -665,29 +665,8 @@ do
 	Eq(dmw.step.text, "Point 2/2", "› moves it on")
 	Check(dmw.note.text:find("not in this dungeon", 1, true), "outside the dungeon, said so: " .. dmw.note.text)
 	dmw:Hide()
-	-- the Loot switch: what the dungeon's creatures drop
+	-- the four switches share the row's width (they ran past the panel)
 	do
-		-- a sword (gear) and boar ribs (not gear) looted from the Pirate Captain
-		local realInfo = GetItemInfo
-		GetItemInfo = function(id)
-			if id == 500 then return "Rusty Sword", "link500", 2, 6, 1, "Weapon", "Sword", 1, "INVTYPE_WEAPON", "icon", 0, 2, 7 end
-			if id == 501 then return "Boar Ribs", "link501", 1, 5, 1, "Trade Goods", "Meat", 20, "", "icon", 0, 7, 8 end
-			return nil
-		end
-		QL.LearnDungeonLoot(103, 500)
-		QL.LearnDungeonLoot(103, 501)
-		-- a helm for level 60: above the character's level, left out
-		local info500 = GetItemInfo
-		GetItemInfo = function(id)
-			if id == 502 then return "High Helm", "link502", 3, 63, 60, "Armor", "Plate", 1, "INVTYPE_HEAD", "icon", 0, 4, 4 end
-			return info500(id)
-		end
-		QL.LearnDungeonLoot(103, 502)
-		dp.scopeButtons.loot.scripts.OnClick(dp.scopeButtons.loot)
-		Eq(dp.lootShown.total, 1, "gear only: the boar ribs are left out")
-		Eq(dp.lootShown.above, 1, "gear above your level left out too")
-		Check((dp.sub.text or ""):find("above your level", 1, true), "and said so: " .. tostring(dp.sub.text))
-		-- the five switches share the row's width (they ran past the panel)
 		local sw, n = dp.scopes:GetWidth(), 0
 		for _ in pairs(dp.scopeButtons) do n = n + 1 end
 		local bw = math.floor((sw - (n - 1) * 4) / n)
@@ -696,42 +675,94 @@ do
 			local p = b.point
 			if p and p[4] then right = math.max(right, p[4] + bw) end
 		end
-		Eq(n, 5, "five switches")
+		Eq(n, 4, "four switches: the loot has its own tab")
 		Check(right <= sw, "the switches fit in their row: " .. right .. " of " .. sw)
-		Eq(QL.DungeonScope(), "loot", "the Loot switch")
-		Check(dp.lootShown and dp.lootShown.total >= 1, "the dungeon's loot listed")
+	end
+	-- the Loot tab: what the dungeons' creatures drop
+	do
+		-- a sword (gear), boar ribs (not gear) and a level 60 helm looted from the Pirate Captain
+		local realInfo = GetItemInfo
+		GetItemInfo = function(id)
+			if id == 500 then return "Rusty Sword", "link500", 2, 6, 1, "Weapon", "Sword", 1, "INVTYPE_WEAPON", "icon", 0, 2, 7 end
+			if id == 501 then return "Boar Ribs", "link501", 1, 5, 1, "Trade Goods", "Meat", 20, "", "icon", 0, 7, 8 end
+			if id == 502 then return "High Helm", "link502", 3, 63, 60, "Armor", "Plate", 1, "INVTYPE_HEAD", "icon", 0, 4, 4 end
+			return nil
+		end
+		QL.LearnDungeonLoot(103, 500)
+		QL.LearnDungeonLoot(103, 501)
+		QL.LearnDungeonLoot(103, 502)
+		local mw = QuestLineageFrame
+		Check(mw.lootTab, "a Loot button on the rail")
+		QL.DB().lootArea = nil
+		mw.lootTab.scripts.OnClick(mw.lootTab)
+		Eq(QL.DB().page, "loot", "the Loot tab")
+		-- the counts come in the background, a few dungeons per frame (the window opens at once)
+		local waiting = false
+		for _, r in ipairs(mw.lootPage.list.rows) do if r.shown and (r.sub.text or ""):find("…", 1, true) then waiting = true end end
+		Check(waiting, "counts still being worked out show …")
+		QL.FinishLootSummaries()
+		local lpg = mw.lootPage
+		Eq(lpg.shown, true, "its page")
+		Check(lpg.lootList and lpg.lootList.shown >= 1, "the dungeons listed")
+		local dRow
+		for _, r in ipairs(lpg.list.rows) do if r.shown and r.zone and r.zone.area == 1581 then dRow = r end end
+		Check(dRow, "The Deadmines among them")
+		Check((dRow.sub.text or ""):find("1 items", 1, true), "with its gear count: " .. tostring(dRow.sub.text))
+		Eq(mw.emptyTitle.text, "Pick a dungeon", "the middle says what to do")
+		-- item details arriving never redraw the dungeon list (it flickered without end)
+		local renders, realRender = 0, QL.RenderWindow
+		QL.RenderWindow = function(...) renders = renders + 1; return realRender(...) end
+		for _, fn in ipairs(QL.events.GET_ITEM_INFO_RECEIVED or {}) do fn("GET_ITEM_INFO_RECEIVED", 500, true) end
+		QL.RenderWindow = realRender
+		Eq(renders, 0, "the dungeon list is not redrawn when item details arrive")
+		dRow.scripts.OnClick(dRow)
+		Eq(QL.DB().lootArea, 1581, "a click opens its loot")
+		Eq(lpg.back.shown, true, "with a way back")
+		Eq(lpg.lootShown.total, 1, "gear only: the boar ribs are left out")
+		Eq(lpg.lootShown.above, 1, "gear above your level left out too")
+		Check((lpg.sub.text or ""):find("above your level", 1, true), "and said so: " .. tostring(lpg.sub.text))
 		-- the left list: one row per boss (here the dungeon's other creatures), its face and count
-		local bossRow = dp.list.rows[1]
+		local bossRow = lpg.list.rows[1]
 		Check(bossRow.shown and bossRow.face and bossRow.face.shown, "a boss row with a face")
 		Check((bossRow.sub.text or ""):find("1 items", 1, true), "and how many drops: " .. tostring(bossRow.sub.text))
-		Eq(dp.factions.shown, false, "no faction switches over the loot")
 		-- the middle: the picked boss and its gear as cards
-		local lp = QuestLineageFrame.lootPanel
+		local lp = mw.lootPanel
 		Eq(lp.shown, true, "the loot panel in the middle")
-		Eq(QuestLineageFrame.zoneMap.frame.shown, false, "instead of the map")
+		Eq(mw.zoneMap.frame.shown, false, "not the map")
 		local card = lp.cards[1]
 		Eq(card.itemId, 500, "the sword's card")
 		Check((card.name.text or ""):find("Rusty Sword", 1, true), "with its name")
 		Eq(card.kind.text, "One-hand, Sword", "one short line: slot and kind")
 		card.scripts.OnEnter(card)
 		card.scripts.OnLeave(card)
-		card.scripts.OnClick(card)
 		bossRow.scripts.OnClick(bossRow)
 		Eq(lp.shown, true, "a boss click keeps the panel")
 		-- the right-hand pane: for you, the boss's quests, the pinned item
-		local side = QuestLineageFrame.lootSide
+		local side = mw.lootSide
 		Eq(side.shown, true, "the loot pane on the right")
-		Eq(QuestLineageFrame.inspector.frame.shown, false, "instead of the quest details")
-		-- (the card click above already pinned it: a plain click pins)
+		Eq(mw.inspector.frame.shown, false, "instead of the quest details")
 		lp.cards[1].scripts.OnClick(lp.cards[1])
 		Eq(QL.LootPickedItem(1581), 500, "a card click pins the item")
 		Eq(side.drawn.item, 500, "its details on the right")
 		Check((side.detail.name.text or ""):find("Rusty Sword", 1, true), "with its name")
-		QL.Set("dungeonScope", "all")
-		QL.RenderWindow(false)
-		Eq(QuestLineageFrame.lootPanel.shown, false, "the loot panel goes with the Loot switch")
-		Eq(QuestLineageFrame.lootSide.shown, false, "and the right-hand pane")
-		Eq(QuestLineageFrame.inspector.frame.shown, true, "the quest details back")
+		-- the settings: gear above your level shown, the lowest quality
+		QL.Set("lootShowAbove", true)
+		Eq(lpg.lootShown.total, 2, "above your level shown when asked")
+		Eq(lpg.lootShown.above, 0, "none hidden then")
+		QL.Set("lootMinQuality", "3")
+		Eq(lpg.lootShown.total, 1, "rare and better: the uncommon sword goes")
+		QL.Set("lootMinQuality", "2")
+		QL.Set("lootShowAbove", false)
+		QL.Set("lootOthers", false)
+		Eq(lpg.lootShown.total, 0, "no other creatures: the captain is not a boss here")
+		QL.Set("lootOthers", true)
+		-- back to the list, then away: the panes go, the quest details come back
+		lpg.back.scripts.OnClick(lpg.back)
+		Eq(QL.DB().lootArea, nil, "back to the dungeon list")
+		Eq(lp.shown, false, "the cards go")
+		QL.ShowPage("dungeons")
+		Eq(mw.lootSide.shown, false, "the right-hand pane goes")
+		Eq(mw.inspector.frame.shown, true, "the quest details back")
 		QuestLineageDB.dungeonLoot = nil
 		GetItemInfo = realInfo
 	end

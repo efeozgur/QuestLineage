@@ -269,15 +269,24 @@ QL.DungeonPlayerSpot = realSpot
 
 -- loot: the database's drops and what you looted, by boss, then the dungeon's other creatures
 do
-	QL.index.drops = QL.index.drops or {}
-	table.insert(QL.index.drops, { 600, { 103 } })   -- dropped by the Pirate Captain (in the dungeon)
-	table.insert(QL.index.drops, { 601, { 102 } })   -- a Boar's: not the dungeon's
+	-- the index's creature -> drops map (Data.lua builds it at login)
+	local byNpc = QL.index.dropsByNpc or {}
+	QL.index.dropsByNpc = byNpc
+	local saved103, saved102 = byNpc[103], byNpc[102]
+	byNpc[103] = { 600, 603 }   -- dropped by the Pirate Captain (in the dungeon); 603 a world drop
+	byNpc[102] = { 601 }   -- a Boar's: not the dungeon's
+	QL.index.dropCount = QL.index.dropCount or {}
+	QL.index.dropCount[600], QL.index.dropCount[603] = 1, 120
 	local realEnc = QL.DungeonEncounters
 	QL.DungeonEncounters = function() return { { id = 1, ids = { 1 }, name = "Pirate Captain", npc = 103 }, { id = 2, ids = { 2 }, name = "Nobody" } } end
 	QL.Fire("INDEX_READY")
 	local loot = QL.DungeonLoot(1581)
 	Eq(#loot.bosses, 2, "every boss of the game's list")
 	Eq(loot.bosses[1].items[1], 600, "the boss's drop from the database")
+	Eq(#loot.bosses[1].items, 1, "a world drop is not the boss's own loot")
+	Eq(loot.world[1], 603, "it goes with the world drops")
+	Eq(QL.IsWorldDrop(603), true, "120 creatures drop it: a world drop")
+	Eq(QL.IsWorldDrop(600), false, "one creature: the boss's own")
 	Eq(#loot.bosses[2].items, 0, "a boss without known drops")
 	Eq(loot.total, 1, "a creature outside the dungeon does not count")
 	Eq(QL.LearnDungeonLoot(103, 602), true, "a drop you looted inside is remembered")
@@ -309,8 +318,24 @@ do
 	end
 	QL.DungeonEncounters = realEnc
 	QuestLineageDB.dungeonLoot = nil
-	table.remove(QL.index.drops); table.remove(QL.index.drops)
+	byNpc[103], byNpc[102] = saved103, saved102
 	QL.Fire("INDEX_READY")
+end
+
+-- boss names compared loosely; a boss's level, else the dungeon's as an estimate
+Eq(QL.BossKey("The Unforgiven"), "unforgiven", "without the \"the\"")
+Eq(QL.BossKey("Rhahk'Zor"), QL.BossKey("rhahk'zor"), "case does not matter")
+Eq(QL.BossKey("Mr. Smite"), "mr smite", "punctuation dropped")
+do
+	local realN = QL.N
+	QL.N = function(id, field)
+		if id == 103 and field == "maxLevel" then return 20 end
+		return realN(id, field)
+	end
+	local lv, approx = QL.BossLevel(1581, { name = "Pirate Captain" })
+	Eq(lv, 20, "the level of the dungeon's creature with that name")
+	Eq(approx, false, "from the database")
+	QL.N = realN
 end
 
 print("dungeonmap: ok")
