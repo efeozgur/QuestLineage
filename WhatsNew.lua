@@ -49,7 +49,7 @@ QL.WHATS_NEW = {
 			points = {
 				"A new gear window, right beside the character window (C).",
 				"The arrow turns off when you arrive.",
-				"Hand-in texts on the quest card in Turkish.",
+				"A window to read while you fly: where you land, your session, tips.",
 			},
 			try = function() if QL.ShowGearWindow then QL.ShowGearWindow() end end },
 	},
@@ -64,6 +64,7 @@ QL.NEW_SPOTS = {
 	optionsDungeons = { version = "0.2.4", tip = "Dungeon maps, your place inside, your routes" },
 	optionsGear = { version = "0.2.4", tip = "The gear window beside the character window, its look" },
 	lootRail = { version = "0.2.4", tip = "What every boss drops, upgrades for you marked" },
+	optionsFlightCard = { version = "0.2.4", tip = "A card to read while you fly: where you land, your session, tips" },
 }
 
 local TAGS = { new = "NEW", better = "BETTER", fix = "FIX" }

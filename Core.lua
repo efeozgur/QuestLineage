@@ -84,6 +84,11 @@ QL.defaults = {
 	lootOnlyUpgrades = false, -- the Loot tab: only what beats your gear
 	lootOthers = true,      -- the Loot tab: the dungeon's other creatures too
 	lootWorld = false,      -- the Loot tab: world drops (items dozens of creatures drop) under their own heading
+	flightCard = true,      -- a card under the flight timer while on a taxi (FlightCard.lua)
+	flightCardArrival = true, -- its page: quests of the zone you land in
+	flightCardSession = true, -- its page: this play session in numbers
+	flightCardTips = true,  -- its page: tips about QuestLineage
+	flightCardHideUI = true, -- the game's interface fades out while the card is up
 	lootLearn = true,       -- remember the gear you loot inside dungeons
 	gearTab = "upgrades", -- the gear window's tab: upgrades | auction | equipped
 	gearFilter = "all",   -- the gear window's list: all | weapon | armor | jewel
@@ -353,6 +358,8 @@ function QL.Command(msg)
 		if QL.ToggleZoneProgress then QL.ToggleZoneProgress() else QL.Chat(L("The arrow is not loaded: quit the game fully and start it again (new files need a restart).")) end
 	elseif cmd == "yenilikler" or cmd == "news" or cmd == "whatsnew" then
 		if QL.ShowWhatsNew then QL.ShowWhatsNew() else QL.Chat(L("The arrow is not loaded: quit the game fully and start it again (new files need a restart).")) end
+	elseif cmd == "ucus" or cmd == "uçuş" or cmd == "flight" then
+		if QL.FlightCardTest then QL.FlightCardTest(rest) else QL.Chat(L("The arrow is not loaded: quit the game fully and start it again (new files need a restart).")) end
 	elseif cmd == "tour" or cmd == "tur" then
 		if QL.StartTour then QL.StartTour() else QL.Chat(L("The arrow is not loaded: quit the game fully and start it again (new files need a restart).")) end
 	elseif cmd == "routes" or cmd == "rotalar" then
@@ -394,6 +401,7 @@ function QL.Command(msg)
 		QL.Chat("/ql line  " .. L("why the route line shows on the maps, or not"))
 		QL.Chat("/ql zone  " .. L("how much of your zone you have done"))
 		QL.Chat("/ql tour  " .. L("a short tour of QuestLineage"))
+		QL.Chat("/ql ucus [area]  " .. L("the flight card without flying (again: as if you landed)"))
 		QL.Chat("/ql news  " .. L("what is new in this version (also /ql yenilikler)"))
 		QL.Chat("/ql routes  " .. L("your routes: the running one and up to 9 waiting"))
 		QL.Chat("/ql gear  " .. L("your gear against your level, and quest rewards that replace it"))

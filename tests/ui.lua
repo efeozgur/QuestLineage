@@ -149,7 +149,7 @@ Settings = { RegisterCanvasLayoutCategory = function() return { GetID = function
 -- Load ------------------------------------------------------------------------------
 QuestLineageDB = nil
 local QL = {}
-for _, file in ipairs({ "Core.lua", "Locale.lua", "Data.lua", "Zone.lua", "State.lua", "Chain.lua", "Details.lua", "Nav.lua", "Theme.lua", "Brand.lua", "Tree.lua", "Inspector.lua", "ZoneMap.lua", "Window.lua", "Adventure.lua", "Arrow.lua", "Route.lua", "Plan.lua", "MapRoute.lua", "Services.lua", "Travel.lua", "QuickBar.lua", "Toast.lua", "Current.lua", "ZoneProgress.lua", "QuestActions.lua", "Plates.lua", "QuestAreas.lua", "Corpse.lua", "Paths.lua", "FDRDungeons.lua", "FDRFloors.lua", "FDREncounters.lua", "FDRTaxiNodes.lua", "DungeonLocator.lua", "DungeonMap.lua", "DungeonRoute.lua", "Nearby.lua", "Trainer.lua", "Gather.lua", "Gear.lua", "Auction.lua", "QuestCard.lua", "MinimapButton.lua", "Hooks.lua", "Items.lua", "Options.lua", "WhatsNew.lua", "Tour.lua" }) do
+for _, file in ipairs({ "Core.lua", "Locale.lua", "Data.lua", "Zone.lua", "State.lua", "Chain.lua", "Details.lua", "Nav.lua", "Theme.lua", "Brand.lua", "Tree.lua", "Inspector.lua", "ZoneMap.lua", "Window.lua", "Adventure.lua", "Arrow.lua", "Route.lua", "Plan.lua", "MapRoute.lua", "Services.lua", "Travel.lua", "FlightCard.lua", "QuickBar.lua", "Toast.lua", "Current.lua", "ZoneProgress.lua", "QuestActions.lua", "Plates.lua", "QuestAreas.lua", "Corpse.lua", "Paths.lua", "FDRDungeons.lua", "FDRFloors.lua", "FDREncounters.lua", "FDRTaxiNodes.lua", "DungeonLocator.lua", "DungeonMap.lua", "DungeonRoute.lua", "Nearby.lua", "Trainer.lua", "Gather.lua", "Gear.lua", "Auction.lua", "QuestCard.lua", "MinimapButton.lua", "Hooks.lua", "Items.lua", "Options.lua", "WhatsNew.lua", "Tour.lua" }) do
 	assert(loadfile(file))("QuestLineage", QL)
 end
 for _, fn in ipairs(QL.events.PLAYER_LOGIN) do fn("PLAYER_LOGIN") end
@@ -2264,6 +2264,38 @@ Eq(QL.ArrowQuest(), 2, "the arrow turns to it")
 QL.RefreshCurrent()
 Eq(cur.title.text, "Second Steps", "it is the current quest now")
 Eq(cur.logRows[1].questId, 3, "and The Gathering moved to the list")
+-- a quest's item to use sits beside it in the list: a secure button over the row, out of combat only
+do
+	local realUse = QL.QuestUseItems
+	QL.QuestUseItems = function(id) if id == 3 then return { 6948 } end return {} end
+	QL.RefreshCurrent()
+	local r = cur.logRows[1]
+	Eq(r.useItem, 6948, "the row knows its item")
+	Eq(r.itemSlot.shown, true, "a place for it")
+	r.itemSlot.GetCenter = function() return 300, 200 end
+	cur.logScroll.GetTop = function() return 400 end
+	cur.logScroll.GetBottom = function() return 100 end
+	Eq(QL.SyncLogItems(), 1, "one button over the list")
+	Eq(QuestLineageLogItem1.item, 6948, "for that item")
+	Eq(QuestLineageLogItem1.shown, true, "shown")
+	-- scrolled out of view: none
+	r.itemSlot.GetCenter = function() return 300, 50 end
+	Eq(QL.SyncLogItems(), 0, "a row out of view gets none")
+	Eq(QuestLineageLogItem1.shown, false, "its button hidden")
+	-- in combat nothing secure is touched; after it the buttons catch up
+	r.itemSlot.GetCenter = function() return 300, 200 end
+	InCombatLockdown = function() return true end
+	Eq(QL.SyncLogItems(), 0, "nothing placed in combat")
+	Eq(QuestLineageLogItem1.shown, false, "nothing shown in combat")
+	InCombatLockdown = nil
+	for _, fn in ipairs(QL.events.PLAYER_REGEN_ENABLED or {}) do fn("PLAYER_REGEN_ENABLED") end
+	Eq(QuestLineageLogItem1.shown, true, "placed once the fight is over")
+	QL.QuestUseItems = realUse
+	QL.RefreshCurrent()
+	r.itemSlot.GetCenter, cur.logScroll.GetTop, cur.logScroll.GetBottom = nil, nil, nil
+	QL.SyncLogItems()
+	Eq(QuestLineageLogItem1.shown, false, "no item: no button")
+end
 -- what a list card shows: its objective lines and its text line
 local function cardText(r)
 	local out = {}
@@ -4283,14 +4315,14 @@ do
 	Eq(rail.newDot.shown, false, "a click: seen, the dot goes")
 	Eq(QuestLineageDB.newSeen.dungeonsRail, true, "kept")
 	Eq(side.newDot.shown, true, "the other spots keep theirs")
-	-- the settings menu: Dungeons and Gear
+	-- the settings menu: Dungeons, Gear and Route (the flight card)
 	QL.OpenOptions("general")
 	local found = 0
 	for i = 1, 30 do
 		local b = _G["QuestLineageOptionsPage" .. i]
 		if b and b.newDot then found = found + 1 end
 	end
-	Eq(found, 2, "two settings pages marked new")
+	Eq(found, 3, "three settings pages marked new")
 	-- a new player: none at all (the tour explains instead)
 	QuestLineageDB.tourDone, QuestLineageDB.whatsNewSeen = nil, nil
 	QL.CheckWhatsNew()
@@ -4300,6 +4332,70 @@ do
 	local w = rawget(_G, "QuestLineageSettings")
 	if w then w:Hide() end
 	Eq(#QL.errors, before, "NEW dots without errors: " .. table.concat(QL.errors, " | "))
+end
+
+-- the flight card: shown when a flight starts, its pages, closed on landing; the arrow afterwards
+do
+	local ctx = QL.Context()
+	local realArea, realTarget = QL.TaxiNodeArea, QL.SetArrowTarget
+	local pointed
+	QL.TaxiNodeArea = function() return 14 end
+	QL.SetArrowTarget = function(id) pointed = id end
+	QL.Set("flightCard", true)
+	QL.Fire("FLIGHT_STARTED", { destMap = 1, destX = 0.5, destY = 0.5 })
+	local card = QuestLineageFlightCard
+	Check(card, "the flight card is built")
+	Eq(card.shown, true, "shown when the flight starts")
+	local a = QL.FlightArrival(14, ctx)
+	Check(a and a.first, "the fixture zone has a quest for the arrival page")
+	if a and a.first then
+		Eq(card.pageId, "arrival", "the arrival page first")
+		Eq(card.title.text, a.name, "the zone you land in")
+		card.action.scripts.OnClick(card.action)
+		-- a quest row opens the quest in the card, not the main window (hidden with the interface)
+		local row = card.rows[2]
+		Check(row.shown and row.onClick, "a quest row is clickable")
+		row.scripts.OnClick(row)
+		Eq(card.title.text, QL.QuestTitle(a.ready[1] or a.available[1]), "the quest shown in the card")
+		Eq(card.back.shown, true, "with a way back")
+		Eq(card.open.shown, true, "and a button for the main window")
+		card.back.scripts.OnClick(card.back)
+		Eq(card.title.text, a.name, "back to the zone's list")
+	end
+	QL.FlightCardGo("session")
+	Eq(card.title.text, "This session", "the session page")
+	QL.FlightCardGo("tip")
+	Eq(card.title.text, "Did you know?", "a tip")
+	local first = card.body.text
+	card.scripts.OnUpdate(card, 11)
+	Check(card.body.text ~= first or #QL.FLIGHT_TIPS == 1, "the tip turns after a while")
+	QL.Set("flightCardTips", false)
+	Check(card.pageId ~= "tip", "a page turned off is left")
+	QL.Set("flightCardTips", true)
+	Eq(QL.FlightCardUIFaded(), true, "the game's interface fades out")
+	QL.Fire("FLIGHT_ENDED")
+	Eq(card.shown, false, "closed on landing")
+	Eq(QL.FlightCardUIFaded(), false, "and comes back")
+	if a and a.first then Eq(pointed, a.first, "the arrow on the quest once down") end
+	-- off: not shown
+	QL.Set("flightCard", false)
+	QL.Fire("FLIGHT_STARTED", {})
+	Eq(card.shown, false, "not shown while the setting is off")
+	QL.Set("flightCard", true)
+	-- combat closes it
+	QL.Fire("FLIGHT_STARTED", {})
+	Eq(card.shown, true, "shown without a known landing zone too")
+	Check(card.pageId ~= "arrival", "no arrival page without a zone")
+	for _, fn in ipairs(QL.events.PLAYER_REGEN_DISABLED or {}) do fn("PLAYER_REGEN_DISABLED") end
+	Eq(card.shown, false, "a fight closes it")
+	QL.Fire("FLIGHT_ENDED")
+	-- /ql ucus: the card without flying, again = landed
+	QL.Command("ucus 14")
+	Eq(card.shown, true, "/ql ucus opens the card")
+	Eq(card.pageId, "arrival", "as if flying to that zone")
+	QL.Command("ucus")
+	Eq(card.shown, false, "again: landed")
+	QL.TaxiNodeArea, QL.SetArrowTarget = realArea, realTarget
 end
 
 Eq(#QL.errors, 0, "no captured errors: " .. table.concat(QL.errors, " | "))

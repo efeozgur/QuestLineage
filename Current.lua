@@ -139,6 +139,7 @@ end
 local function startMove()
 	if QL.DB().currentLocked == true then return end
 	frame:StartMoving()
+	if QL.HideLogItems then QL.HideLogItems() end
 end
 
 local function savePoint()
@@ -151,6 +152,7 @@ local function savePoint()
 	end
 	-- the side tabs (Route planner, Zone progress) go to the side with room
 	if QL.PlaceSideTabs then pcall(QL.PlaceSideTabs) end
+	if QL.SyncLogItems then QL.SyncLogItems() end
 end
 
 local function newRow()
@@ -343,6 +345,9 @@ local function build()
 	frame.logRows = {}
 	frame.logScroll = T.Scroll(frame)
 	frame.logScroll:Hide()
+	-- the item buttons over the rows follow the list (QL.SyncLogItems)
+	frame.logScroll:HookScript("OnMouseWheel", function() if QL.SyncLogItems then QL.SyncLogItems() end end)
+	frame:HookScript("OnHide", function() if QL.HideLogItems then QL.HideLogItems() end end)
 	local head = CreateFrame("Button", nil, frame)
 	head:SetHeight(24)
 	local line = head:CreateTexture(nil, "BORDER")
@@ -888,6 +893,7 @@ local function foldButton(parent, onClick)
 	return b
 end
 
+local LOG_ITEM = 22
 local function logRow(i)
 	local T, C = QL.Theme, QL.Theme.HUD
 	local r = frame.logRows[i]
@@ -1007,12 +1013,116 @@ local function logRow(i)
 	-- minimise: hide or show this quest's objectives
 	r.fold = foldButton(r, function() if r.questId then QL.ToggleLogObjectives(r.questId) end end)
 	r.fold:SetPoint("TOPRIGHT", -10, -6)
+	-- where the quest's item goes (a secure button over it, QL.SyncLogItems): an empty frame
+	r.itemSlot = CreateFrame("Frame", nil, r)
+	r.itemSlot:SetSize(LOG_ITEM, LOG_ITEM)
 	-- dragging a row moves the window
 	r:RegisterForDrag("LeftButton")
 	r:SetScript("OnDragStart", function() startMove() end)
 	r:SetScript("OnDragStop", function() frame:StopMovingOrSizing(); savePoint() end)
 	frame.logRows[i] = r
 	return r
+end
+
+-- The quests' items in the list: secure item buttons (as QuestActions.lua's) over each row's
+-- itemSlot. They sit on UIParent, placed by screen position, never anchored to the rows: a secure
+-- frame anchored to the list would make the list protected, and the list is redrawn in combat. So
+-- they are placed, filled and shown only out of combat (QL.SyncLogItems after every refresh, scroll,
+-- drag and on PLAYER_REGEN_ENABLED); in combat they keep their place until the fight ends.
+do
+	local pool, pending = {}, false
+	local MAX = 8
+	local function fighting() return InCombatLockdown and InCombatLockdown() end
+	local function button(i)
+		if pool[i] then return pool[i] end
+		local T, C = QL.Theme, QL.Theme.HUD
+		local ok, b = pcall(CreateFrame, "Button", "QuestLineageLogItem" .. i, UIParent, "SecureActionButtonTemplate")
+		if not ok or not b then return nil end
+		b:SetSize(LOG_ITEM, LOG_ITEM)
+		if not pcall(b.RegisterForClicks, b, "AnyUp", "AnyDown") then pcall(b.RegisterForClicks, b, "AnyUp") end
+		b:SetAttribute("type", "item")
+		b.icon = b:CreateTexture(nil, "ARTWORK")
+		b.icon:SetAllPoints()
+		b.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+		T.Border(b, C.line)
+		b.count = T.Text(b, 9, C.text, "OVERLAY", true)
+		b.count:SetPoint("BOTTOMRIGHT", 1, -1)
+		if b.count.SetShadowOffset then b.count:SetShadowOffset(1, -1) end
+		b.cd = CreateFrame("Cooldown", nil, b, "CooldownFrameTemplate")
+		if b.cd then b.cd:SetAllPoints() end
+		-- items are the game's: its own tooltip draws them
+		b:SetScript("OnEnter", function(self)
+			if not (self.item and GameTooltip) then return end
+			GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+			pcall(GameTooltip.SetItemByID, GameTooltip, self.item)
+			GameTooltip:AddLine(L("Click: use it"), 0.24, 0.84, 0.78)
+			GameTooltip:Show()
+		end)
+		b:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+		b:Hide()
+		pool[i] = b
+		return b
+	end
+	local function counts(b)
+		local n = (GetItemCount and tonumber((GetItemCount(b.item)))) or 0
+		b.count:SetText(n > 1 and tostring(n) or "")
+		local ok, start, dur = pcall(function()
+			if GetItemCooldown then return GetItemCooldown(b.item) end
+			if C_Container and C_Container.GetItemCooldown then return C_Container.GetItemCooldown(b.item) end
+		end)
+		if ok and b.cd and b.cd.SetCooldown and type(start) == "number" and type(dur) == "number" then pcall(b.cd.SetCooldown, b.cd, start, dur) end
+	end
+
+	function QL.HideLogItems()
+		if fighting() then pending = true; return end
+		for _, b in ipairs(pool) do b.item = nil; b:SetAttribute("item", nil); b:Hide() end
+	end
+
+	-- -> how many buttons show
+	function QL.SyncLogItems()
+		if not frame then return 0 end
+		if fighting() then pending = true; return 0 end
+		pending = false
+		local used = 0
+		local sf = frame.logScroll
+		local ui = UIParent
+		local uiScale = ui and ui.GetEffectiveScale and tonumber(ui:GetEffectiveScale()) or 1
+		if uiScale <= 0 then uiScale = 1 end
+		local top, bottom = sf and sf:GetTop(), sf and sf:GetBottom()
+		if frame:IsVisible() and sf and sf:IsVisible() and type(top) == "number" and type(bottom) == "number" then
+			for _, r in ipairs(frame.logRows) do
+				if used >= MAX then break end
+				if r.useItem and r:IsVisible() then
+					local x, y = r.itemSlot:GetCenter()
+					local half = LOG_ITEM / 2
+					-- only what the list shows: a row scrolled out of view gets none
+					if type(x) == "number" and type(y) == "number" and y + half <= top + 0.5 and y - half >= bottom - 0.5 then
+						local b = button(used + 1)
+						if b then
+							used = used + 1
+							local k = (tonumber(r.itemSlot:GetEffectiveScale()) or uiScale) / uiScale
+							b:SetScale(k)
+							b:ClearAllPoints()
+							b:SetPoint("CENTER", ui, "BOTTOMLEFT", x, y)
+							b:SetFrameStrata(frame:GetFrameStrata() or "MEDIUM")
+							b:SetFrameLevel((tonumber(frame:GetFrameLevel()) or 1) + 40)
+							b.item, b.questId = r.useItem, r.questId
+							b:SetAttribute("item", "item:" .. r.useItem)
+							b.icon:SetTexture(QL.ItemIcon and QL.ItemIcon(r.useItem) or "Interface\\Icons\\INV_Misc_QuestionMark")
+							counts(b)
+							b:Show()
+						end
+					end
+				end
+			end
+		end
+		for i = used + 1, #pool do pool[i].item = nil; pool[i]:SetAttribute("item", nil); pool[i]:Hide() end
+		QL.logItemsShown = used
+		return used
+	end
+	QL.Event("PLAYER_REGEN_ENABLED", function() if pending then QL.SyncLogItems() end end)
+	QL.Event("BAG_UPDATE_COOLDOWN", function() for _, b in ipairs(pool) do if b.item then counts(b) end end end)
+	QL.Event("BAG_UPDATE_DELAYED", function() if frame and frame:IsShown() then QL.RefreshCurrent() end end)
 end
 
 -- Filters for the list (setting currentLogFilter): every quest, the quests of the zone you are
@@ -1557,8 +1667,14 @@ local function drawLog(y, ctx, currentId)
 		r.removeRoute:SetShown(r.routeEditing and true or false)
 		r.moveUp:SetShown(r.routeEditing and i > 1)
 		r.moveDown:SetShown(r.routeEditing and i < activeRouteCount)
-		r.title:ClearAllPoints(); r.title:SetPoint("TOPLEFT", 32, -8); r.title:SetPoint("RIGHT", r, "RIGHT", r.routeEditing and -125 or -80, 0)
-		r.right:ClearAllPoints(); r.right:SetPoint("TOPRIGHT", r.routeEditing and -78 or -32, -9)
+		-- the quest's item to use (as the quest tools panel shows it), before the level
+		r.useItem = (not r.routeCompleted and QL.QuestUseItems) and QL.QuestUseItems(id)[1] or nil
+		local rightX = r.routeEditing and -78 or -32
+		r.itemSlot:ClearAllPoints()
+		r.itemSlot:SetPoint("TOPRIGHT", r, "TOPRIGHT", rightX - 40, -4)
+		r.itemSlot:SetShown(r.useItem ~= nil)
+		r.title:ClearAllPoints(); r.title:SetPoint("TOPLEFT", 32, -8); r.title:SetPoint("RIGHT", r, "RIGHT", (r.routeEditing and -125 or -80) - (r.useItem and (LOG_ITEM + 6) or 0), 0)
+		r.right:ClearAllPoints(); r.right:SetPoint("TOPRIGHT", rightX, -9)
 		if r.routeEditing or r.routeCompleted then r.drop:Hide() end
 		r:ClearAllPoints()
 		r:SetPoint("TOPLEFT", 0, rowY)
@@ -1959,7 +2075,7 @@ end
 local refreshCurrentInner = QL.RefreshCurrent
 function QL.RefreshCurrent(flashes)
 	refreshCurrentInner(flashes)
-	if frame then pcall(QL.RefreshZoneTab); pcall(QL.PlaceSideTabs) end
+	if frame then pcall(QL.RefreshZoneTab); pcall(QL.PlaceSideTabs); pcall(QL.SyncLogItems) end
 end
 
 -- The side tabs (Route planner, Zone progress): tucked behind the window's right edge while the window

@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.4 (not released yet)
+## 0.2.4 (2026-12-01)
 
 ### Fixed
 - **Quest card: the game's quest window showed beside it.** The game's window no longer opens at
@@ -21,6 +21,15 @@
   it replaces, who drops it and which other dungeons drop it too.
   Settings (Dungeons page, Loot): gear above your level, lowest quality, only upgrades, the dungeon's
   other creatures, remembering what you loot.
+- **Quest items in the quest list.** A quest in the current window's list that has an item to use
+  shows it beside its name, as the quest tools panel does: click to use it. Placed out of combat
+  (the game allows no more); in a fight they stay where they were.
+- **A window while you fly.** On a taxi a large window opens and the game's interface fades out
+  (it comes back when you land, a fight starts or the window closes; also a button for it). Three
+  pages: where you land (the zone on its map, the quests to hand in and to take there; click one for
+  its giver in 3D, objective and story, and "Point the way on landing"), this session (quests, XP,
+  XP per hour, about when your next level comes: an estimate) and tips about QuestLineage. The time
+  left is in its header. Settings: Route page, "In flight". `/ql ucus` shows it without flying.
 - **What's new.** After an update, four short pages on what changed (dungeon quests, your own route
   through a dungeon, your place inside), each with a "Try it" button. Once per version; again with
   `/ql news`, the General settings or the "NEW" badge in the header. New features also carry a small

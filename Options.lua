@@ -363,6 +363,16 @@ local ROWS = {
 		label = "Remember the gear I loot inside dungeons", note = "The database lists few drops; what you loot from a dungeon's creatures fills the Loot tab in over time." },
 	{ key = "whatsNewAuto", page = "general", group = "What's new",
 		label = "Show what is new after an update", note = "Once per version, a few pages on what changed, each with a button to try it. The button below opens them any time; so does /ql news." },
+	{ key = "flightCard", page = "route", group = "In flight",
+		label = "A card while I fly", note = "Under the flight timer while you ride a taxi: a few pages to read on the way. It closes when you land or a fight starts." },
+	{ key = "flightCardArrival", parent = "flightCard", page = "route", group = "In flight",
+		label = "On arrival: quests where I land", note = "Quests to hand in and to take in the zone you fly to, with \"Point the way on landing\"." },
+	{ key = "flightCardSession", parent = "flightCard", page = "route", group = "In flight",
+		label = "This session in numbers", note = "Quests handed in, XP gained, XP per hour and about when your next level comes (an estimate)." },
+	{ key = "flightCardTips", parent = "flightCard", page = "route", group = "In flight",
+		label = "Tips about QuestLineage", note = "A short tip every few seconds, with a button to try it." },
+	{ key = "flightCardHideUI", parent = "flightCard", page = "route", group = "In flight",
+		label = "Hide the game's interface while I fly", note = "Only the world and the card stay on the screen; it all comes back when you land, a fight starts or the card closes. The button under the card shows it again." },
 }
 
 -- The menu: pages under section headings (section = the heading a page starts). Ids stay stable
@@ -378,7 +388,7 @@ local PAGES = {
 		groups = { "Cards about other quests", "New quests nearby", "After a hand-in" } },
 	{ id = "maps", section = "Maps and routes", title = "Maps", hint = "What QuestLineage draws on the minimap and the world map." },
 	{ id = "route", title = "Route", hint = "How routes are planned and shown.",
-		groups = { "Planning", "Forecast", "On the maps", "Route line", "Getting there", "Your own routes" } },
+		groups = { "Planning", "Forecast", "On the maps", "Route line", "Getting there", "In flight", "Your own routes" } },
 	{ id = "arrow", title = "Arrow", hint = "The arrow's look, size and position." },
 	{ id = "where", title = "\"Where?\" bar", hint = "Icons that point the arrow at the nearest trainer, vendor or service." },
 	{ id = "dungeons", section = "Dungeons", title = "Dungeons", hint = "Dungeon maps, your routes on them and your place inside.",
@@ -1896,7 +1906,7 @@ local function build()
 		end
 		local nb = navButton(i, def, ny)
 		-- "NEW" on pages with new settings (WhatsNew.lua)
-		local spot = def.id == "dungeons" and "optionsDungeons" or def.id == "gear" and "optionsGear" or nil
+		local spot = def.id == "dungeons" and "optionsDungeons" or def.id == "gear" and "optionsGear" or def.id == "route" and "optionsFlightCard" or nil
 		if spot and nb and QL.NewDot then QL.NewDot(nb, spot, nb, "RIGHT", -12, 0) end
 		ny = ny - 28
 	end

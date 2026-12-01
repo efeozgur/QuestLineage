@@ -141,7 +141,15 @@ local function scan()
 	for _, n in ipairs(list) do
 		if type(n) == 'table' then
 			if n.state == 0 then current = n.nodeID end
-			if n.slotIndex and n.nodeID then bySlot[n.slotIndex] = { id = n.nodeID, name = n.name } end
+			if n.slotIndex and n.nodeID then
+				-- where the node is on the taxi map: the flight card (FlightCard.lua) finds the zone you land in
+				local x, y
+				if type(n.position) == 'table' then
+					x, y = n.position.x, n.position.y
+					if n.position.GetXY then pcall(function() x, y = n.position:GetXY() end) end
+				end
+				bySlot[n.slotIndex] = { id = n.nodeID, name = n.name, map = map, x = x, y = y }
+			end
 		end
 	end
 	-- The client reports the actual ordered flight legs as slot pairs while the
@@ -168,7 +176,7 @@ end
 
 local function chosen(slot)
 	local node = nodes and nodes.bySlot[slot]
-	if node and nodes.from then pending = { from = nodes.from, to = node.id, name = node.name, estimate = node.estimate, at = now() } end
+	if node and nodes.from then pending = { from = nodes.from, to = node.id, name = node.name, estimate = node.estimate, at = now(), map = node.map, x = node.x, y = node.y } end
 end
 
 local function poll()
@@ -177,11 +185,15 @@ local function poll()
 	if not ok then return end
 	if flying and not state then
 		local selected = pending and now() - pending.at < 30 and pending or nil
-		QL.FlightTimerStart(selected and selected.from, selected and selected.to, selected and selected.name, now(), selected and selected.estimate)
+		local s = QL.FlightTimerStart(selected and selected.from, selected and selected.to, selected and selected.name, now(), selected and selected.estimate)
+		-- the taxi map spot of where you land (FLIGHT_STARTED: the flight card)
+		if selected then s.destMap, s.destX, s.destY = selected.map, selected.x, selected.y end
 		pending = nil
+		if QL.Fire then QL.Fire('FLIGHT_STARTED', s) end
 	elseif not flying and state then
 		QL.FlightTimerFinish(now())
 		if frame then frame:Hide() end
+		if QL.Fire then QL.Fire('FLIGHT_ENDED') end
 	end
 	if state then showState(QL.FlightTimerTick(now())) end
 end
