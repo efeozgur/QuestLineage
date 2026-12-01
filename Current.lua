@@ -645,6 +645,8 @@ local function build()
 	frame.plannerClip = planner.clip
 	frame.progressTab = progress
 	frame.dungeonsTab = dungeons
+	-- "NEW" on its icon (the part of the tab that always shows; WhatsNew.lua)
+	if QL.NewDot then QL.NewDot(dungeons, "dungeonsTab", dungeons.icon, "TOPRIGHT", 2, 2) end
 	frame.planner = planner
 	-- the EN | TR tab sits just left of the gear on the same edge
 	if frame.logHead and frame.logHead.lang then

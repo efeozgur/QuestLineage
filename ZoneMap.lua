@@ -1439,6 +1439,7 @@ function Map:ShowDungeon(view, animate)
 			self.playBtn:SetScript("OnClick", function()
 				if self.dungeonView and QL.ShowDungeonMapWindow then QL.ShowDungeonMapWindow(self.dungeonView.area) end
 			end)
+			if QL.NewDot then QL.NewDot(self.playBtn, "dungeonPlay") end
 		end
 		self.playBtn:SetLabel(L("Open while playing"))
 		self.playBtn:Show()

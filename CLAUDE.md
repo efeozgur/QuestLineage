@@ -19,7 +19,7 @@ The per-file notes (APIs, settings, gotchas of each file) live in path-scoped ru
 
 - `.claude/rules/core-data.md`: Core, settings, locale, QuestieDB data, zones, state, chains, details (`Core.lua`, `Locale.lua`, `Data.lua`, `Zone.lua`, `State.lua`, `Chain.lua`, `Details.lua`).
 - `.claude/rules/nav-roads.md`: Navigation targets and road walking (Mapzeroth roads) (`Nav.lua`, `Mapzeroth*.lua`, `RoadNavigation.lua`).
-- `.claude/rules/window-ui.md`: Theme, brand, main window, tree, detail panel, zone map, My adventure, toasts, tour, minimap button, hooks (`Theme.lua`, `Brand.lua`, `Tree.lua`, `Inspector.lua`, `ZoneMap.lua`, `Window.lua`, `Adventure.lua`, `Toast.lua`, `Tour.lua`, `MinimapButton.lua`, `Hooks.lua`).
+- `.claude/rules/window-ui.md`: Theme, brand, main window, tree, detail panel, zone map, My adventure, toasts, tour, minimap button, hooks (`Theme.lua`, `Brand.lua`, `Tree.lua`, `Inspector.lua`, `ZoneMap.lua`, `Window.lua`, `Adventure.lua`, `Toast.lua`, `Tour.lua`, `WhatsNew.lua`, `MinimapButton.lua`, `Hooks.lua`).
 - `.claude/rules/routes.md`: Arrow, quest routes, staged plan, route drawing, objective areas, corpse path, own paths and detours (`Arrow.lua`, `Route.lua`, `Plan.lua`, `MapRoute.lua`, `QuestAreas.lua`, `Corpse.lua`, `Paths.lua`).
 - `.claude/rules/travel.md`: Services, Getting there, flight data and timer, Where? bar (`Services.lua`, `Travel.lua`, `MapzerothFlights.lua`, `FlightTimer.lua`, `QuickBar.lua`).
 - `.claude/rules/current.md`: Current quest window, zone progress, side tabs, quest actions, items, nameplates, quest card, nearby hints (`Current.lua`, `ZoneProgress.lua`, `QuestActions.lua`, `Items.lua`, `Plates.lua`, `QuestCard.lua`, `Nearby.lua`).

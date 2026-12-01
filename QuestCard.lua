@@ -117,7 +117,37 @@ local function restoreGameFrame()
 	QL.gameQuestFrameHidden = false
 end
 
-local function hideGameFrame()
+-- The game may show or lay out its window again after we hid it (its own event handler, the panel
+-- manager placing windows, another addon). While the card is open, a small watcher checks ten times a
+-- second and hides it again; QL.questFrameReHidden counts how often (for /ql kart).
+local hideGameFrame
+local watch
+local function watchHidden()
+	if not watch and CreateFrame then
+		watch = CreateFrame("Frame")
+		watch.t = 0
+		watch:SetScript("OnUpdate", function(self, elapsed)
+			self.t = self.t + (elapsed or 0)
+			if self.t < 0.1 then return end
+			self.t = 0
+			if not hidden or not (card and card:IsShown()) or not QL.DB().hideGameQuestFrame then self:Hide(); return end
+			local f = hidden.frame
+			local a = f.GetAlpha and f:GetAlpha() or 0
+			-- a window clamped to the screen cannot go off it: then only its alpha tells
+			local clamped = f.IsClampedToScreen and f:IsClampedToScreen() == true
+			local left = not clamped and f.GetLeft and f:GetLeft()
+			if (type(a) == "number" and a > 0.01) or (type(left) == "number" and left > -1000) then
+				QL.questFrameReHidden = (QL.questFrameReHidden or 0) + 1
+				if QL.Trace then QL.Trace("quest card: the game showed " .. tostring(f.GetName and f:GetName()) .. " again") end
+				hideGameFrame()
+			end
+		end)
+		QL.questCardWatch = watch
+	end
+	if watch then watch.t = 0; watch:Show() end
+end
+
+function hideGameFrame()
 	local f = hostFrame()
 	if not f then return end
 	if QL.Trace then QL.Trace("quest card hides " .. tostring(f.GetName and f:GetName())) end
@@ -134,7 +164,42 @@ local function hideGameFrame()
 	f:ClearAllPoints()
 	f:SetPoint("TOPRIGHT", UIParent, "TOPLEFT", -4000, 0)
 	QL.gameQuestFrameHidden = true
+	watchHidden()
 end
+
+-- The quest window never opening at all (the way Immersion does it): while the card and
+-- hideGameQuestFrame are on, QuestFrame does not get the events that open it, so there is nothing to
+-- hide and nothing the game or another addon (WoWTR adds its parts to it) can bring back. The card
+-- answers with the game's own functions (AcceptQuest, CompleteQuest, GetQuestReward, CloseQuest).
+-- Should the card not show for one of these events, the event goes on to QuestFrame's own handler
+-- (QL.ForwardQuestEvent), so a conversation never stays open unseen. GossipFrame keeps its events:
+-- an NPC without quests still needs the game's gossip window.
+local QUEST_FRAME_EVENTS = { "QUEST_GREETING", "QUEST_DETAIL", "QUEST_PROGRESS", "QUEST_COMPLETE" }
+local tookEvents = false
+
+function QL.QuestFrameEventsTaken() return tookEvents end
+
+function QL.ApplyQuestFrameEvents()
+	local qf = rawget(_G, "QuestFrame")
+	if not (qf and qf.UnregisterEvent and qf.RegisterEvent) then return end
+	local db = QL.DB()
+	local want = db.questCard ~= false and db.hideGameQuestFrame and true or false
+	if want == tookEvents then return end
+	for _, ev in ipairs(QUEST_FRAME_EVENTS) do
+		if want then pcall(qf.UnregisterEvent, qf, ev) else pcall(qf.RegisterEvent, qf, ev) end
+	end
+	tookEvents = want
+	if QL.Trace then QL.Trace("quest card: QuestFrame events " .. (want and "taken" or "given back")) end
+end
+
+function QL.ForwardQuestEvent(event, ...)
+	if not tookEvents then return end
+	local qf = rawget(_G, "QuestFrame")
+	local fn = qf and qf.GetScript and qf:GetScript("OnEvent")
+	if type(fn) == "function" then pcall(fn, qf, event, ...) end
+end
+
+QL.On("LOGIN", function() pcall(QL.ApplyQuestFrameEvents) end)
 
 -- ends the conversation the card stands in for
 local function closeConversation()
@@ -987,6 +1052,13 @@ end
 
 -- /ql kart: what the open card holds, to find why something does not show.
 function QL.CardDebug()
+	-- the game's window: is it kept out of sight, and did the game bring it back
+	local db = QL.DB()
+	local f = hidden and hidden.frame or hostFrame()
+	QL.Chat(("settings: questCard %s · hideGameQuestFrame %s · quest window events taken %s · game window %s · hidden %s · alpha %s · left %s · shown again %d times")
+		:format(tostring(db.questCard ~= false), tostring(db.hideGameQuestFrame and true or false), tostring(tookEvents),
+		tostring(f and f.GetName and f:GetName()), tostring(QL.gameQuestFrameHidden == true),
+		tostring(f and f.GetAlpha and f:GetAlpha()), tostring(f and f.GetLeft and f:GetLeft()), QL.questFrameReHidden or 0))
 	if not card or not card:IsShown() then QL.Chat(L("The quest card is not open: talk to an NPC offering a quest first.")); return end
 	local id = card.questId
 	QL.Chat(("card: %s · quest %s · known %s · host %s · %dx%d"):format(tostring(card.mode), tostring(id), tostring(QL.QuestExists(id or 0)),
@@ -1131,10 +1203,11 @@ function QL.ShowQuestCardMode(mode, id)
 		s.tasks.head:SetText(L("OBJECTIVES"))
 		place(s.tasks, liveTasks(id, ctx))
 		items("TO HAND IN")
-		talk(call(rawget(_G, "GetProgressText")))
+		-- WoWTR's Turkish first (the game's window shows it; the client's function gives English)
+		talk((known and QL.QuestText(id, "Progress")) or call(rawget(_G, "GetProgressText")))
 	else
 		items("REWARDS")
-		talk(call(rawget(_G, "GetRewardText")))
+		talk((known and QL.QuestText(id, "Completion")) or call(rawget(_G, "GetRewardText")))
 	end
 
 	QL.RefreshCardFooter()
@@ -1211,12 +1284,12 @@ local function again(check, fn)
 end
 
 local function questPage(mode)
-	return function()
+	return function(event, ...)
 		if QL.DB().questCard == false then return end
 		local id = call(GetQuestID)
-		if type(id) ~= "number" or id <= 0 then return end
+		if type(id) ~= "number" or id <= 0 then QL.ForwardQuestEvent(event, ...); return end
 		local ok, err = pcall(QL.ShowQuestCardMode, mode, id)
-		if not ok then QL.Debug("quest card: " .. tostring(err)); restoreGameFrame(); return end
+		if not ok then QL.Debug("quest card: " .. tostring(err)); restoreGameFrame(); QL.ForwardQuestEvent(event, ...); return end
 		again(function() return card.questId == id and card.mode == mode end, function() QL.ShowQuestCardMode(mode, id) end)
 	end
 end
@@ -1225,12 +1298,18 @@ QL.Event("QUEST_PROGRESS", questPage("progress"))
 QL.Event("QUEST_COMPLETE", questPage("complete"))
 
 local function listPage(host)
-	return function()
+	return function(event, ...)
 		if QL.DB().questCard == false then return end
 		local ok, shown = pcall(QL.ShowNpcQuestList, host)
-		if not ok then QL.Debug("quest card: " .. tostring(shown)); restoreGameFrame(); return end
+		-- the quest window's greeting goes on to the game's window when the card does not show it
+		if not ok then
+			QL.Debug("quest card: " .. tostring(shown)); restoreGameFrame()
+			if host == "quest" then QL.ForwardQuestEvent(event, ...) end
+			return
+		end
 		if not shown then
 			if card and card.mode == "list" then QL.HideQuestCard() end
+			if host == "quest" then QL.ForwardQuestEvent(event, ...) end
 			return
 		end
 		again(function() return card.mode == "list" and card.host == host end, function() QL.ShowNpcQuestList(host) end)
@@ -1275,6 +1354,7 @@ QL.On("SETTING_CHANGED", function(key)
 		pcall(QL.ShowQuestCardMode, card.mode, card.questId)
 	end
 	if key == "questCard" and QL.DB().questCard == false then pcall(QL.HideQuestCard) end
+	if key == "questCard" or key == "hideGameQuestFrame" then pcall(QL.ApplyQuestFrameEvents) end
 	if key == "hideGameQuestFrame" and card and card:IsShown() then
 		if QL.DB().hideGameQuestFrame then hideGameFrame() else restoreGameFrame() end
 		placeCard()

@@ -33,6 +33,7 @@ local dungeonUI = {} -- the Dungeons page's note and button
 local lineUI = {} -- the route line preview and its colour swatch (Route page)
 local buildLinePreview -- forward: the route line preview row
 local tourUI = {} -- the General page's "Start the tour" button
+local newsUI = {} -- and its "What's new" button (WhatsNew.lua)
 local buildUnitBlock -- forward: defined with the page builders, used by build()
 local pages, navButtons = {}, {}
 -- the search index: every text, heading and switch drawn on a page, with its page and group
@@ -334,6 +335,17 @@ local ROWS = {
 		label = "Say which route was loaded", note = "A card when you go into a dungeon: its route and how many points, or that it has none yet." },
 	{ key = "serviceArriveClose", page = "where", group = "On arrival", parent = "quickBar",
 		label = "Close the arrow when I reach the place", note = "A card says you have arrived and the arrow goes away; during a route it turns back to the route's next stop. Off: the arrow stays on the place." },
+	{ key = "gearWithCharacter", page = "gear", group = "Gear window",
+		label = "Show the gear window beside the character window (C)", note = "It opens on the character window's right and closes with it. Dragged away or opened by hand, it stays on its own." },
+	{ key = "gearDockX", page = "gear", group = "Gear window", parent = "gearWithCharacter",
+		slider = { min = -150, max = 300, step = 5, text = "Shift beside the character window: %d px" }, note = "Moves the docked gear window to the right (higher) or to the left (lower; below 0 it lies over the character window)." },
+	{ key = "gearStyle", page = "gear", group = "Gear window",
+		label = "Look of the gear window", choice = {
+			{ value = "blizzard", label = "Blizzard (gold-edged, like the character window)" },
+			{ value = "theme", label = "QuestLineage theme" },
+		}, note = "The texts keep QuestLineage's font (the game's fonts lack Turkish letters here)." },
+	{ key = "whatsNewAuto", page = "general", group = "What's new",
+		label = "Show what is new after an update", note = "Once per version, a few pages on what changed, each with a button to try it. The button below opens them any time; so does /ql news." },
 }
 
 -- The menu: pages under section headings (section = the heading a page starts). Ids stay stable
@@ -785,6 +797,7 @@ local function refresh()
 	end
 
 	if tourUI.button then tourUI.button:SetLabel(L("Start the tour")) end
+	if newsUI.button then newsUI.button:SetLabel(L("What's new")) end
 	-- the route line's own colour
 	if lineUI.swatch then
 		local lc = type(db.routeLineColor) == "table" and db.routeLineColor or QL.Theme.C.accent
@@ -1864,7 +1877,10 @@ local function build()
 			panel.sectionHeads[#panel.sectionHeads + 1] = { fs = h, en = def.section }
 			ny = ny - 18
 		end
-		navButton(i, def, ny)
+		local nb = navButton(i, def, ny)
+		-- "NEW" on pages with new settings (WhatsNew.lua)
+		local spot = def.id == "dungeons" and "optionsDungeons" or def.id == "gear" and "optionsGear" or nil
+		if spot and nb and QL.NewDot then QL.NewDot(nb, spot, nb, "RIGHT", -12, 0) end
 		ny = ny - 28
 	end
 	if QL.Brand then
@@ -1906,6 +1922,18 @@ local function build()
 			if def.id == "appearance" then y = buildUnitBlock(y) end
 			if def.id == "dungeons" then y = buildDungeonExtras(y) end
 			if def.id == "general" then
+				-- What's new (WhatsNew.lua): under its own group's switch, the last group of the rows
+				local nb = QL.Theme.Button(root, 170, 26)
+				place(nb, 20, y - 4)
+				nb:SetActive(true)
+				nb:SetScript("OnClick", function()
+					local w = rawget(_G, "QuestLineageSettings")
+					if w then w:Hide() end
+					if QL.ShowWhatsNew then QL.ShowWhatsNew(1) end
+				end)
+				newsUI.button = nb
+				_G.QuestLineageWhatsNewButton = nb
+				y = y - 48
 				-- the tour (Tour.lua): start it again
 				y = groupHeading(y - 4, "Tour")
 				tourUI.note = text(y, "A short walk through QuestLineage: a few choices, then every window explained beside it.", 11, QL.Theme.C.muted, 20)

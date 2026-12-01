@@ -267,4 +267,50 @@ Eq(QL.DungeonBossSpots(1581)[2743] and QL.DungeonBossSpots(1581)[2743][2], 0.20,
 GetTime = nil
 QL.DungeonPlayerSpot = realSpot
 
+-- loot: the database's drops and what you looted, by boss, then the dungeon's other creatures
+do
+	QL.index.drops = QL.index.drops or {}
+	table.insert(QL.index.drops, { 600, { 103 } })   -- dropped by the Pirate Captain (in the dungeon)
+	table.insert(QL.index.drops, { 601, { 102 } })   -- a Boar's: not the dungeon's
+	local realEnc = QL.DungeonEncounters
+	QL.DungeonEncounters = function() return { { id = 1, ids = { 1 }, name = "Pirate Captain", npc = 103 }, { id = 2, ids = { 2 }, name = "Nobody" } } end
+	QL.Fire("INDEX_READY")
+	local loot = QL.DungeonLoot(1581)
+	Eq(#loot.bosses, 2, "every boss of the game's list")
+	Eq(loot.bosses[1].items[1], 600, "the boss's drop from the database")
+	Eq(#loot.bosses[2].items, 0, "a boss without known drops")
+	Eq(loot.total, 1, "a creature outside the dungeon does not count")
+	Eq(QL.LearnDungeonLoot(103, 602), true, "a drop you looted inside is remembered")
+	Eq(QL.LearnDungeonLoot(103, 602), false, "once")
+	loot = QL.DungeonLoot(1581)
+	Eq(#loot.bosses[1].items, 2, "and listed under its boss")
+	Eq(loot.total, 2, "counted")
+	-- a creature that is not a boss: its drops under the other creatures
+	QL.DungeonEncounters = function() return {} end
+	QL.Fire("INDEX_READY")
+	loot = QL.DungeonLoot(1581)
+	Eq(#loot.others, 2, "no boss by that name: the other creatures")
+	-- the quests that need a boss: its creature as a task, or an item it drops
+	do
+		local realRel, realTasks = QL.DungeonRelated, QL.QuestTasks
+		QL.DungeonRelated = function() return { { id = 25, status = "available" }, { id = 26, status = "available" }, { id = 27, status = "available", mine = false } } end
+		QL.QuestTasks = function(id)
+			if id == 25 then return { { kind = "npc", id = 103 } } end
+			if id == 26 then return { { kind = "item", id = 602 } } end
+			if id == 27 then return { { kind = "npc", id = 103 } } end
+			return {}
+		end
+		QL.DungeonEncounters = function() return { { id = 1, ids = { 1 }, name = "Pirate Captain", npc = 103 } } end
+		QL.Fire("INDEX_READY")
+		local quests = QL.BossQuests(1581, { name = "Pirate Captain", npc = 103 }, {})
+		Eq(#quests, 2, "its creature, and an item it drops (not another faction's quest)")
+		Eq(#QL.BossQuests(1581, { name = "Others", other = true }, {}), 0, "none for the other creatures")
+		QL.DungeonRelated, QL.QuestTasks = realRel, realTasks
+	end
+	QL.DungeonEncounters = realEnc
+	QuestLineageDB.dungeonLoot = nil
+	table.remove(QL.index.drops); table.remove(QL.index.drops)
+	QL.Fire("INDEX_READY")
+end
+
 print("dungeonmap: ok")

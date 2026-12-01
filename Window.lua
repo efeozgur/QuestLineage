@@ -131,7 +131,16 @@ local function newRow(list, height)
 		if self.isHeader then return end
 		if not self.selected then T.Color(self.bg, C.rowHover) end
 		if self.questId and QL.ZoneMapSpotlight then QL.ZoneMapSpotlight(self.questId) end
-		if self.tipFn then
+		local gt = self.itemId and rawget(_G, "GameTooltip")
+		if gt and gt.SetOwner and gt.SetItemByID then
+			-- an item (the Dungeons tab's loot): the game's own item tooltip, compared with what you wear
+			gt:SetOwner(self, "ANCHOR_RIGHT")
+			pcall(gt.SetItemByID, gt, self.itemId)
+			if self.itemFn then pcall(self.itemFn, self, gt) end
+			gt:Show()
+			local cmp = rawget(_G, "GameTooltip_ShowCompareItem")
+			if self.itemCompare and type(cmp) == "function" then pcall(cmp, gt) end
+		elseif self.tipFn then
 			local tip = QL.Tip()
 			tip:SetOwner(self, "ANCHOR_RIGHT")
 			self.tipFn(self, tip)
@@ -148,6 +157,12 @@ local function newRow(list, height)
 		if QL.ZoneMapSpotlight then QL.ZoneMapSpotlight(nil) end
 		T.Color(self.bg, self.selected and C.rowActive or C.row)
 		QL.Tip():Hide()
+		if self.itemId then
+			for _, n in ipairs({ "GameTooltip", "ShoppingTooltip1", "ShoppingTooltip2" }) do
+				local t = rawget(_G, n)
+				if t and t.Hide then t:Hide() end
+			end
+		end
 	end)
 	r:SetScript("OnClick", function(self)
 		if self.onClick then return self.onClick(self) end
@@ -417,6 +432,8 @@ local function placeRow(list, i, y, height)
 	r.sub:SetPoint("RIGHT", r, "RIGHT", -16, 0)
 	r.questId, r.openId, r.distId, r.zone = nil, nil, nil, nil
 	r.onClick, r.tipFn, r.isHeader, r.arrowOnClick = nil, nil, nil, nil
+	r.itemId, r.itemFn, r.itemCompare = nil, nil, nil
+	if r.face then r.face:Hide() end
 	r.dist:SetText("")
 	r.chip:SetText("")
 	r.sub:Show(); r.sep:Show()
@@ -844,7 +861,7 @@ end
 
 local STAGE_VERB = { pickup = "Pick up", objective = "Do", turnin = "Turn in" }
 local REL_LABEL = { before = "Before the dungeon", breadcrumb = "Leads to it", after = "Opens after it" }
-local SCOPES = { { "all", "All" }, { "inside", "Inside" }, { "outside", "Outside" }, { "plan", "Plan" } }
+local SCOPES = { { "all", "All" }, { "inside", "Inside" }, { "outside", "Outside" }, { "plan", "Plan" }, { "loot", "Loot" } }
 
 local FACTIONS = { { "mine", "Mine", 58 }, { "horde", "Horde", 66 }, { "alliance", "Alliance", 74 }, { "all", "All", 46 } }
 
@@ -938,6 +955,654 @@ local function renderDungeonPlan(page, ctx, area, list)
 	list:SetContentHeight(y + 8)
 end
 
+-- A dungeon's loot (QL.DungeonLoot, DungeonRoute.lua), shown the way a dungeon journal shows it: the
+-- bosses on the left (face, name, level, how many drops), the picked one in the middle with its gear as
+-- cards (icon, name in its quality's colour, one line: "Neck", "Wrist, Cloth"). Gear only; a ▲ when it
+-- beats what you wear (Gear.lua's rules); the game's tooltip with the comparison; Shift-click links it,
+-- Ctrl-click tries it on. No drop rates (no source QuestLineage may ship has them).
+local INVTYPE_WORD = {
+	INVTYPE_HEAD = "Head", INVTYPE_NECK = "Neck", INVTYPE_SHOULDER = "Shoulders", INVTYPE_CLOAK = "Back",
+	INVTYPE_CHEST = "Chest", INVTYPE_ROBE = "Chest", INVTYPE_WRIST = "Wrist", INVTYPE_HAND = "Hands",
+	INVTYPE_WAIST = "Waist", INVTYPE_LEGS = "Legs", INVTYPE_FEET = "Feet", INVTYPE_FINGER = "Finger",
+	INVTYPE_TRINKET = "Trinket", INVTYPE_WEAPON = "One-hand", INVTYPE_WEAPONMAINHAND = "Main hand",
+	INVTYPE_WEAPONOFFHAND = "Off hand", INVTYPE_2HWEAPON = "Two-hand", INVTYPE_SHIELD = "Shield",
+	INVTYPE_HOLDABLE = "Held in off hand", INVTYPE_RANGED = "Ranged", INVTYPE_RANGEDRIGHT = "Ranged",
+	INVTYPE_THROWN = "Thrown", INVTYPE_RELIC = "Relic",
+}
+local BOSS_ROW_H = 62
+local lootPick = {} -- area -> the picked boss's position in the list
+
+-- "Neck", "Wrist, Cloth", "One-hand, Sword": the slot, then the armour type or weapon kind
+function QL.LootItemKind(f)
+	if not f then return "" end
+	local slot = f.loc and INVTYPE_WORD[f.loc] and L(INVTYPE_WORD[f.loc]) or nil
+	local kind
+	if f.subName and ((f.cls == 4 and f.sub and f.sub >= 1 and f.sub <= 4) or f.cls == 2) then kind = L(f.subName) end
+	if slot and kind then return slot .. ", " .. kind end
+	return slot or kind or ""
+end
+
+-- the loot as shown: gear only, matching the filter, which items beat your gear
+local function lootData(page, area, ctx)
+	local all = QL.DungeonLoot and QL.DungeonLoot(area) or { bosses = {}, others = {}, total = 0 }
+	local isGear = QL.IsGearItem or function() return true end
+	local q = pageQuery(page)
+	local out = { entries = {}, total = 0, ups = {}, upCount = 0, above = 0 }
+	local counted, items, aboveSeen = {}, {}, {}
+	local level = tonumber(ctx.level)
+	local function keep(list)
+		local kept = {}
+		for _, item in ipairs(list) do
+			local f = QL.ItemFacts and QL.ItemFacts(item)
+			local name = (f and f.name) or QL.I(item, "name") or ""
+			-- for your level: gear whose required level is above yours is left out (counted, said so)
+			local tooHigh = level and f and f.req and f.req > level
+			if tooHigh and isGear(item) and not aboveSeen[item] then aboveSeen[item] = true; out.above = out.above + 1 end
+			if not tooHigh and isGear(item) and (not q or tostring(name):lower():find(q, 1, true)) then
+				kept[#kept + 1] = item
+				if not counted[item] then
+					counted[item] = true
+					out.total = out.total + 1
+					-- its main stats too, so an item whose stats are all useless to your class is no
+					-- upgrade (Gear.lua's QL.GearWorthFor / Auction.lua's QL.StatFit, as for quest rewards)
+					local stats
+					local getStats = rawget(_G, "GetItemStats")
+					if type(getStats) == "function" then
+						local okS, st = pcall(getStats, ("item:%d"):format(item))
+						if okS and type(st) == "table" then stats = st end
+					end
+					if f then items[#items + 1] = { item = item, facts = f, stats = stats } end
+				end
+			end
+		end
+		return kept
+	end
+	for _, b in ipairs(all.bosses) do
+		local kept = keep(b.items)
+		if #kept > 0 then
+			local lv = b.npc and (tonumber(QL.N(b.npc, "maxLevel")) or tonumber(QL.N(b.npc, "minLevel")))
+			out.entries[#out.entries + 1] = { name = b.name, npc = b.npc, level = lv, items = kept }
+		end
+	end
+	local others = keep(all.others)
+	if #others > 0 then out.entries[#out.entries + 1] = { name = L("Other creatures"), items = others, other = true } end
+	if QL.GearUpgradesFor and QL.EquippedGear and #items > 0 then
+		local cls = UnitClass and select(2, UnitClass("player")) or nil
+		local ok, list = pcall(QL.GearUpgradesFor, items, QL.EquippedGear(), cls, ctx.level)
+		if ok and type(list) == "table" then
+			for _, u in ipairs(list) do
+				if not out.ups[u.item] then out.ups[u.item] = u; out.upCount = out.upCount + 1 end
+			end
+		end
+	end
+	-- each boss's gear: upgrades for you first, then the best quality, then item level
+	local ups = out.ups
+	local function order(a, b)
+		local fa, fb = QL.ItemFacts(a), QL.ItemFacts(b)
+		if (ups[a] and 1 or 0) ~= (ups[b] and 1 or 0) then return ups[a] ~= nil end
+		local qa, qb = (fa and fa.quality) or 0, (fb and fb.quality) or 0
+		if qa ~= qb then return qa > qb end
+		local la, lb = (fa and fa.ilvl) or 0, (fb and fb.ilvl) or 0
+		if la ~= lb then return la > lb end
+		return a < b
+	end
+	for _, e in ipairs(out.entries) do
+		table.sort(e.items, order)
+		e.upCount = 0
+		for _, item in ipairs(e.items) do if ups[item] then e.upCount = e.upCount + 1 end end
+	end
+	local pick = lootPick[area]
+	if not (pick and out.entries[pick]) then pick = #out.entries > 0 and 1 or nil end
+	out.pick = pick
+	return out
+end
+
+-- a boss's face: a framed 3D portrait (the skull without a creature) and a level badge
+local function bossFace(parent, size)
+	local T, C = QL.Theme, QL.Theme.C
+	local b = CreateFrame("Frame", nil, parent)
+	b:SetSize(size, size)
+	b.bg = T.Fill(b, C.canvas)
+	T.Border(b, { C.accent2[1], C.accent2[2], C.accent2[3], 0.8 })
+	b.model = QL.NewCreatureModel and QL.NewCreatureModel(b)
+	if b.model then
+		b.model:SetPoint("TOPLEFT", 2, -2)
+		b.model:SetPoint("BOTTOMRIGHT", -2, 2)
+		b.model.facing = 0.4
+	end
+	b.skull = b:CreateTexture(nil, "ARTWORK")
+	b.skull:SetTexture("Interface\\TargetingFrame\\UI-TargetingFrame-Skull")
+	b.skull:SetSize(size * 0.5, size * 0.5)
+	b.skull:SetPoint("CENTER")
+	b.lvl = CreateFrame("Frame", nil, b)
+	b.lvl:SetSize(size >= 60 and 26 or 20, size >= 60 and 26 or 20)
+	b.lvl:SetPoint("CENTER", b, "BOTTOMLEFT", 3, 3)
+	b.lvl:SetFrameLevel(b:GetFrameLevel() + 6)
+	b.lvl.disc = b.lvl:CreateTexture(nil, "ARTWORK")
+	b.lvl.disc:SetTexture("Interface\\AddOns\\QuestLineage\\Media\\disc")
+	b.lvl.disc:SetAllPoints()
+	b.lvl.disc:SetVertexColor(0.05, 0.06, 0.08, 1)
+	b.lvl.ring = b.lvl:CreateTexture(nil, "OVERLAY")
+	b.lvl.ring:SetTexture("Interface\\AddOns\\QuestLineage\\Media\\ring")
+	b.lvl.ring:SetAllPoints()
+	b.lvl.ring:SetVertexColor(C.accent2[1], C.accent2[2], C.accent2[3], 1)
+	b.lvl.text = T.Text(b.lvl, size >= 60 and 11 or 9, C.text, nil, true)
+	b.lvl.text:SetPoint("CENTER", 0, 0)
+	b.lvl.text:SetJustifyH("CENTER")
+	b.Set = function(self, npc, level)
+		local shown = npc and QL.SetCreatureModel and self.model and QL.SetCreatureModel(self.model, npc, 1.1, true)
+		if self.model and not shown then self.model:Hide() end
+		self.skull:SetShown(not shown)
+		self.lvl:SetShown(level ~= nil)
+		self.lvl.text:SetText(level and tostring(level) or "")
+	end
+	return b
+end
+
+local function renderDungeonLoot(page, ctx, area, list)
+	local T, C = QL.Theme, QL.Theme.C
+	local data = lootData(page, area, ctx)
+	page.lootData = data
+	local i, y = 0, 0
+	for n, e in ipairs(data.entries) do
+		i = i + 1
+		local r = placeRow(list, i, y, BOSS_ROW_H)
+		if not r.face then
+			r.face = bossFace(r, 46)
+			r.face:SetPoint("LEFT", 16, 0)
+		end
+		r.face:Show()
+		r.face:Set(e.npc, e.level)
+		r.title:ClearAllPoints()
+		r.title:SetPoint("TOPLEFT", 76, -14)
+		r.title:SetPoint("TOPRIGHT", -16, -14)
+		r.title:SetText(e.name)
+		r.title:SetTextColor(unpack(e.other and C.muted or C.text))
+		r.sub:SetText(L("%d items"):format(#e.items)
+			.. (e.upCount > 0 and ("  ·  " .. T.Hex(T.STATUS.done) .. "▲ " .. e.upCount .. "|r") or ""))
+		r.onClick = function()
+			lootPick[area] = n
+			QL.RenderWindow(false)
+		end
+		selectRow(r, n == data.pick)
+		y = y + BOSS_ROW_H
+	end
+	if #data.entries == 0 then
+		i = i + 1
+		local h = placeRow(list, i, y, ZONES_ROW_H)
+		h.isHeader = true
+		h.title:SetPoint("TOPLEFT", 18, -12)
+		h.title:SetText(L(pageQuery(page) and "Nothing matches." or "No gear known for this dungeon yet."))
+		h.title:SetTextColor(unpack(C.muted))
+		h.sub:SetText(L("The database lists few drops here. What you loot inside is remembered and shows up here."))
+		h.sep:Hide()
+		selectRow(h, false)
+		y = y + ZONES_ROW_H
+	end
+	local bossCount = 0
+	for _, e in ipairs(data.entries) do if not e.other then bossCount = bossCount + 1 end end
+	page.sub:SetText(L("%d items from %d bosses"):format(data.total, bossCount)
+		.. (data.upCount > 0 and ("  ·  " .. T.Hex(T.STATUS.done) .. L("▲ %d upgrades for you"):format(data.upCount) .. "|r") or "")
+		.. (data.above > 0 and ("  ·  " .. T.Hex(C.dim) .. L("%d above your level hidden"):format(data.above) .. "|r") or ""))
+	page.lootShown = { total = data.total, bosses = #data.entries, upgrades = data.upCount, pick = data.pick, above = data.above }
+	hideRows(list, i + 1)
+	list:SetContentHeight(y + 8)
+end
+
+-- The middle: the picked boss with its gear as cards
+local function buildLootPanel(main)
+	local T, C = QL.Theme, QL.Theme.C
+	local p = CreateFrame("Frame", nil, main)
+	p:SetAllPoints(main)
+	p:SetFrameLevel(main:GetFrameLevel() + 62)
+	T.Fill(p, C.canvas)
+	p.face = bossFace(p, 76)
+	p.face:SetPoint("TOPLEFT", 32, -28)
+	p.name = T.Text(p, 22, C.text, nil, true)
+	p.name:SetPoint("LEFT", p.face, "RIGHT", 22, 10)
+	p.name:SetPoint("RIGHT", p, "RIGHT", -24, 0)
+	p.sub = T.Text(p, 12, C.muted)
+	p.sub:SetPoint("TOPLEFT", p.name, "BOTTOMLEFT", 0, -6)
+	p.line = p:CreateTexture(nil, "ARTWORK")
+	p.line:SetTexture(T.WHITE)
+	p.line:SetPoint("TOPLEFT", 24, -122); p.line:SetPoint("TOPRIGHT", -24, -122)
+	p.line:SetHeight(1)
+	T.Color(p.line, C.lineSoft)
+	p.scroll = T.Scroll(p)
+	p.scroll:SetPoint("TOPLEFT", 24, -134)
+	p.scroll:SetPoint("BOTTOMRIGHT", -24, 16)
+	p.cards = {}
+	p:Hide()
+	return p
+end
+
+local function lootCard(p, i)
+	local c = p.cards[i]
+	if c then return c end
+	local T, C = QL.Theme, QL.Theme.C
+	c = CreateFrame("Button", nil, p.scroll.child)
+	c:SetHeight(54)
+	c.bg = T.Fill(c, C.card)
+	T.Border(c, C.lineSoft)
+	c.iconFrame = CreateFrame("Frame", nil, c)
+	c.iconFrame:SetSize(38, 38)
+	c.iconFrame:SetPoint("LEFT", 9, 0)
+	c.icon = c.iconFrame:CreateTexture(nil, "ARTWORK")
+	c.icon:SetPoint("TOPLEFT", 1, -1); c.icon:SetPoint("BOTTOMRIGHT", -1, 1)
+	c.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+	c.name = T.Text(c, 13, C.text, nil, true)
+	c.name:SetPoint("TOPLEFT", c.iconFrame, "TOPRIGHT", 12, -3)
+	c.name:SetPoint("RIGHT", c, "RIGHT", -110, 0)
+	c.kind = T.Text(c, 11, C.muted)
+	c.kind:SetPoint("TOPLEFT", c.name, "BOTTOMLEFT", 0, -5)
+	c.kind:SetPoint("RIGHT", c, "RIGHT", -110, 0)
+	-- a status colour carries its label in slot 4: only its r, g, b here
+	local ok = T.STATUS.done
+	c.up = T.Text(c, 11, { ok[1], ok[2], ok[3], 1 }, nil, true)
+	c.up:SetPoint("RIGHT", -14, 0)
+	c.up:SetJustifyH("RIGHT")
+	if c.RegisterForClicks then c:RegisterForClicks("LeftButtonUp", "RightButtonUp") end
+	c:SetScript("OnEnter", function(self)
+		T.Color(self.bg, C.cardHover)
+		local gt = rawget(_G, "GameTooltip")
+		if not (self.itemId and gt and gt.SetOwner and gt.SetItemByID) then return end
+		gt:SetOwner(self, "ANCHOR_RIGHT")
+		pcall(gt.SetItemByID, gt, self.itemId)
+		if self.upgrade then gt:AddLine(" "); gt:AddLine("▲ " .. QL.UpgradeText(self.upgrade), 0.3, 0.85, 0.45) end
+		gt:AddLine(L("Shift-click: link in the chat · Ctrl-click: try it on"), 0.5, 0.55, 0.6)
+		gt:Show()
+		local cmp = rawget(_G, "GameTooltip_ShowCompareItem")
+		if type(cmp) == "function" then pcall(cmp, gt) end
+	end)
+	c:SetScript("OnLeave", function(self)
+		T.Color(self.bg, C.card)
+		for _, n in ipairs({ "GameTooltip", "ShoppingTooltip1", "ShoppingTooltip2" }) do
+			local t = rawget(_G, n)
+			if t and t.Hide then t:Hide() end
+		end
+	end)
+	c:SetScript("OnClick", function(self)
+		local getInfo = rawget(_G, "GetItemInfo")
+		local ok, _, link = false, nil, nil
+		if type(getInfo) == "function" then ok, _, link = pcall(getInfo, self.itemId) end
+		if not ok or type(link) ~= "string" then link = nil end
+		local shift = IsShiftKeyDown and IsShiftKeyDown()
+		local ctrl = IsControlKeyDown and IsControlKeyDown()
+		if (shift or ctrl) and not link then return end
+		if shift then
+			local insert = rawget(_G, "ChatEdit_InsertLink")
+			if type(insert) == "function" then pcall(insert, link) end
+		elseif ctrl then
+			local dress = rawget(_G, "DressUpItemLink")
+			if type(dress) == "function" then pcall(dress, link) end
+		elseif self.area then
+			-- a plain click: the item's details in the right-hand pane
+			QL.LootPickItem(self.area, self.itemId)
+		end
+	end)
+	p.cards[i] = c
+	return c
+end
+
+local function showLootPanel(p, data, area)
+	local T, C = QL.Theme, QL.Theme.C
+	p:Show()
+	local e = data and data.pick and data.entries[data.pick]
+	if not e then
+		p.face:Hide()
+		p.name:SetText(L("No gear known for this dungeon yet."))
+		p.sub:SetText(L("The database lists few drops here. What you loot inside is remembered and shows up here."))
+		for _, c in ipairs(p.cards) do c:Hide() end
+		p.drawn = nil
+		return
+	end
+	p.face:Show()
+	p.face:Set(e.npc, e.level)
+	p.name:SetText(e.name)
+	p.sub:SetText(L("%d items"):format(#e.items) .. (e.level and ("  ·  " .. L("Lv %d"):format(e.level)) or "")
+		.. (e.upCount > 0 and ("  ·  " .. T.Hex(T.STATUS.done) .. L("▲ %d upgrades for you"):format(e.upCount) .. "|r") or ""))
+	local y = 0
+	for i, item in ipairs(e.items) do
+		local c = lootCard(p, i)
+		local f = QL.ItemFacts(item)
+		c.itemId, c.upgrade, c.area = item, data.ups[item], area
+		local pinned = QL.LootPickedItem(area) == item
+		T.Border(c, pinned and C.accent or C.lineSoft)
+		c:ClearAllPoints()
+		c:SetPoint("TOPLEFT", p.scroll.child, "TOPLEFT", 0, -y)
+		c:SetPoint("RIGHT", p.scroll, "RIGHT", -6, 0)
+		local qc = QL.GEAR_QUALITY_COLORS and QL.GEAR_QUALITY_COLORS[(f and f.quality) or 1] or C.text
+		c.icon:SetTexture((f and f.icon) or (QL.ItemIcon and QL.ItemIcon(item)) or "Interface\\Icons\\INV_Misc_QuestionMark")
+		T.Border(c.iconFrame, { qc[1], qc[2], qc[3], 0.9 })
+		c.name:SetText(T.Hex(qc) .. ((f and f.name) or QL.I(item, "name") or ("#" .. item)) .. "|r")
+		c.kind:SetText(QL.LootItemKind(f))
+		c.up:SetText(c.upgrade and ("▲ " .. L("Upgrade")) or "")
+		c:Show()
+		y = y + 54 + 8
+	end
+	for i = #e.items + 1, #p.cards do p.cards[i]:Hide() end
+	p.scroll:SetContentHeight(y + 4)
+	p.drawn = { name = e.name, items = #e.items }
+end
+
+-- The right-hand pane over the loot (instead of the quest details): what in this dungeon is an upgrade
+-- for you, the quests that need the picked boss (its creature or something it drops), and the item
+-- pinned by a click on its card. Stats are the game's (GetItemStats); the upgrade mark stays an estimate.
+local lootItemPick = {} -- area -> the pinned item
+function QL.LootPickedItem(area) return lootItemPick[area] end
+function QL.LootPickItem(area, item, bossIndex)
+	lootItemPick[area] = item
+	if bossIndex then lootPick[area] = bossIndex end
+	QL.RenderWindow(false)
+end
+
+local SIDE_PAD = 16
+local SIDE_W = INSPECTOR_W - 2 * SIDE_PAD
+
+local function buildLootSide(f)
+	local T, C = QL.Theme, QL.Theme.C
+	local s = CreateFrame("Frame", nil, f)
+	s:SetPoint("TOPRIGHT", 0, -HEADER_H)
+	s:SetPoint("BOTTOMRIGHT")
+	s:SetWidth(INSPECTOR_W)
+	s:SetFrameLevel((f.inspector.frame:GetFrameLevel() or 1) + 10)
+	T.Fill(s, C.sidebar)
+	T.Line(s, C.line, "LEFT")
+	s.scroll = T.Scroll(s)
+	s.scroll:SetPoint("TOPLEFT", 1, 0)
+	s.scroll:SetPoint("BOTTOMRIGHT", 0, 0)
+	s.heads, s.rows, s.notes = {}, {}, {}
+	-- the pinned item
+	local d = CreateFrame("Frame", nil, s.scroll.child)
+	d:SetWidth(SIDE_W)
+	d.iconFrame = CreateFrame("Frame", nil, d)
+	d.iconFrame:SetSize(46, 46)
+	d.iconFrame:SetPoint("TOPLEFT", 0, 0)
+	d.icon = d.iconFrame:CreateTexture(nil, "ARTWORK")
+	d.icon:SetPoint("TOPLEFT", 1, -1); d.icon:SetPoint("BOTTOMRIGHT", -1, 1)
+	d.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+	d.name = T.Text(d, 15, C.text, nil, true)
+	d.name:SetPoint("TOPLEFT", d.iconFrame, "TOPRIGHT", 12, -2)
+	d.name:SetWidth(SIDE_W - 58)
+	if d.name.SetWordWrap then d.name:SetWordWrap(true) end
+	d.kind = T.Text(d, 11, C.muted)
+	d.kind:SetPoint("TOPLEFT", d.name, "BOTTOMLEFT", 0, -4)
+	d.lines = {}
+	d:Hide()
+	s.detail = d
+	s:Hide()
+	return s
+end
+
+local function sideHeading(s, i, y, text)
+	local T, C = QL.Theme, QL.Theme.C
+	local h = s.heads[i]
+	if not h then
+		h = CreateFrame("Frame", nil, s.scroll.child)
+		h:SetHeight(24)
+		h.text = T.Text(h, 10, C.accent, nil, true)
+		h.text:SetPoint("BOTTOMLEFT", 0, 6)
+		h.line = h:CreateTexture(nil, "BORDER")
+		h.line:SetTexture(T.WHITE)
+		h.line:SetHeight(1)
+		h.line:SetPoint("LEFT", h.text, "RIGHT", 8, 0)
+		h.line:SetPoint("RIGHT", h, "RIGHT", 0, 0)
+		T.Color(h.line, C.lineSoft)
+		s.heads[i] = h
+	end
+	h:ClearAllPoints()
+	h:SetPoint("TOPLEFT", s.scroll.child, "TOPLEFT", SIDE_PAD, -y)
+	h:SetWidth(SIDE_W)
+	h.text:SetText(text)
+	h:Show()
+	return y + 28
+end
+
+local function sideNote(s, i, y, text)
+	local T, C = QL.Theme, QL.Theme.C
+	local n = s.notes[i]
+	if not n then
+		n = T.Text(s.scroll.child, 11, C.muted)
+		n:SetWidth(SIDE_W)
+		n:SetJustifyH("LEFT")
+		if n.SetWordWrap then n:SetWordWrap(true) end
+		s.notes[i] = n
+	end
+	n:ClearAllPoints()
+	n:SetPoint("TOPLEFT", s.scroll.child, "TOPLEFT", SIDE_PAD, -y)
+	n:SetText(text)
+	n:Show()
+	return y + math.max(14, n:GetStringHeight() or 14) + 10
+end
+
+-- a row: an item (icon, name, a line under it) or a quest (title, a line under it)
+local function sideRow(s, i, y, height)
+	local T, C = QL.Theme, QL.Theme.C
+	local r = s.rows[i]
+	if not r then
+		r = CreateFrame("Button", nil, s.scroll.child)
+		r.bg = T.Fill(r, { 0, 0, 0, 0 })
+		r.iconFrame = CreateFrame("Frame", nil, r)
+		r.iconFrame:SetSize(30, 30)
+		r.iconFrame:SetPoint("LEFT", 6, 0)
+		r.icon = r.iconFrame:CreateTexture(nil, "ARTWORK")
+		r.icon:SetPoint("TOPLEFT", 1, -1); r.icon:SetPoint("BOTTOMRIGHT", -1, 1)
+		r.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+		r.title = T.Text(r, 12, C.text, nil, true)
+		r.sub = T.Text(r, 10, C.muted)
+		r:SetScript("OnEnter", function(self)
+			T.Color(self.bg, C.rowHover)
+			local gt = self.itemId and rawget(_G, "GameTooltip")
+			if gt and gt.SetOwner and gt.SetItemByID then
+				gt:SetOwner(self, "ANCHOR_LEFT")
+				pcall(gt.SetItemByID, gt, self.itemId)
+				gt:Show()
+			elseif self.questId then
+				local tip = QL.Tip()
+				tip:SetOwner(self, "ANCHOR_LEFT")
+				QL.FillQuestTooltip(tip, self.questId)
+				tip:Show()
+			end
+		end)
+		r:SetScript("OnLeave", function(self)
+			T.Color(self.bg, { 0, 0, 0, 0 })
+			local gt = rawget(_G, "GameTooltip")
+			if gt and gt.Hide then gt:Hide() end
+			QL.Tip():Hide()
+		end)
+		r:SetScript("OnClick", function(self) if self.onClick then self.onClick(self) end end)
+		s.rows[i] = r
+	end
+	r:ClearAllPoints()
+	r:SetPoint("TOPLEFT", s.scroll.child, "TOPLEFT", SIDE_PAD - 6, -y)
+	r:SetSize(SIDE_W + 12, height)
+	r.itemId, r.questId, r.onClick = nil, nil, nil
+	r:Show()
+	return r
+end
+
+local function sideItemLook(r, item, sub)
+	local T, C = QL.Theme, QL.Theme.C
+	local f = QL.ItemFacts and QL.ItemFacts(item)
+	local qc = QL.GEAR_QUALITY_COLORS and QL.GEAR_QUALITY_COLORS[(f and f.quality) or 1] or C.text
+	r.itemId = item
+	r.iconFrame:Show()
+	r.icon:SetTexture((f and f.icon) or (QL.ItemIcon and QL.ItemIcon(item)) or "Interface\\Icons\\INV_Misc_QuestionMark")
+	T.Border(r.iconFrame, { qc[1], qc[2], qc[3], 0.9 })
+	r.title:ClearAllPoints()
+	r.title:SetPoint("TOPLEFT", r.iconFrame, "TOPRIGHT", 10, -1)
+	r.title:SetPoint("RIGHT", r, "RIGHT", -6, 0)
+	r.title:SetText(T.Hex(qc) .. ((f and f.name) or QL.I(item, "name") or ("#" .. item)) .. "|r")
+	r.sub:ClearAllPoints()
+	r.sub:SetPoint("TOPLEFT", r.title, "BOTTOMLEFT", 0, -4)
+	r.sub:SetPoint("RIGHT", r, "RIGHT", -6, 0)
+	r.sub:SetText(sub or "")
+end
+
+-- the game's names for its stat keys ("ITEM_MOD_STRENGTH_SHORT" -> "Strength"), else the key
+local function statName(key)
+	local v = rawget(_G, key)
+	if type(v) == "string" and v ~= "" then return v end
+	return (tostring(key):gsub("^ITEM_MOD_", ""):gsub("_SHORT$", ""):gsub("_", " "):lower())
+end
+
+local function showLootSide(s, data, area, ctx)
+	local T, C = QL.Theme, QL.Theme.C
+	s:Show()
+	for _, h in ipairs(s.heads) do h:Hide() end
+	for _, r in ipairs(s.rows) do r:Hide() end
+	for _, n in ipairs(s.notes) do n:Hide() end
+	s.detail:Hide()
+	data = data or { entries = {}, ups = {}, upCount = 0 }
+	local y, hi, ri, ni = SIDE_PAD, 0, 0, 0
+	local drawn = { upgrades = 0, quests = 0 }
+
+	-- 1. what helps you here: every upgrade of the dungeon, boss by boss
+	hi = hi + 1
+	y = sideHeading(s, hi, y, L("FOR YOU") .. "  ·  " .. (data.upCount or 0))
+	for n, e in ipairs(data.entries) do
+		for _, item in ipairs(e.items) do
+			local u = data.ups[item]
+			if u then
+				ri = ri + 1
+				local r = sideRow(s, ri, y, 44)
+				sideItemLook(r, item, e.name .. "  ·  " .. T.Hex(T.STATUS.done) .. QL.UpgradeText(u) .. "|r")
+				r.onClick = function() QL.LootPickItem(area, item, n) end
+				y = y + 46
+				drawn.upgrades = drawn.upgrades + 1
+			end
+		end
+	end
+	if drawn.upgrades == 0 then
+		ni = ni + 1
+		y = sideNote(s, ni, y, L("Nothing here beats your gear."))
+	end
+	y = y + 6
+
+	-- 2. the picked boss's quests
+	local entry = data.pick and data.entries[data.pick]
+	if entry and not entry.other then
+		local quests = QL.BossQuests(area, entry, ctx)
+		hi = hi + 1
+		y = sideHeading(s, hi, y, L("QUESTS FOR THIS BOSS") .. "  ·  " .. #quests)
+		for k, row in ipairs(quests) do
+			if k > 8 then break end
+			ri = ri + 1
+			local r = sideRow(s, ri, y, 40)
+			r.questId = row.id
+			r.iconFrame:Hide()
+			r.title:ClearAllPoints()
+			r.title:SetPoint("TOPLEFT", r, "TOPLEFT", 6, -5)
+			r.title:SetPoint("RIGHT", r, "RIGHT", -6, 0)
+			r.title:SetText(QL.QuestTitle(row.id))
+			local tc = QL.TitleColor and { QL.TitleColor(row.id, ctx) } or {}
+			if tc[1] then r.title:SetTextColor(tc[1], tc[2], tc[3], 1) else r.title:SetTextColor(unpack(C.text)) end
+			r.sub:ClearAllPoints()
+			r.sub:SetPoint("TOPLEFT", r.title, "BOTTOMLEFT", 0, -4)
+			r.sub:SetPoint("RIGHT", r, "RIGHT", -6, 0)
+			local st = T.STATUS[row.status] or T.STATUS.locked
+			local xp = QL.QuestXPAt and QL.QuestXPAt(row.id, ctx.level)
+			r.sub:SetText(T.Hex({ st[1], st[2], st[3] }) .. QL.StatusLabel(row.id, row.status, ctx) .. "|r"
+				.. (xp and ("  ·  " .. QL.XPText(xp)) or ""))
+			r.onClick = function() QL.Open(row.id) end
+			y = y + 42
+			drawn.quests = drawn.quests + 1
+		end
+		if #quests == 0 then
+			ni = ni + 1
+			y = sideNote(s, ni, y, L("No quest asks for this boss."))
+		end
+		y = y + 6
+	end
+
+	-- 3. the pinned item
+	hi = hi + 1
+	y = sideHeading(s, hi, y, L("PICKED ITEM"))
+	local item = lootItemPick[area]
+	local f = item and QL.ItemFacts and QL.ItemFacts(item)
+	if not item then
+		ni = ni + 1
+		y = sideNote(s, ni, y, L("Click an item for its details."))
+	else
+		local d = s.detail
+		local qc = QL.GEAR_QUALITY_COLORS and QL.GEAR_QUALITY_COLORS[(f and f.quality) or 1] or C.text
+		d:ClearAllPoints()
+		d:SetPoint("TOPLEFT", s.scroll.child, "TOPLEFT", SIDE_PAD, -y)
+		d.icon:SetTexture((f and f.icon) or (QL.ItemIcon and QL.ItemIcon(item)) or "Interface\\Icons\\INV_Misc_QuestionMark")
+		T.Border(d.iconFrame, { qc[1], qc[2], qc[3], 0.9 })
+		d.name:SetText(T.Hex(qc) .. ((f and f.name) or QL.I(item, "name") or ("#" .. item)) .. "|r")
+		d.kind:SetText(QL.LootItemKind(f))
+		-- the lines under it: levels, stats, the upgrade, who drops it, where else
+		local lines = {}
+		local function add(text, color) lines[#lines + 1] = { text, color } end
+		local lv = {}
+		if f and f.ilvl then lv[#lv + 1] = L("Item level %d"):format(f.ilvl) end
+		if f and f.req and f.req > 1 then
+			local col = (ctx.level and f.req > ctx.level) and C.danger or C.muted
+			lv[#lv + 1] = T.Hex(col) .. L("Requires Lv %d"):format(f.req) .. "|r"
+		end
+		if #lv > 0 then add(table.concat(lv, "  ·  "), C.muted) end
+		local getStats = rawget(_G, "GetItemStats")
+		if type(getStats) == "function" then
+			local ok, st = pcall(getStats, ("item:%d"):format(item))
+			if ok and type(st) == "table" then
+				local keys = {}
+				for k, v in pairs(st) do if type(v) == "number" and v ~= 0 then keys[#keys + 1] = k end end
+				table.sort(keys, function(a, b) return statName(a) < statName(b) end)
+				for _, k in ipairs(keys) do add(("+%d %s"):format(st[k], statName(k)), C.text) end
+			end
+		end
+		local u = data.ups[item]
+		if u then
+			add("▲ " .. QL.UpgradeText(u), { T.STATUS.done[1], T.STATUS.done[2], T.STATUS.done[3] })
+			if u.from and u.from.name then add(L("Replaces: %s"):format(u.from.name), C.muted) end
+		end
+		local by = {}
+		for _, e in ipairs(data.entries) do
+			for _, it in ipairs(e.items) do if it == item then by[#by + 1] = e.name end end
+		end
+		if #by > 0 then add(L("Dropped by: %s"):format(table.concat(by, ", ")), C.muted) end
+		-- the same item elsewhere: creatures of other dungeons that drop it (at most three)
+		local elsewhere, seen = {}, {}
+		for _, npc in ipairs(QL.Ids(QL.I(item, "npcDrops"))) do
+			local zone = QL.N(npc, "zoneID")
+			local other = type(zone) == "number" and QL.DungeonAreaOf and QL.DungeonAreaOf(zone)
+			if other and other ~= area and not seen[other] and #elsewhere < 3 then
+				seen[other] = true
+				local info = QL.DungeonInfo and QL.DungeonInfo(other)
+				local who = QL.N(npc, "name")
+				elsewhere[#elsewhere + 1] = (info and info.name or ("#" .. other)) .. (type(who) == "string" and (" — " .. who) or "")
+			end
+		end
+		if #elsewhere > 0 then add(L("Also drops in: %s"):format(table.concat(elsewhere, "; ")), C.muted) end
+		-- lay them out under the icon and the name
+		local top = math.max(46, (d.name:GetStringHeight() or 16) + (d.kind:GetStringHeight() or 12) + 8) + 10
+		for k, l in ipairs(lines) do
+			local fs = d.lines[k]
+			if not fs then
+				fs = T.Text(d, 11, C.text)
+				fs:SetWidth(SIDE_W)
+				fs:SetJustifyH("LEFT")
+				if fs.SetWordWrap then fs:SetWordWrap(true) end
+				d.lines[k] = fs
+			end
+			fs:ClearAllPoints()
+			fs:SetPoint("TOPLEFT", d, "TOPLEFT", 0, -top)
+			fs:SetText(l[1])
+			fs:SetTextColor(l[2][1], l[2][2], l[2][3], 1)
+			fs:Show()
+			top = top + math.max(12, fs:GetStringHeight() or 12) + 5
+		end
+		for k = #lines + 1, #d.lines do d.lines[k]:Hide() end
+		d:SetHeight(top)
+		d:Show()
+		y = y + top + 8
+		drawn.item = item
+	end
+	s.scroll:SetContentHeight(y + SIDE_PAD)
+	s.drawn = drawn
+end
+
 local function renderDungeonQuests(page, ctx, area)
 	local T, C = QL.Theme, QL.Theme.C
 	local list = page.list
@@ -952,17 +1617,33 @@ local function renderDungeonQuests(page, ctx, area)
 	page.zone:SetText(info and info.name or (QL.AreaName(area) or ("#" .. area)))
 	page.filter:SetPlaceholder(L("Filter quests by name"))
 	local scope = QL.DungeonScope()
-	page:ShowSort(scope ~= "plan")
-	-- the scope switches: all / inside / outside / plan
+	page:ShowSort(scope ~= "plan" and scope ~= "loot")
+	page.filter:SetPlaceholder(L(scope == "loot" and "Filter items by name" or "Filter quests by name"))
+	-- the scope switches: all / inside / outside / plan / loot, sharing the row's width evenly (fixed
+	-- widths ran past the panel's edge)
 	page.scopes:Show()
+	local sw = page.scopes:GetWidth() or 0
+	if sw > 0 then
+		local gap = 4
+		local bw = math.floor((sw - (#SCOPES - 1) * gap) / #SCOPES)
+		for k, e in ipairs(SCOPES) do
+			local b = page.scopeButtons[e[1]]
+			if b then
+				b:SetWidth(bw)
+				b:ClearAllPoints()
+				b:SetPoint("TOPLEFT", page.scopes, "TOPLEFT", (k - 1) * (bw + gap), 0)
+			end
+		end
+	end
 	for key, b in pairs(page.scopeButtons) do
 		b:SetLabel(L(b.text))
 		b:SetActive(key == scope)
 	end
 	-- the faction switches (not over the plan: it is always your own quests)
 	local faction = QL.DungeonFactionFilter()
-	page.factions:SetShown(scope ~= "plan")
-	page.list:SetPoint("TOPLEFT", 0, scope ~= "plan" and -164 or -136)
+	local questScope = scope ~= "plan" and scope ~= "loot"
+	page.factions:SetShown(questScope)
+	page.list:SetPoint("TOPLEFT", 0, questScope and -164 or -136)
 	for key, b in pairs(page.factionButtons) do
 		b:SetLabel(L(b.text))
 		b:SetActive(key == faction)
@@ -980,6 +1661,10 @@ local function renderDungeonQuests(page, ctx, area)
 	page.addRoute.area, page.addRoute.count = area, toRoute
 	if scope == "plan" then
 		renderDungeonPlan(page, ctx, area, list)
+		return
+	end
+	if scope == "loot" then
+		renderDungeonLoot(page, ctx, area, list)
 		return
 	end
 	local rows = {}
@@ -1433,6 +2118,22 @@ end
 local function renderMain(animate)
 	local T, C = QL.Theme, QL.Theme.C
 	win.info:SetShown(false)
+	-- a dungeon's loot (the Loot switch): the picked boss and its gear in the middle
+	local lootArea = QL.DB().page == "dungeons" and type(QL.DB().dungeonsArea) == "number" and QL.DungeonScope() == "loot"
+		and QL.DB().dungeonsArea or nil
+	if lootArea and QL.IndexReady() then
+		setEmpty(nil)
+		win.canvasScroll:Hide()
+		win.zoneMap:Hide()
+		win.shownDungeon, win.shownMapArea = nil, nil
+		showLootPanel(win.lootPanel, win.dungeonsPage.lootData, lootArea)
+		-- the right-hand pane: what helps you here, the boss's quests, the pinned item
+		win.inspector.frame:Hide()
+		showLootSide(win.lootSide, win.dungeonsPage.lootData, lootArea, QL.Context())
+		return
+	end
+	win.lootPanel:Hide()
+	if win.lootSide:IsShown() then win.lootSide:Hide(); win.inspector.frame:Show() end
 	if QL.DataStatus() ~= "ok" then
 		win.tree:Clear()
 		setEmpty(L("QuestieDB is missing"), L("QuestLineage reads its quest data from the QuestieDB addon."))
@@ -1625,6 +2326,10 @@ function QL.RenderWindow(animate)
 	win.searchPage:SetShown(page == "search")
 	win.headerSub:SetText(L("Quest chains"))
 	if win.brand then win.brand:Refresh() end
+	if win.newsBadge then
+		win.newsBadge.text:SetText(L("NEW"))
+		win.newsBadge:SetShown(QL.WhatsNewUnseen and QL.WhatsNewUnseen() or false)
+	end
 	local tr = QL.UseTurkish()
 	win.langEN:SetActive(not tr)
 	win.langTR:SetActive(tr)
@@ -1823,6 +2528,25 @@ local function createWindow()
 		f.brand:SetPoint("LEFT", f.headerSub, "RIGHT", 14, 0)
 		f.brand:SetFrameLevel(header:GetFrameLevel() + 5)
 	end
+	-- "NEW": the What's new pages of this version not seen yet (WhatsNew.lua); a click opens them
+	f.newsBadge = CreateFrame("Button", nil, header)
+	f.newsBadge:SetSize(46, 18)
+	f.newsBadge:SetPoint("LEFT", f.brand or f.headerSub, "RIGHT", 12, 0)
+	f.newsBadge:SetFrameLevel(header:GetFrameLevel() + 6)
+	f.newsBadge.bg = T.Fill(f.newsBadge, C.accent2)
+	f.newsBadge.text = T.Text(f.newsBadge, 10, { 1, 1, 1, 1 }, nil, true)
+	f.newsBadge.text:SetPoint("CENTER")
+	f.newsBadge.text:SetJustifyH("CENTER")
+	f.newsBadge:SetScript("OnClick", function() if QL.ShowWhatsNew then QL.ShowWhatsNew(1) end end)
+	f.newsBadge:SetScript("OnEnter", function(self)
+		local tip = QL.Tip()
+		tip:SetOwner(self, "ANCHOR_BOTTOM")
+		tip:AddLine(L("What's new"), 1, 1, 1)
+		tip:AddLine(L("What changed in this version. Click to read it."), 0.75, 0.75, 0.75, true)
+		tip:Show()
+	end)
+	f.newsBadge:SetScript("OnLeave", function() QL.Tip():Hide() end)
+	f.newsBadge:Hide()
 	local close = T.CloseButton(f)
 	close:SetPoint("TOPRIGHT", -10, -10)
 	close:SetFrameLevel(header:GetFrameLevel() + 5)
@@ -1892,6 +2616,8 @@ local function createWindow()
 			if key == "dungeons" and QL.DB().page == "dungeons" then QL.DB().dungeonsArea = nil end
 			QL.ShowPage(key)
 		end)
+		-- a "NEW" dot on a feature new in this version (WhatsNew.lua)
+		if key == "dungeons" and QL.NewDot then QL.NewDot(b, "dungeonsRail", b, "TOPRIGHT", -12, -12) end
 		f[item[1]] = b
 		y = y - 64
 	end
@@ -2115,7 +2841,7 @@ local function createWindow()
 	dp.scopeButtons = {}
 	do
 		local x = 0
-		for _, e in ipairs({ { "all", "All", 52 }, { "inside", "Inside", 62 }, { "outside", "Outside", 70 }, { "plan", "Plan", 62 } }) do
+		for _, e in ipairs({ { "all", "All", 52 }, { "inside", "Inside", 62 }, { "outside", "Outside", 70 }, { "plan", "Plan", 62 }, { "loot", "Loot", 70 } }) do
 			local b = T.Button(dp.scopes, e[3], 24)
 			b:SetPoint("TOPLEFT", x, 0)
 			x = x + e[3] + 4
@@ -2130,6 +2856,7 @@ local function createWindow()
 				inside = "Quests done inside the dungeon (their pick-up or turn-in may be outside).",
 				outside = "Quests done outside: prerequisites, quests that lead to it, and what it opens.",
 				plan = "A plan for the dungeon: what to do before you go in, inside, and the turn-ins after.",
+				loot = "What the dungeon's bosses drop, upgrades for you marked. From the database and what you looted inside yourself; no drop rates.",
 			}
 			b:SetScript("OnEnter", function(self)
 				if enter then enter(self) end
@@ -2144,6 +2871,7 @@ local function createWindow()
 				QL.Tip():Hide()
 			end)
 			dp.scopeButtons[e[1]] = b
+			if e[1] == "loot" and QL.NewDot then QL.NewDot(b, "dungeonLoot") end
 		end
 	end
 	dp.scopes:Hide()
@@ -2251,6 +2979,8 @@ local function createWindow()
 	f.inspector.frame:SetPoint("TOPRIGHT", 0, -HEADER_H)
 	f.inspector.frame:SetPoint("BOTTOMRIGHT")
 	f.inspector.frame:SetWidth(INSPECTOR_W)
+	-- over it while a dungeon's loot shows (the Loot switch)
+	f.lootSide = buildLootSide(f)
 	local info = CreateFrame("Frame", nil, main)
 	info:SetPoint("TOPLEFT"); info:SetPoint("TOPRIGHT")
 	info:SetHeight(INFO_H)
@@ -2346,6 +3076,9 @@ local function createWindow()
 		if spotView then spotView = nil else mapMode = false end
 		QL.RenderWindow(true)
 	end)
+
+	-- main: a dungeon's loot (the Loot switch), over the map
+	f.lootPanel = buildLootPanel(main)
 
 	-- My adventure (Adventure.lua): the route planner page over the list and tree
 	QL.BuildAdventure(f, RAIL_W, HEADER_H)
@@ -2477,3 +3210,9 @@ QL.On("ARROW_CHANGED", schedule)
 QL.On("ROUTE_CHANGED", schedule)
 QL.Event("ZONE_CHANGED_NEW_AREA", schedule)
 QL.Event("PLAYER_ENTERING_WORLD", schedule)
+
+-- the What's new pages were seen: the "NEW" badge goes
+QL.On("WHATS_NEW_SEEN", function()
+	local w = rawget(_G, "QuestLineageFrame")
+	if w and w.newsBadge then w.newsBadge:Hide() end
+end)

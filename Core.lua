@@ -75,6 +75,12 @@ QL.defaults = {
 	gearQuests = true, -- quests whose rewards beat your gear get a mark and a line (an estimate)
 	ahPanel = true, -- a "For you" panel beside the auction house: scan for gear upgrades
 	ahBudget = 50, -- per cent of your money an auction may cost before it is marked over budget
+	whatsNewAuto = true,  -- the What's new window opens once after an update (WhatsNew.lua)
+	gearWithCharacter = true, -- the gear window opens beside the character window (C) and closes with it
+	gearDockX = 4,        -- how far right of the character window it sits, in pixels (-150 to 300)
+	gearStyle = "blizzard", -- the gear window's look: "blizzard" (gold-edged dialog) | "theme"
+	gearTab = "upgrades", -- the gear window's tab: upgrades | auction | equipped
+	gearFilter = "all",   -- the gear window's list: all | weapon | armor | jewel
 	gearOld = 10, -- the gear window calls an item old this many levels below yours (half: getting old)
 	routeForecast = true, -- the level and XP a route / My adventure plan leaves you at (an estimate)
 	trainerAlert = true, -- a card after a level up naming the skills the class trainer now has
@@ -339,6 +345,8 @@ function QL.Command(msg)
 		else QL.ShowAuctionPanel(); QL.AuctionDebug() end
 	elseif cmd == "zone" or cmd == "bolge" or cmd == "bölge" then
 		if QL.ToggleZoneProgress then QL.ToggleZoneProgress() else QL.Chat(L("The arrow is not loaded: quit the game fully and start it again (new files need a restart).")) end
+	elseif cmd == "yenilikler" or cmd == "news" or cmd == "whatsnew" then
+		if QL.ShowWhatsNew then QL.ShowWhatsNew() else QL.Chat(L("The arrow is not loaded: quit the game fully and start it again (new files need a restart).")) end
 	elseif cmd == "tour" or cmd == "tur" then
 		if QL.StartTour then QL.StartTour() else QL.Chat(L("The arrow is not loaded: quit the game fully and start it again (new files need a restart).")) end
 	elseif cmd == "routes" or cmd == "rotalar" then
@@ -380,6 +388,7 @@ function QL.Command(msg)
 		QL.Chat("/ql line  " .. L("why the route line shows on the maps, or not"))
 		QL.Chat("/ql zone  " .. L("how much of your zone you have done"))
 		QL.Chat("/ql tour  " .. L("a short tour of QuestLineage"))
+		QL.Chat("/ql news  " .. L("what is new in this version (also /ql yenilikler)"))
 		QL.Chat("/ql routes  " .. L("your routes: the running one and up to 9 waiting"))
 		QL.Chat("/ql gear  " .. L("your gear against your level, and quest rewards that replace it"))
 		QL.Chat("/ql ah [scan|test]  " .. L("gear upgrades at the auction house (open it first)"))

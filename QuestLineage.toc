@@ -63,4 +63,5 @@ MinimapButton.lua
 Hooks.lua
 Items.lua
 Options.lua
+WhatsNew.lua
 Tour.lua

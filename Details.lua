@@ -391,6 +391,7 @@ end
 function QL.DungeonDebug(arg)
 	local word, rest = tostring(arg or ""):match("^%s*(%S*)%s*(.-)%s*$")
 	if word == "test" then return QL.DungeonProbe(rest) end
+	if (word == "loot" or word == "ganimet") and QL.DungeonLootDebug then return QL.DungeonLootDebug(rest) end
 	if word == "map" or word == "harita" then
 		if (rest == "test" or rest == "debug") and QL.DungeonMapDebug then return QL.DungeonMapDebug() end
 		if QL.ToggleDungeonMapWindow then QL.ToggleDungeonMapWindow(tonumber(rest)) end
@@ -918,12 +919,9 @@ end
 -- The quest's story text. WoWTR has it for every translated quest (Turkish); otherwise the
 -- client only knows it for quests in the log, read without leaving the log's selection changed.
 function QL.QuestDescription(id)
-	if QL.UseTurkish() then
-		local row = QTR_QuestData[tostring(id)]
-		if type(row) == "table" and type(row.Description) == "string" and row.Description ~= "" then
-			return (row.Description:gsub("%$[Bb]", "\n"))
-		end
-	end
+	-- WoWTR's text, with $B, $N, $R, $C and $G filled in as the game does (Locale.lua)
+	local tr = QL.QuestText and QL.QuestText(id, "Description")
+	if tr then return tr end
 	local ctx = QL.Context and QL.Context()
 	if not ctx or not ctx.log[id] then return nil end
 	if C_QuestLog and C_QuestLog.GetSelectedQuest and C_QuestLog.SetSelectedQuest and GetQuestLogQuestText then

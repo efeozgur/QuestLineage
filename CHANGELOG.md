@@ -2,11 +2,40 @@
 
 ## 0.2.4 (not released yet)
 
+### Fixed
+- **Quest card: the game's quest window showed beside it.** The game's window no longer opens at
+  all while the card stands in for it (it showed beside the card, WoWTR's parts on it). Should the
+  card not show for a quest, the game's window opens instead. `/ql kart` reports the state.
+- **Quest card: hand-in and progress texts in Turkish.** They came in English although WoWTR has
+  them; now WoWTR's text is used, with your name, race, class and $G forms filled in.
+
 ### New
+- **Dungeon loot.** A "Loot" switch over a dungeon lists the gear every boss drops (weapons and
+  armour only, none above your level), in the game's boss order, then the dungeon's other creatures: each item with its slot, item level and required level,
+  the game's tooltip with a comparison, and a ▲ when it beats what you wear. From the database and
+  from what you loot inside yourself (remembered, so the list fills in over time). No drop rates: no
+  source QuestLineage may include has them. Shift-click links an item, Ctrl-click tries it on.
+  `/ql dungeon loot` shows what the list is made of. The right-hand pane lists what in the dungeon is
+  an upgrade for you, the quests that need the picked boss, and the item you click: its stats, what
+  it replaces, who drops it and which other dungeons drop it too.
+- **What's new.** After an update, four short pages on what changed (dungeon quests, your own route
+  through a dungeon, your place inside), each with a "Try it" button. Once per version; again with
+  `/ql news`, the General settings or the "NEW" badge in the header. New features also carry a small
+  "NEW" dot on their own buttons until you click them.
 - **"Where?" bar: arrival.** Reaching the place you picked on the bar (flight master, repair, inn...)
   shows a "You have reached your destination" card and the arrow goes away; if you left a route for
   it, the arrow turns back to the route's next stop. Off with "Close the arrow when I reach the place"
   ("Where?" bar settings, On arrival).
+- **Gear window beside the character window.** Opening the character window (C) opens the gear
+  window on its right; closing it closes both. Dragged away or opened by hand, the gear window stays
+  on its own. Off with "Show the gear window beside the character window (C)" (Gear settings).
+- **Gear window reworked.** A Blizzard look (gold-edged dialog like the character window; the old
+  theme stays a choice in Gear settings), the average item level of what you wear with a bar against
+  your level, filter buttons (All / Weapons / Armour / Jewellery), the game's item comparison on
+  upgrade rows ("Replaces: ..."), and on a quest reward: click points the arrow, right-click opens the
+  quest. Beside the character window it can be shifted left or right (Gear settings). Three tabs
+  instead of one long list: upgrades from quests (first, your log's then the ones nearby, each with
+  how many levels it gains), the auction house scan, and what you wear.
 - **Side tabs: icons only.** The Route planner, Zone progress and Dungeons tabs beside the current
   quest window show just their icon; hovering slides the tab out with its name. Their tooltips are gone.
 - **Dungeons tab.** A new button on the navigation rail lists every dungeon, raid and battleground

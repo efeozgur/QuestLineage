@@ -230,6 +230,174 @@ function QL.DungeonEncounters(area)
 	return out
 end
 
+-- Loot ------------------------------------------------------------------------------------------------
+-- What a dungeon's creatures drop: QuestieDB's npcDrops (index.drops, Data.lua) and what the player
+-- looted inside themselves (QuestLineageDB.dungeonLoot[npc][item], below: QuestieDB lists drops mainly
+-- for quest items, so this fills the rest over time). Grouped by boss in the game's order
+-- (QL.DungeonEncounters; every creature of the dungeon with a boss's name counts as that boss), then
+-- the dungeon's other creatures. No drop rates: no source QuestLineage may ship has them.
+--   QL.DungeonLoot(area) -> { bosses = { {name, npc, encounter, items = {item ids}} }, others = {ids}, total }
+local lootCache = {}
+QL.On("INDEX_READY", function() lootCache = {} end)
+
+local function learnedLoot()
+	local db = QuestLineageDB
+	if type(db) ~= "table" then return nil end
+	db.dungeonLoot = type(db.dungeonLoot) == "table" and db.dungeonLoot or {}
+	return db.dungeonLoot
+end
+
+function QL.DungeonLoot(area)
+	if lootCache[area] then return lootCache[area] end
+	local res = { bosses = {}, others = {}, total = 0 }
+	local index = QL.index
+	if not index then return res end
+	local inDungeon, bossOf = {}, {}
+	local bosses = {}
+	for i, e in ipairs(QL.DungeonEncounters(area)) do
+		local b = { name = e.name, npc = e.npc, encounter = e.id, items = {}, has = {} }
+		res.bosses[i] = b
+		bosses[e.name:lower()] = b
+	end
+	for _, npc in ipairs(index.dungeonNpcs and index.dungeonNpcs[area] or {}) do
+		inDungeon[npc] = true
+		local name = QL.N(npc, "name")
+		local b = type(name) == "string" and bosses[name:lower()]
+		if b then bossOf[npc] = b end
+	end
+	local others, otherHas, counted = res.others, {}, {}
+	local function add(item, npc)
+		local b = bossOf[npc]
+		if b then
+			if not b.has[item] then b.has[item] = true; b.items[#b.items + 1] = item end
+		elseif inDungeon[npc] then
+			if not otherHas[item] then otherHas[item] = true; others[#others + 1] = item end
+		else
+			return
+		end
+		if not counted[item] then counted[item] = true; res.total = res.total + 1 end
+	end
+	for _, d in ipairs(index.drops or {}) do
+		for _, npc in ipairs(QL.Ids(d[2])) do add(d[1], npc) end
+	end
+	for npc, items in pairs(learnedLoot() or {}) do
+		if type(items) == "table" then for item in pairs(items) do add(tonumber(item), tonumber(npc)) end end
+	end
+	-- an item a boss drops is not listed again under the other creatures
+	local kept = {}
+	for _, item in ipairs(others) do
+		local onBoss = false
+		for _, b in ipairs(res.bosses) do if b.has[item] then onBoss = true end end
+		if not onBoss then kept[#kept + 1] = item end
+	end
+	res.others = kept
+	if QL.index then lootCache[area] = res end
+	return res
+end
+
+-- Inside a dungeon, what a creature of it drops (uncommon or better) is remembered: the loot list fills
+-- in where the database has nothing (QuestLineageDB.dungeonLoot[npc][item] = true, account wide).
+local function npcOfGuid(guid)
+	if type(guid) ~= "string" then return nil end
+	local kind, _, _, _, _, id = strsplit("-", guid)
+	if kind ~= "Creature" and kind ~= "Vehicle" then return nil end
+	return tonumber(id)
+end
+
+function QL.LearnDungeonLoot(npc, item)
+	local store = learnedLoot()
+	if not (store and npc and item) then return false end
+	store[npc] = type(store[npc]) == "table" and store[npc] or {}
+	if store[npc][item] then return false end
+	store[npc][item] = true
+	lootCache = {}
+	return true
+end
+
+QL.Event("LOOT_OPENED", function()
+	local area = QL.PlayerDungeon and QL.PlayerDungeon()
+	if not area then return end
+	if not (GetNumLootItems and GetLootSlotLink and GetLootSourceInfo and strsplit) then return end
+	local okN, n = pcall(GetNumLootItems)
+	if not okN or type(n) ~= "number" then return end
+	for slot = 1, n do
+		local okL, link = pcall(GetLootSlotLink, slot)
+		local item = okL and type(link) == "string" and tonumber(link:match("item:(%d+)"))
+		local quality
+		if GetLootSlotInfo then
+			local okI, _, _, _, _, q = pcall(GetLootSlotInfo, slot)
+			if okI then quality = tonumber(q) end
+		end
+		if item and (quality == nil or quality >= 2) then
+			local okS, guid = pcall(GetLootSourceInfo, slot)
+			local npc = okS and npcOfGuid(guid)
+			if npc and QL.index and QL.index.dungeonNpcs and QL.index.dungeonNpcs[area] then
+				for _, id in ipairs(QL.index.dungeonNpcs[area]) do
+					if id == npc then QL.LearnDungeonLoot(npc, item); break end
+				end
+			end
+		end
+	end
+end)
+
+-- the client sends item details later than asked: the Loot list is drawn again (at most every 0.5 s)
+local lootRedrawDue = false
+QL.Event("GET_ITEM_INFO_RECEIVED", function()
+	if lootRedrawDue then return end
+	local w = rawget(_G, "QuestLineageFrame")
+	if not (w and w:IsShown() and QL.DB().page == "dungeons" and QL.DungeonScope and QL.DungeonScope() == "loot") then return end
+	lootRedrawDue = true
+	local function go() lootRedrawDue = false; if QL.RenderWindow then pcall(QL.RenderWindow, false) end end
+	if C_Timer and C_Timer.After then C_Timer.After(0.5, go) else go() end
+end)
+
+-- the creatures that count as a boss: its own and every creature of the dungeon with its name
+local function bossNpcSet(area, entry)
+	local set = {}
+	if entry.npc then set[entry.npc] = true end
+	local want = entry.name and entry.name:lower()
+	for _, npc in ipairs(QL.index and QL.index.dungeonNpcs and QL.index.dungeonNpcs[area] or {}) do
+		local n = QL.N(npc, "name")
+		if want and type(n) == "string" and n:lower() == want then set[npc] = true end
+	end
+	return set
+end
+
+-- the quests of a dungeon that need this boss: its creature as a task, or an item it drops
+function QL.BossQuests(area, entry, ctx)
+	local out = {}
+	if not entry or entry.other then return out end
+	local npcs = bossNpcSet(area, entry)
+	local drops = {}
+	for _, b in ipairs((QL.DungeonLoot and QL.DungeonLoot(area) or {}).bosses or {}) do
+		if b.name == entry.name then for _, item in ipairs(b.items) do drops[item] = true end end
+	end
+	for _, row in ipairs(QL.DungeonRelated and QL.DungeonRelated(area, ctx) or {}) do
+		if row.mine ~= false then
+			for _, t in ipairs(QL.QuestTasks(row.id)) do
+				if (t.kind == "npc" and (npcs[t.id] or (t.npc and npcs[t.npc]))) or (t.kind == "item" and drops[t.id]) then
+					out[#out + 1] = row
+					break
+				end
+			end
+		end
+	end
+	return out
+end
+
+-- /ql dungeon loot [area]: what the loot list is made of
+function QL.DungeonLootDebug(area)
+	area = tonumber(area) or QL.PlayerDungeon() or QL.DB().dungeonsArea
+	if type(area) ~= "number" then QL.Chat(L("Open a dungeon on the Dungeons tab, or go into one.")); return end
+	local loot = QL.DungeonLoot(area)
+	local info = QL.DungeonInfo(area)
+	QL.Chat(("loot of %s (%d): %d items · database drops indexed: %d"):format(tostring(info and info.name), area, loot.total, #(QL.index and QL.index.drops or {})))
+	for _, b in ipairs(loot.bosses) do
+		QL.Chat(("  %s (creature %s): %d items"):format(b.name, tostring(b.npc), #b.items))
+	end
+	QL.Chat(("  other creatures: %d items"):format(#loot.others))
+end
+
 -- a point's boss name: the creature's, else the encounter's
 function QL.DRouteBossName(area, p)
 	if not p then return nil end
@@ -1044,6 +1212,7 @@ function QL.DungeonRouteBar(map)
 		map.dungeonView.edit = not map.dungeonView.edit
 		redraw()
 	end, "Click on the map to add a point, Shift-click to put one between two, drag a point to move it, right-click to remove it.")
+	if QL.NewDot then QL.NewDot(bar.edit, "dungeonEdit") end
 	bar.undo = button(48, "Undo", function(a) QL.DRouteUndo(a) end, "Takes back the last change.")
 	bar.clear = button(54, "Clear", function(a)
 		confirm(L("CLEAR ROUTE"), L("Remove every point of this route?"), function() QL.DRouteClear(a) end)

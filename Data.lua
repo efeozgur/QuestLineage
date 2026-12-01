@@ -143,6 +143,13 @@ local function indexItem(index, itemId)
 		if not list then list = {}; index.rewards[q] = list end
 		list[#list + 1] = itemId
 	end
+	-- index.drops = { {item, npcDrops}, ... }: items creatures drop, matched to a dungeon's bosses
+	-- later (QL.DungeonLoot, DungeonRoute.lua); the creatures pass runs after the items
+	local drops = QL.I(itemId, "npcDrops")
+	if type(drops) == "table" and next(drops) ~= nil then
+		index.drops = index.drops or {}
+		index.drops[#index.drops + 1] = { itemId, drops }
+	end
 end
 
 -- index.byZone[area] = quest ids: the quest's own zone, and the zones its givers stand in
