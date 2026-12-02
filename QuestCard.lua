@@ -299,6 +299,41 @@ local function rewardTile(i)
 	return t
 end
 
+-- Where the work of a quest not taken yet is: the nearest spot of its objectives, else of its hand-in.
+-- -> QL.Locate's answer ({ point, dist } or { otherMap }), the stage
+local function workSpot(id)
+	if not (id and QL.QuestStageTarget and QL.Locate) then return nil end
+	for _, stage in ipairs({ "objective", "turnin" }) do
+		local t = QL.QuestStageTarget(id, stage)
+		if t and t.points and #t.points > 0 then
+			local loc = QL.Locate(t)
+			if loc and (loc.point or loc.otherMap) then return loc, stage end
+		end
+	end
+	return nil
+end
+
+-- "640 yd away" (straight line), or "In Mulgore" when it is on another map; nil when unknown
+local function workDistance(id)
+	local loc = workSpot(id)
+	if not loc then return nil end
+	if loc.dist and QL.FormatDistance then return L("%s away"):format(QL.FormatDistance(loc.dist)) end
+	if loc.otherMap and QL.MapName then
+		local name = QL.MapName(loc.otherMap.map)
+		if name then return L("In %s"):format(name) end
+	end
+	return nil
+end
+
+-- "Show on map": the world map on that spot, the way mark on it
+function QL.ShowQuestOnMap(id)
+	local loc = workSpot(id)
+	local spot = loc and (loc.point or loc.otherMap) -- otherMap is the spot itself
+	if not spot or not (QL.ShowSpotOnWorldMap and QL.ShowSpotOnWorldMap(spot)) then
+		QL.Print(L("No location data"), "warn")
+	end
+end
+
 -- A row of the NPC's quest list (also used for its group headings).
 local function listRow(i)
 	local T, C = QL.Theme, QL.Theme.C
@@ -523,6 +558,10 @@ local function build()
 	card.showList:SetPoint("TOPLEFT", 14, -10)
 	card.showList:SetScript("OnClick", function() if card.questId then QL.Open(card.questId) end end)
 	card.chainButton = card.showList -- older name
+	-- the world map on the quest's work, the way mark on it (a quest on offer only)
+	card.mapBtn = T.Button(foot, 110, 30)
+	card.mapBtn:SetPoint("TOPRIGHT", -14, -10)
+	card.mapBtn:SetScript("OnClick", function() if card.questId then QL.ShowQuestOnMap(card.questId) end end)
 
 	-- closing the card while the game's window is hidden ends the conversation (nothing else
 	-- would be left on screen to answer the NPC)
@@ -589,6 +628,10 @@ function QL.RefreshCardFooter()
 	local quest = mode ~= "list"
 	card.showList:SetShown(quest)
 	card.accept:SetShown(quest)
+	-- a quest on offer also gets "Show on map", beside the list button (which then gives it room)
+	local onOffer = mode == "detail"
+	card.mapBtn:SetShown(onOffer)
+	card.showList:SetWidth(onOffer and (W - 28 - 118) or (W - 28))
 	card.foot:SetHeight(quest and FOOT_H or FOOT_SHORT)
 	card.scroll:ClearAllPoints()
 	card.scroll:SetPoint("TOPLEFT", 0, -HERO_H - 12)
@@ -602,7 +645,8 @@ function QL.RefreshCardFooter()
 	card.accept.ready = ready
 	card.decline:SetLabel(mode == "detail" and L("Decline") or L("Close"))
 	card.showList:SetLabel(L("Show the quest in the quest list"))
-	for _, b in ipairs({ card.accept, card.decline, card.showList }) do
+	card.mapBtn:SetLabel(L("Show on map"))
+	for _, b in ipairs({ card.accept, card.decline, card.showList, card.mapBtn }) do
 		T.SetFont(b.label, 12, true)
 		b.label:SetTextColor(unpack(b == card.accept and (ready and C.text or C.dim) or C.muted))
 		b.label:Show()
@@ -620,6 +664,7 @@ function QL.RefreshCardFooter()
 		card.accept.label:SetTextColor(a[1], a[2], a[3], 1)
 		card.decline.label:SetTextColor(g[1], g[2], g[3], 1)
 		card.showList.label:SetTextColor(g[1], g[2], g[3], 1)
+		card.mapBtn.label:SetTextColor(g[1], g[2], g[3], 1)
 	end
 end
 
@@ -1042,6 +1087,8 @@ local function drawList(entries, ctx)
 			if xp then sub[#sub + 1] = hex(C.accent) .. QL.XPText(xp) .. "|r" end
 			local dungeon = known and QL.DungeonMarkup(e.id, true)
 			if dungeon then sub[#sub + 1] = dungeon end
+			local away = known and workDistance(e.id)
+			if away then sub[#sub + 1] = hex(C.muted) .. away .. "|r" end
 			r.icon:SetTexture(MEDIA .. "quest_mark")
 			local ic = e.trivial and C.dim or C.accent
 			r.icon:SetVertexColor(ic[1], ic[2], ic[3], 1)
@@ -1170,6 +1217,9 @@ function QL.ShowQuestCardMode(mode, id)
 	end
 	local npc = UnitName and call(UnitName, "npc")
 	if npc then meta[#meta + 1] = hex(C.muted) .. npc .. "|r" end
+	-- a quest on offer: how far its work is from you (straight line)
+	local away = mode == "detail" and known and workDistance(id)
+	if away then meta[#meta + 1] = hex(C.accent) .. away .. "|r" end
 	card.meta:SetText(table.concat(meta, "  ·  "))
 	local xp = (mode == "complete" and tonumber(call(rawget(_G, "GetRewardXP")))) or (known and QL.QuestXPAt(id, ctx.level))
 	if xp and xp <= 0 then xp = nil end

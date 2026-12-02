@@ -3456,6 +3456,13 @@ function QL.Open(arg, opts)
 		focusId = id
 		if not (opts and opts.keepMap) then mapMode = false end
 		spotView = nil
+		-- My adventure is the route planner: it has no tree. A quest asked for from elsewhere (the quest
+		-- card's "Show the quest in the quest list", a right-click) opens on the Quests place's own page
+		if QL.DB().page == "adventure" then
+			local g = QL.DB().groupPage
+			local back = type(g) == "table" and g.quests or nil
+			QL.DB().page = (back and QL.PageGroup(back) == "quests") and back or "quests"
+		end
 		if win:IsShown() then QL.RenderWindow() else win:Show() end
 		return
 	end

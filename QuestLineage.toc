@@ -34,6 +34,7 @@ Route.lua
 Plan.lua
 MapRoute.lua
 Paths.lua
+Waypoint.lua
 FDRDungeons.lua
 FDRFloors.lua
 FDREncounters.lua
@@ -50,6 +51,7 @@ QuickBar.lua
 Toast.lua
 Current.lua
 ZoneProgress.lua
+TurnIns.lua
 QuestActions.lua
 Plates.lua
 QuestAreas.lua
@@ -58,6 +60,7 @@ QuestIcons.lua
 Nearby.lua
 MyQuests.lua
 Trainer.lua
+Spells.lua
 Gather.lua
 Gear.lua
 Auction.lua

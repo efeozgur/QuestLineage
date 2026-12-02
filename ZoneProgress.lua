@@ -520,6 +520,8 @@ function QL.CheckZoneProgress(area)
 	-- the confusion; the next zone change shows the progress as usual
 	if type(QuestLineageDB) == "table" and not QuestLineageDB.tourDone then return false end
 	if QL.tourShown then return false end
+	-- the quests-to-hand-in window opens on this city entry (TurnIns.lua): one window at a time
+	if QL.TurnInsWouldShow and QL.TurnInsWouldShow() then return false end
 	if win and win:IsShown() and not win.auto then return false end -- opened by hand: leave it
 	local z = QL.ZoneProgress(area, QL.Context())
 	if not z then return false end

@@ -53,6 +53,13 @@ QL.defaults = {
 	nearbyOffers = true,
 	zoneProgressRange = 30, -- zone progress window: your level +-N on its map and list (30 = every level)
 	zoneProgressAuto = true,
+	turnInsAuto = true,
+	nearbyAbove = 2, -- new quests nearby: up to this many levels above yours (0-10)
+	nearbyBelow = 4, -- ... and this many below (0-10)
+	nearbyRadius = 1000, -- ... and within this many yards (250-3000): the card and the Nearby quests window
+	spellsCheck = true, -- after the trainer: list new skills and upgrades, check the action bars (Spells.lua)
+	spellsRemind = true, -- at login: what you learned and never put on a bar
+	spellsAutoReplace = false, -- put an upgrade in the old rank's slot without asking
 	currentPlannerButton = true, -- a "Route planner" button beside the current quest window -- the zone progress window opens on a first visit, and once a quest there is done since -- a card when quests for your level (the route's planning rules) are near and not taken yet   -- a "Where?" click marks the place (and the others nearby) on the world map  -- the tip with the nearest places while hovering an icon
 	quickBarTipCount = 3, -- how many places the tip lists (1-5)
 	serviceArriveClose = true, -- a "Where?" place reached: say so and take the arrow away (or back to the route)
@@ -346,11 +353,12 @@ function QL.Command(msg)
 	elseif cmd == "reroute" or cmd == "yenidenhesapla" then
 		if QL.RecalculateRoute then QL.RecalculateRoute() end
 	elseif cmd == "nearby" or cmd == "yakin" or cmd == "yakın" then
-		-- look around now, as if told about nothing yet this session: the card, and its window
+		-- look around now, as if told about nothing yet this session: the card, as when you walk (a
+		-- click on it opens the window; with toasts off the card is only a chat line, so the window opens)
 		if QL.ResetNearbyOffers then QL.ResetNearbyOffers() end
 		local list = QL.CheckNearbyOffers and QL.CheckNearbyOffers(true)
 		if list and #list > 0 then
-			if QL.ShowQuestPreview then QL.ShowQuestPreview(list) end
+			if QL.DB().toasts == false and QL.ShowQuestPreview then QL.ShowQuestPreview(list) end
 		else
 			QL.Chat(L("No quests to take around you right now (your level limit and the plan's search radius apply; not in combat or on a taxi)."))
 		end
@@ -396,6 +404,13 @@ function QL.Command(msg)
 		if QL.PatrolDebug then QL.PatrolDebug(rest) end
 	elseif cmd == "quests" or cmd == "gorevler" or cmd == "görevler" then
 		if QL.ToggleMyQuests then QL.ToggleMyQuests() else QL.Chat(L("The arrow is not loaded: quit the game fully and start it again (new files need a restart).")) end
+	elseif cmd == "spells" or cmd == "yetenek" or cmd == "yetenekler" then
+		if not QL.ToggleSpells then QL.Chat(L("The arrow is not loaded: quit the game fully and start it again (new files need a restart)."))
+		elseif rest == "test" then QL.SpellsTest()
+		elseif rest == "demo" then QL.SpellsDemo()
+		else QL.ToggleSpells() end
+	elseif cmd == "handin" or cmd == "teslim" then
+		if QL.ToggleTurnIns then QL.ToggleTurnIns() else QL.Chat(L("The arrow is not loaded: quit the game fully and start it again (new files need a restart).")) end
 	elseif cmd == "routes" or cmd == "rotalar" then
 		if QL.ShowRoutesWindow then QL.ShowRoutesWindow() end
 	elseif cmd == "gear" or cmd == "ekipman" then

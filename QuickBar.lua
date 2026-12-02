@@ -118,6 +118,9 @@ local PROF_ICONS = {
 	Leatherworking = { "Trade_LeatherWorking", "INV_Misc_ArmorKit_17" }, Mining = { "Trade_Mining" },
 	Skinning = { "INV_Misc_Pelt_Wolf_01" }, Tailoring = { "Trade_Tailoring" }, Cooking = { "INV_Misc_Food_15" },
 	["First Aid"] = { "Spell_Holy_SealOfSacrifice" }, Fishing = { "Trade_Fishing" },
+	-- the game's own profession icons (the ones its trade skill window uses)
+	Jewelcrafting = { "INV_Misc_Gem_01", "INV_Misc_Gem_Variety_01", "INV_Misc_Gem_Opal_01" },
+	Inscription = { "INV_Inscription_Tradeskill01", "INV_Misc_Note_01", "INV_Misc_Book_09" },
 }
 QL.QUICKBAR_GAME_ICONS, QL.QUICKBAR_PROF_ICONS = GAME_ICONS, PROF_ICONS
 local gamePick = {}
@@ -314,13 +317,15 @@ local function fillPanel()
 		y = y - 18
 		for i, key in ipairs(keys) do
 			local b = panel.tiles[key]
+			local isProf = key:sub(1, 5) == "prof:"
+			local short = isProf and L(key:sub(6)) or (QL.SERVICE_BY_KEY[key] and L(QL.SERVICE_BY_KEY[key].label) or key)
 			if not b then
-				local isProf = key:sub(1, 5) == "prof:"
-				local short = isProf and L(key:sub(6)) or (QL.SERVICE_BY_KEY[key] and L(QL.SERVICE_BY_KEY[key].label) or key)
 				b = serviceButton(panel, key, 30, short)
 				b:SetSize(TILE_W, TILE_H)
 				panel.tiles[key] = b
 			end
+			-- the name every time: the language may have changed since the tile was made
+			if b.caption then b.caption:SetText(short) end
 			-- a known profession is lit in the accent
 			b:SetActive(known[key:sub(6)] and true or false)
 			local col, row = (i - 1) % COLS, math.floor((i - 1) / COLS)
@@ -606,6 +611,10 @@ function QL.RefreshQuickBarIcons()
 	pcall(QL.RefreshServiceMap)
 end
 QL.On("THEME_CHANGED", function() if bar then QL.RefreshQuickBarIcons() end end)
+-- the language changed: the open "more" panel in it (the bar's own icons say their names in tips)
+QL.On("SETTING_CHANGED", function(key)
+	if key == "lang" and panel and panel:IsShown() then pcall(fillPanel) end
+end)
 
 function QL.ResetQuickBarPosition()
 	QL.DB().quickBarPoint = nil

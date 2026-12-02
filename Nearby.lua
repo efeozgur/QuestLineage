@@ -539,7 +539,8 @@ local offered = {}      -- questId -> true once told (this session)
 local offerState = { at = -1000 }
 
 -- Pure: the plan's quests not taken yet and not told about, in the plan's order (nearest first).
-function QL.NewNearbyQuests(plan, told, skip)
+-- range = { level, above, below }: only quests from `below` levels under yours to `above` over it.
+function QL.NewNearbyQuests(plan, told, skip, range)
 	local out, seen = {}, {}
 	if not plan or type(plan.stops) ~= "table" then return out end
 	for _, stop in ipairs(plan.stops) do
@@ -548,12 +549,45 @@ function QL.NewNearbyQuests(plan, told, skip)
 			local info = plan.info and plan.info[id]
 			if id and not seen[id] and st.stage == "pickup" and not (info and info.logged)
 				and not (told and told[id]) and not (skip and skip(id)) then
-				seen[id] = true
-				out[#out + 1] = { id = id, level = info and info.level, xp = info and info.xp }
+				local lv = info and info.level
+				local inRange = true
+				if range and range.level then
+					inRange = type(lv) == "number" and lv <= range.level + (range.above or 0) and lv >= range.level - (range.below or 0)
+				end
+				if inRange then
+					seen[id] = true
+					out[#out + 1] = { id = id, level = lv, xp = info and info.xp }
+				end
 			end
 		end
 	end
 	return out
+end
+
+-- the card's lines, one per quest: its picture, level and title, then who gives it, how far, the XP
+local function offerRows(list)
+	local C = QL.Theme.HUD
+	local ctx = QL.Context()
+	local rows = {}
+	for i, q in ipairs(list) do
+		if i > OFFER_SHOW then break end
+		local giver = QL.QuestStarter and QL.QuestStarter(q.id)
+		local where = QL.DistanceText and QL.DistanceText(q.id, ctx) or nil
+		local xp = QL.QuestXPAt and QL.QuestXPAt(q.id, ctx.level)
+		local sub = {}
+		if giver and giver.name then sub[#sub + 1] = giver.name end
+		if where then sub[#sub + 1] = where end
+		if type(xp) == "number" and xp > 0 then sub[#sub + 1] = (QL.FormatNumber and QL.FormatNumber(xp) or xp) .. " XP" end
+		local pic, crop = QL.QuestPicture(q.id)
+		rows[#rows + 1] = {
+			icon = pic, crop = crop,
+			title = (QL.LevelMarkup and (QL.LevelMarkup(q.id, ctx) .. "  ") or "") .. QL.QuestTitle(q.id),
+			color = QL.TitleColor and QL.TitleColor(q.id, ctx) or C.text,
+			sub = table.concat(sub, "  ·  "),
+		}
+	end
+	local foot = #list > OFFER_SHOW and (L("and %d more"):format(#list - OFFER_SHOW) .. "  ·  ") or ""
+	return rows, foot .. L("Click: see the quests")
 end
 
 local function offerCard(list)
@@ -584,19 +618,23 @@ local PV_W, PV_H, PV_LIST = 800, 560, 290
 local function previewRow(i)
 	local T, C = QL.Theme, QL.Theme.C
 	local r = CreateFrame("Button", "QuestLineagePreviewRow" .. i, preview.list)
-	r:SetSize(PV_LIST - 24, 58)
+	r:SetSize(PV_LIST - 24, 50)
 	r.bg = T.Fill(r, { 0, 0, 0, 0 })
+	-- what the quest is about: the item it collects, else the quest mark
+	r.pic = r:CreateTexture(nil, "ARTWORK")
+	r.pic:SetSize(30, 30)
+	r.pic:SetPoint("LEFT", 12, 0)
 	r.bar = r:CreateTexture(nil, "OVERLAY")
 	r.bar:SetTexture(T.WHITE)
 	r.bar:SetPoint("TOPLEFT"); r.bar:SetPoint("BOTTOMLEFT")
 	r.bar:SetWidth(3)
 	T.Gradient(r.bar, "VERTICAL", C.accent2, C.accent)
 	r.title = T.Text(r, 13, C.text, nil, true)
-	r.title:SetPoint("TOPLEFT", 14, -10); r.title:SetPoint("RIGHT", -10, 0)
+	r.title:SetPoint("TOPLEFT", 52, -9); r.title:SetPoint("RIGHT", -10, 0)
 	r.title:SetJustifyH("LEFT")
 	if r.title.SetWordWrap then r.title:SetWordWrap(false) end
 	r.sub = T.Text(r, 11, C.muted)
-	r.sub:SetPoint("TOPLEFT", r.title, "BOTTOMLEFT", 0, -6); r.sub:SetPoint("RIGHT", -10, 0)
+	r.sub:SetPoint("TOPLEFT", r.title, "BOTTOMLEFT", 0, -5); r.sub:SetPoint("RIGHT", -10, 0)
 	r.sub:SetJustifyH("LEFT")
 	if r.sub.SetWordWrap then r.sub:SetWordWrap(false) end
 	r:SetScript("OnClick", function(self) if self.questId then QL.ShowQuestPreview(nil, self.questId) end end)
@@ -656,8 +694,23 @@ local function buildPreview()
 	f.note:SetPoint("RIGHT", side, "RIGHT", -14, 0)
 	f.note:SetJustifyH("LEFT")
 	if f.note.SetWordWrap then f.note:SetWordWrap(true) end
+	-- "Quests nearby" mode: how far to look, - and + (also a slider on the Nearby quests settings page)
+	f.radiusRow = CreateFrame("Frame", nil, side)
+	f.radiusRow:SetPoint("TOPLEFT", 16, -92)
+	f.radiusRow:SetSize(PV_LIST - 32, 26)
+	f.radiusLess = T.Button(f.radiusRow, 30, 24)
+	f.radiusLess:SetPoint("LEFT", 0, 0)
+	f.radiusLess:SetLabel("-")
+	f.radiusMore = T.Button(f.radiusRow, 30, 24)
+	f.radiusMore:SetPoint("RIGHT", 0, 0)
+	f.radiusMore:SetLabel("+")
+	f.radiusText = T.Text(f.radiusRow, 11, C.text, nil, true)
+	f.radiusText:SetPoint("CENTER", 0, 0)
+	f.radiusLess:SetScript("OnClick", function() QL.NearbyRadiusStep(-1) end)
+	f.radiusMore:SetScript("OnClick", function() QL.NearbyRadiusStep(1) end)
+	f.radiusRow:Hide()
 	f.list = CreateFrame("Frame", nil, side)
-	f.list:SetPoint("TOPLEFT", 12, -108); f.list:SetPoint("BOTTOMRIGHT", -12, 64)
+	f.list:SetPoint("TOPLEFT", 12, -92); f.list:SetPoint("BOTTOMRIGHT", -12, 64)
 	f.rows = {}
 	f.plan = T.Button(side, PV_LIST - 32 - 96, 32)
 	f.plan:SetPoint("BOTTOMLEFT", 16, 18)
@@ -682,6 +735,11 @@ local function buildPreview()
 	T.SkinWindow(f, { hide = { stripe }, close = f.close, titleFs = f.kicker, glow = C.accent,
 		level = (f.inspector.frame:GetFrameLevel() or 1) - (f:GetFrameLevel() or 1) + 48 })
 	f:Hide()
+	f:SetScript("OnUpdate", function(self, elapsed)
+		if not (self.opts and self.opts.nearby) then return end
+		self.since = (self.since or 0) + (elapsed or 0)
+		if self.since >= 5 then self.since = 0; pcall(QL.RefreshNearbyList) end
+	end)
 	if UISpecialFrames then table.insert(UISpecialFrames, "QuestLineageQuestPreview") end
 	if T.RewriteOnFirstShow then T.RewriteOnFirstShow(f) end
 	QL.questPreview = f
@@ -695,10 +753,24 @@ local function drawPreview()
 	local ctx = QL.Context()
 	local ids = f.ids or {}
 	local o = f.opts or {}
-	f.kicker:SetText(o.kicker or (#ids == 1 and L("A NEW QUEST NEARBY") or L("NEW QUESTS NEARBY")))
+	local db = QL.DB()
+	local nearby = o.nearby and true or false
+	local radius = math.max(250, math.min(3000, tonumber(db.nearbyRadius) or 1000))
+	f.kicker:SetText(nearby and L("QUESTS NEARBY") or o.kicker or (#ids == 1 and L("A NEW QUEST NEARBY") or L("NEW QUESTS NEARBY")))
 	T.RefreshWindowSkin(f)
-	f.heading:SetText(o.heading or (#ids == 1 and L("While you are passing by") or L("%d quests around you"):format(#ids)))
-	f.note:SetText(o.note or L("Not taken yet, at your level. Pick one to see what it asks, where it starts and what it gives."))
+	if nearby then
+		local far = QL.FormatDistance and QL.FormatDistance(radius) or tostring(radius)
+		f.heading:SetText(#ids == 0 and L("Nothing to take within %s"):format(far)
+			or (#ids == 1 and L("1 quest within %s"):format(far) or L("%d quests within %s"):format(#ids, far)))
+		f.radiusText:SetText(L("Within %s"):format(far))
+	else
+		f.heading:SetText(o.heading or (#ids == 1 and L("1 quest around you") or L("%d quests around you"):format(#ids)))
+	end
+	f.note:SetText(o.note or L("Your level %d  ·  quests from %d below to %d above"):format(
+		tonumber(ctx.level) or 0, tonumber(db.nearbyBelow) or 4, tonumber(db.nearbyAbove) or 2))
+	f.radiusRow:SetShown(nearby)
+	f.list:ClearAllPoints()
+	f.list:SetPoint("TOPLEFT", 12, nearby and -126 or -92); f.list:SetPoint("BOTTOMRIGHT", -12, 64)
 	f.plan:SetLabel(L("Plan them in My adventure"))
 	f.closeBtn:SetLabel(L("Close"))
 	local y = 0
@@ -710,6 +782,9 @@ local function drawPreview()
 		T.Color(r.bg, r.active and C.rowActive or { 0, 0, 0, 0 })
 		r.bar:SetShown(r.active)
 		r.title:SetText((QL.LevelMarkup and (QL.LevelMarkup(id, ctx) .. "  ") or "") .. QL.QuestTitle(id))
+		local pic, crop = QL.QuestPicture(id)
+		r.pic:SetTexture(pic)
+		if crop then r.pic:SetTexCoord(0.08, 0.92, 0.08, 0.92) else r.pic:SetTexCoord(0, 1, 0, 1) end
 		local giver = QL.QuestStarter and QL.QuestStarter(id)
 		local where = QL.DistanceText and QL.DistanceText(id, ctx) or nil
 		local parts = {}
@@ -721,12 +796,14 @@ local function drawPreview()
 		r:ClearAllPoints()
 		r:SetPoint("TOPLEFT", 0, y)
 		r:Show()
-		y = y - 62
+		y = y - 54
 	end
 	for i = #ids + 1, #f.rows do f.rows[i]:Hide(); f.rows[i].questId = nil end
 	if f.pick then
 		local ok, chain = pcall(QL.BuildChain, f.pick, ctx)
 		f.inspector:Show(f.pick, ok and chain or nil)
+	elseif f.inspector.Clear then
+		f.inspector:Clear()
 	end
 end
 
@@ -750,13 +827,61 @@ function QL.ShowQuestPreview(ids, pick, opts)
 	f:Show()
 	drawPreview()
 	-- the arrow points at the picked quest's giver, as a quest click does elsewhere
-	if f.pick and QL.SetArrowTarget and not (QL.RouteActive and QL.RouteActive()) then QL.SetArrowTarget(f.pick, true) end
+	if f.pick and QL.SetArrowTarget and not (f.opts and f.opts.nearby) and not (QL.RouteActive and QL.RouteActive()) then QL.SetArrowTarget(f.pick, true) end
 	return f
 end
 
 QL.On("SETTING_CHANGED", function(key)
 	if key == "lang" and preview and preview:IsShown() then pcall(drawPreview) end
+	if (key == "nearbyRadius" or key == "nearbyAbove" or key == "nearbyBelow") and QL.RefreshNearbyList then pcall(QL.RefreshNearbyList) end
 end)
+
+-- The quests near you right now: not taken yet, from `nearbyBelow` levels under yours to `nearbyAbove`
+-- over it, within `nearbyRadius` yards (straight line), nearest first. Same planner as the card.
+function QL.NearbyList()
+	local ctx = QL.Context()
+	local db = QL.DB()
+	local above = math.max(0, math.min(10, tonumber(db.nearbyAbove) or 2))
+	local below = math.max(0, math.min(10, tonumber(db.nearbyBelow) or 4))
+	local radius = math.max(250, math.min(3000, tonumber(db.nearbyRadius) or 1000))
+	if not QL.BuildGuidePlan then return {} end
+	local ok, plan = pcall(QL.BuildGuidePlan, ctx, { available = true, above = above, grey = true, limit = 60, radius = radius })
+	if not ok or not plan then return {} end
+	return QL.NewNearbyQuests(plan, nil, nil, { level = tonumber(ctx.level), above = above, below = below })
+end
+
+function QL.NearbyRadiusStep(dir)
+	local v = tonumber(QL.DB().nearbyRadius) or 1000
+	QL.Set("nearbyRadius", math.max(250, math.min(3000, v + (dir < 0 and -250 or 250))))
+end
+
+-- count again while the window shows "quests nearby" (a step, a setting, a quest taken, the clock)
+function QL.RefreshNearbyList()
+	local f = preview
+	if not (f and f:IsShown() and f.opts and f.opts.nearby) then return end
+	local ids, valid = {}, false
+	for _, q in ipairs(QL.NearbyList()) do ids[#ids + 1] = q.id end
+	for _, id in ipairs(ids) do if id == f.pick then valid = true end end
+	f.ids = ids
+	if not valid then f.pick = ids[1] end
+	drawPreview()
+end
+
+-- The side tab "Nearby quests": the quest preview window on what is around you, with the distance steps.
+function QL.ShowNearbyList()
+	local f = buildPreview()
+	if not f then return nil end
+	f.opts = { nearby = true }
+	f.ids, f.pick, f.since = {}, nil, 0
+	if QL.Tip then QL.Tip():Hide() end
+	f:Show()
+	QL.RefreshNearbyList()
+	return f
+end
+
+function QL.ToggleNearbyList()
+	if preview and preview:IsShown() and preview.opts and preview.opts.nearby then preview:Hide() else QL.ShowNearbyList() end
+end
 
 -- Look around now (force: whatever the distance and the time since the last look).
 function QL.CheckNearbyOffers(force)
@@ -781,15 +906,24 @@ function QL.CheckNearbyOffers(force)
 	offerState.at, offerState.inst, offerState.wx, offerState.wy = t, inst, wx, wy
 	offerState.pending = nil
 	local ctx = QL.Context()
-	local ok, plan = pcall(QL.BuildGuidePlan, ctx, { available = true })
+	-- its own level range (settings nearbyAbove / nearbyBelow), not the plan's: the planner is asked
+	-- for the widest (grey ones too, a long list) and the range is applied to what it found
+	local db = QL.DB()
+	local above = math.max(0, math.min(10, tonumber(db.nearbyAbove) or 2))
+	local below = math.max(0, math.min(10, tonumber(db.nearbyBelow) or 4))
+	local radius = math.max(250, math.min(3000, tonumber(db.nearbyRadius) or 1000))
+	local ok, plan = pcall(QL.BuildGuidePlan, ctx, { available = true, above = above, grey = true, limit = 24, radius = radius })
 	if not ok or not plan then return nil end
-	local list = QL.NewNearbyQuests(plan, offered, function(id) return QL.RouteStop and QL.RouteStop(id) ~= nil end)
+	local list = QL.NewNearbyQuests(plan, offered, function(id) return QL.RouteStop and QL.RouteStop(id) ~= nil end,
+		{ level = tonumber(ctx.level), above = above, below = below })
 	if #list == 0 then return list end
 	for _, q in ipairs(list) do offered[q.id] = true end
 	QL.lastNearbyOffer = list
 	local text = offerCard(list)
 	if QL.DB().toasts ~= false and QL.Toast then
+		local rows, foot = offerRows(list)
 		QL.Toast(text, "quest", {
+			rows = rows, foot = foot,
 			head = #list == 1 and L("A NEW QUEST NEARBY") or L("NEW QUESTS NEARBY") .. "  ·  " .. #list,
 			onClick = function() if QL.ShowQuestPreview then QL.ShowQuestPreview(list) elseif QL.OpenPlan then QL.OpenPlan() end end,
 			life = 10,

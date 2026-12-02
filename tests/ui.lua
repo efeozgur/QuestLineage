@@ -156,7 +156,7 @@ Settings = { RegisterCanvasLayoutCategory = function() return { GetID = function
 -- Load ------------------------------------------------------------------------------
 QuestLineageDB = nil
 local QL = {}
-for _, file in ipairs({ "Core.lua", "Locale.lua", "Data.lua", "Zone.lua", "State.lua", "Chain.lua", "Details.lua", "Nav.lua", "Theme.lua", "Brand.lua", "Tree.lua", "Inspector.lua", "ZoneMap.lua", "Window.lua", "Adventure.lua", "Arrow.lua", "Route.lua", "Plan.lua", "MapRoute.lua", "Services.lua", "Travel.lua", "FlightCard.lua", "QuickBar.lua", "Toast.lua", "Current.lua", "ZoneProgress.lua", "QuestActions.lua", "Plates.lua", "QuestAreas.lua", "Corpse.lua", "QuestIcons.lua", "Paths.lua", "FDRDungeons.lua", "FDRFloors.lua", "FDREncounters.lua", "FDRTaxiNodes.lua", "DungeonLocator.lua", "DungeonMap.lua", "DungeonRoute.lua", "Nearby.lua", "MyQuests.lua", "Trainer.lua", "Gather.lua", "Gear.lua", "Auction.lua", "QuestCard.lua", "MinimapButton.lua", "Hooks.lua", "Items.lua", "Options.lua", "WhatsNew.lua", "Tour.lua" }) do
+for _, file in ipairs({ "Core.lua", "Locale.lua", "Data.lua", "Zone.lua", "State.lua", "Chain.lua", "Details.lua", "Nav.lua", "Theme.lua", "Brand.lua", "Tree.lua", "Inspector.lua", "ZoneMap.lua", "Window.lua", "Adventure.lua", "Arrow.lua", "Route.lua", "Plan.lua", "MapRoute.lua", "Services.lua", "Travel.lua", "FlightCard.lua", "QuickBar.lua", "Toast.lua", "Current.lua", "ZoneProgress.lua", "TurnIns.lua", "Spells.lua", "QuestActions.lua", "Plates.lua", "QuestAreas.lua", "Corpse.lua", "QuestIcons.lua", "Paths.lua", "FDRDungeons.lua", "FDRFloors.lua", "FDREncounters.lua", "FDRTaxiNodes.lua", "DungeonLocator.lua", "DungeonMap.lua", "DungeonRoute.lua", "Nearby.lua", "MyQuests.lua", "Trainer.lua", "Gather.lua", "Gear.lua", "Auction.lua", "QuestCard.lua", "MinimapButton.lua", "Hooks.lua", "Items.lua", "Options.lua", "WhatsNew.lua", "Tour.lua" }) do
 	assert(loadfile(file))("QuestLineage", QL)
 	if file == "Core.lua" then QL0.UseTestBaseline(QL) end -- the settings the tests were written against
 end
@@ -3988,6 +3988,12 @@ do
 	Eq(list[1].id, 4, "nearest first")
 	Eq(#QL.NewNearbyQuests(plan, { [4] = true }), 1, "one already told")
 	Eq(#QL.NewNearbyQuests(plan, {}, function(id) return id == 5 end), 1, "a route quest is skipped")
+	-- its own level range: from `below` under to `above` over your level (the plan's quests are 6 and 4)
+	Eq(#QL.NewNearbyQuests(plan, {}, nil, { level = 5, above = 0, below = 0 }), 0, "range 0/0: neither a level above nor one below")
+	Eq(#QL.NewNearbyQuests(plan, {}, nil, { level = 5, above = 1, below = 0 }), 1, "one level above is let in")
+	Eq(#QL.NewNearbyQuests(plan, {}, nil, { level = 5, above = 1, below = 1 }), 2, "and one below")
+	Eq(#QL.NewNearbyQuests(plan, {}, nil, { level = 10, above = 2, below = 4 }), 1, "level 10: the level 6 quest is 4 below (in), the level 4 one 6 below (out)")
+	Eq(#QL.NewNearbyQuests(plan, {}, nil, { level = 11, above = 2, below = 4 }), 0, "level 11: both are too low")
 	local realBuild = QL.BuildGuidePlan
 	QL.BuildGuidePlan = function() return plan end
 	QL.ResetNearbyOffers()
@@ -4012,6 +4018,39 @@ do
 	Eq(QL.DB().page, "adventure", "and opens My adventure")
 	if QuestLineageFrame then QuestLineageFrame:Hide() end
 	Eq(#QL.errors, 0, "no errors in the preview: " .. table.concat(QL.errors, " | "))
+	-- the card itself: a line per quest with its picture, not one text
+	do
+		local card = QL.Toast("", "quest", { head = "NEW", rows = {
+			{ icon = "Interface\\Icons\\a", title = "[6] First", sub = "Bob  ·  240 yd  ·  120 XP", color = { 1, 1, 0 } },
+			{ icon = "Interface\\Icons\\b", crop = true, title = "[4] Second", sub = "Ann  ·  410 yd" },
+		}, foot = "Click: see the quests" })
+		Check(card.rowList[1].title.shown and card.rowList[2].title.shown, "a line per quest")
+		Eq(card.rowList[1].title.text, "[6] First", "its title")
+		Eq(card.rowList[1].sub.text, "Bob  ·  240 yd  ·  120 XP", "and the line under it")
+		Eq(card.text.text, "Click: see the quests", "the foot under the lines")
+		Check(card:GetHeight() > 90, "the card is as tall as its lines")
+		QL.ClearToasts()
+		local plain = QL.Toast("Done.", "info")
+		Eq(plain.rowList[1] and plain.rowList[1].title.shown or false, false, "a plain card hides what an earlier card showed")
+		QL.ClearToasts()
+	end
+	-- the side tab "Nearby quests": the same window on what is around you, with its distance steps
+	Eq(#QL.NearbyList(), 2, "the nearby list holds the two quests of the plan")
+	Check(QuestLineageNearbyButton and QuestLineageCurrent and #QuestLineageCurrent.sideTabs == 5, "a fifth side tab")
+	QuestLineageNearbyButton.scripts.OnClick(QuestLineageNearbyButton)
+	local nv = QuestLineageQuestPreview
+	Check(nv.shown and nv.opts.nearby, "its click opens the list")
+	Eq(QuestLineagePreviewRow1.questId, 4, "nearest first")
+	Check(nv.radiusRow.shown, "with the distance row")
+	Check((nv.heading.text or ""):find("within", 1, true), "the heading says how far it looks")
+	local r0 = tonumber(QL.DB().nearbyRadius) or 1000
+	nv.radiusMore.scripts.OnClick(nv.radiusMore)
+	Eq(QL.DB().nearbyRadius, r0 + 250, "+ widens it by 250 yards")
+	nv.radiusLess.scripts.OnClick(nv.radiusLess)
+	Eq(QL.DB().nearbyRadius, r0, "- narrows it again")
+	QL.DB().nearbyRadius = nil
+	QuestLineageNearbyButton.scripts.OnClick(QuestLineageNearbyButton)
+	Eq(nv.shown, false, "a second click closes it")
 	got = QL.CheckNearbyOffers(true)
 	Eq(got and #got, 0, "a second look tells nothing new")
 	QL.DB().nearbyOffers = false
@@ -4252,6 +4291,126 @@ do
 	Eq(b.text.text, "Rota planlayıcı", "Turkish after a language switch")
 	QL.Set("lang", "en")
 	cur.GetCenter, UIParent.GetWidth = realCenter, realW
+end
+
+-- quests to hand in here (TurnIns.lua): a capital's ready quests, a Go button each
+do
+	local real = { ctx = QL.Context, stage = QL.QuestStageTarget, fin = QL.QuestFinisher, pz = QL.PlayerZone, dist = QL.QuestDistance, arrow = QL.SetArrowTarget }
+	local map, complete = 1456, { [101] = true, [102] = true }
+	QL.PlayerZone = function() return 215, map, "Thunder Bluff" end
+	QL.Context = function() return { level = 20, race = 1, raceFlag = 1, classFlag = 1, done = {}, log = { [101] = true, [102] = true, [103] = true }, complete = complete } end
+	QL.QuestStageTarget = function(id) return { kind = "turnin", points = { { map = id == 102 and 1411 or 1456, x = 0.5, y = 0.5 } } } end
+	QL.QuestFinisher = function(id) return { name = "Chief " .. id } end
+	QL.QuestDistance = function(id) return id * 1.0 end
+	local pointed
+	QL.SetArrowTarget = function(id) pointed = id end
+	local savedTour = QuestLineageDB.tourDone
+	QuestLineageDB.tourDone = true
+	QL.TurnInsReset()
+
+	local list = QL.TurnInsHere(QL.Context(), 1456)
+	Eq(#list, 1, "only the ready quest handed in in this city")
+	Eq(list[1].id, 101, "that one")
+	Eq(#QL.TurnInsHere(QL.Context(), 1411), 0, "not a capital: nothing, unless asked for any map")
+	Eq(#QL.TurnInsHere(QL.Context(), 1411, true), 1, "any map when asked")
+
+	Check(QL.TurnInsWouldShow(), "entering the city would open it")
+	Eq(QL.CheckZoneProgress(14), false, "so the zone progress window steps aside")
+	Check(QL.CheckTurnIns(1456), "entering the city opens the window")
+	local w = QuestLineageTurnIns
+	Check(w and w.shown, "shown")
+	Eq(QL.turnInsShown.count, 1, "with the one quest")
+	Eq(QL.CheckTurnIns(1456), false, "once per visit")
+	Eq(QL.TurnInsWouldShow(), false, "and no more asked for")
+	local r = w.rows[1]
+	r.go.scripts.OnClick(r.go)
+	Eq(pointed, 101, "Go points the arrow at the quest")
+	-- leaving and coming back counts again
+	Eq(QL.CheckTurnIns(1411), false, "a zone that is no capital: nothing")
+	Check(QL.CheckTurnIns(1456), "back in the city: again")
+	-- the last one handed in closes the window
+	complete[101] = nil
+	QL.Fire("STATE_CHANGED")
+	Eq(w.shown, false, "nothing left to hand in: closed")
+	-- by hand in any zone, with a message when nothing
+	map = 1411
+	complete[101] = true
+	QL.Command("handin")
+	Check(w.shown, "/ql handin lists the ready quests of the zone you are in")
+	QL.Command("handin")
+	Eq(w.shown, false, "a second one closes it")
+
+	QL.Context, QL.QuestStageTarget, QL.QuestFinisher, QL.PlayerZone, QL.QuestDistance, QL.SetArrowTarget = real.ctx, real.stage, real.fin, real.pz, real.dist, real.arrow
+	QuestLineageDB.tourDone = savedTour
+	QL.TurnInsReset()
+end
+
+-- the quest card: how far a quest on offer is, and "Show on map"
+do
+	local realStage, realLocate, realShow = QL.QuestStageTarget, QL.Locate, QL.ShowSpotOnWorldMap
+	QL.QuestStageTarget = function(id, stage) return stage == "objective" and { points = { { map = 1411, x = 0.4, y = 0.4 } } } or nil end
+	local far = false
+	QL.Locate = function(t)
+		if far then return { otherMap = t.points[1] } end
+		return { dist = 640, point = t.points[1] }
+	end
+	local shownSpot
+	QL.ShowSpotOnWorldMap = function(spot) shownSpot = spot; return true end
+	QL.ShowQuestCardMode("detail", 3)
+	local card = QuestLineageQuestCard
+	Check((card.meta.text or ""):find("640 yd away", 1, true), "the card says how far the work is: " .. tostring(card.meta.text))
+	Check(card.mapBtn.shown, "a quest on offer has Show on map")
+	Eq(card.mapBtn.label.text, "Show on map", "its label")
+	card.mapBtn.scripts.OnClick(card.mapBtn)
+	Eq(shownSpot and shownSpot.x, 0.4, "it shows the spot on the world map")
+	far = true
+	QL.ShowQuestCardMode("detail", 3)
+	Check((card.meta.text or ""):find("In ", 1, true), "another map: the place is named")
+	QL.ShowQuestCardMode("progress", 3)
+	Eq(card.mapBtn.shown, false, "no button once the quest is taken")
+	card:Hide()
+	QL.QuestStageTarget, QL.Locate, QL.ShowSpotOnWorldMap = realStage, realLocate, realShow
+end
+
+-- new skills and bars (Spells.lua): the window for what was learned
+do
+	local key = (UnitName and UnitName("player") or "?") .. "-" .. (GetRealmName and GetRealmName() or "")
+	QuestLineageDB.spellPending = { [key] = {
+		{ name = "Blink", id = 1953, rank = 1, new = true, fresh = true },
+		{ name = "Fireball", id = 143, rank = 2, oldRank = 1, oldId = 133, fresh = true },
+	} }
+	QuestLineageDB.spellIgnored = nil
+	QL.ShowSpells(false)
+	local w = QuestLineageNewSpells
+	Check(w and w.shown, "the new skills window opens")
+	Eq(QL.spellsShown.count, 2, "both listed")
+	Eq(w.rows[1].name.text, "Blink", "by name")
+	Check((w.rows[2].rank.text or ""):find("Rank 1", 1, true), "an upgrade shows the rank it replaces")
+	Check(w.rows[1].act.shown and w.rows[1].act.label.text == "Place", "a new skill not on a bar offers Place")
+	Check(w.all.shown, "and Put them all on the bars")
+	w.rows[1].skip.scripts.OnClick(w.rows[1].skip)
+	Eq(QL.spellsShown.count, 1, "a skipped skill leaves the list")
+	QL.Set("lang", "tr")
+	QL.Set("lang", "en")
+	w:Hide()
+	Eq(#QuestLineageDB.spellPending[key], 0, "closing the window ends the review")
+	QuestLineageDB.spellIgnored = nil
+end
+
+-- a quest asked for while My adventure (the route planner, no tree) is the page: its own page opens
+do
+	local realPage = QL.DB().page
+	QL.DB().page = "adventure"
+	QL.Open(3)
+	Check(QL.DB().page ~= "adventure", "Open(quest) leaves the route planner page: " .. tostring(QL.DB().page))
+	Eq(QL.PageGroup(QL.DB().page), "quests", "for a page of the Quests place")
+	QL.DB().page = "adventure"
+	QL.DB().groupPage = { quests = "zones" }
+	QL.Open(3)
+	Eq(QL.DB().page, "zones", "the page that place last had")
+	QL.DB().groupPage = nil
+	QL.DB().page = realPage
+	if QuestLineageFrame then QuestLineageFrame:Hide() end
 end
 
 -- the zone progress window: by hand, and by itself on a first visit

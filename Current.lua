@@ -654,7 +654,11 @@ local function build()
 	-- every quest in your log in a window of its own (MyQuests.lua); again = close it
 	local myQuests = sideTab("QuestLineageMyQuestsButton", "nav_quests", "All my quests",
 		function() if QL.ToggleMyQuests then QL.ToggleMyQuests() end end)
-	frame.sideTabs = { planner, progress, dungeons, myQuests }
+	-- the quests around you, with how far to look (Nearby.lua)
+	local nearbyTab = sideTab("QuestLineageNearbyButton", "nav_search", "Nearby quests",
+		function() if QL.ToggleNearbyList then QL.ToggleNearbyList() end end)
+	frame.sideTabs = { planner, progress, dungeons, myQuests, nearbyTab }
+	frame.nearbyTab = nearbyTab
 	-- they go and come with the window
 	frame:HookScript("OnShow", function() if QL.PlaceSideTabs then pcall(QL.PlaceSideTabs) end end)
 	frame:HookScript("OnHide", function()

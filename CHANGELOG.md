@@ -3,6 +3,36 @@
 ## 0.2.6 (unreleased)
 
 ### New
+- **Nearby quests, a fifth tab beside the quest window.** Under Route planner, Zone progress, Dungeons
+  and All my quests: the quests you have not taken, around you right now, nearest first, in the quest
+  preview window (list on the left, the picked quest's details on the right). Its - and + change how far
+  it looks (250 yd steps, 250-3000; also a slider on the Nearby quests settings page, which the "new
+  quests nearby" card uses too). It follows you every few seconds and does not move the arrow by itself.
+- **New quests nearby: your own level range, and a lighter window.** The card and window only offer
+  quests from N levels below to N above your level: two sliders of their own on the Nearby quests page
+  (default 4 below, 2 above) instead of the Route page's plan limit. The window keeps its list and detail
+  panel but is plainer: a short heading with the range, each quest with a picture of what it is about
+  (the item it collects, else the quest mark), its title, giver, distance and XP.
+- **New skills and upgrades, and your action bars.** When you close the class trainer, a window lists
+  the skills and ranks you learned, shows an upgrade next to the rank it replaces (mana, cooldown, cast
+  time, range, and the numbers in the text: old > new) and checks your bars: an old rank still on a bar
+  gets "Replace" (the new rank goes in its slot), a skill on no bar gets "Place" (the first free slot you
+  can see). Nothing is placed without a click, unless you switch on "Replace an old rank on my bars by
+  itself". `/ql spells` opens it any time (`/ql spells test` says what the client allows); at login it
+  reminds you of skills you learned and never put on a bar. Options page "Level up".
+- **Quests to hand in, as you enter a city.** Walking into a capital opens a small window of the quests
+  in your log that are ready and handed in there, nearest first; "Go" points the arrow at who takes the
+  quest. Once per visit, not on a flight or in combat; it closes by itself when the last one is handed
+  in. `/ql handin` opens it any time in any zone; setting "List the quests to hand in when I enter a
+  city" (Quest window page).
+- **Quest card: how far, and Show on map.** A quest on offer says how far its work is from you (straight
+  line; the nearest spot of its objectives, else of its hand-in), in the NPC's list and on the quest
+  page; "Show on map" opens the world map on that spot and puts the way mark there.
+- **Way mark on the world map.** Ctrl+click or Alt+click anywhere on the map (also on a quest icon,
+  Questie's included) draws a pink line from you to that spot, to find the way. Click the mark again
+  to take it away, click elsewhere to move it; it goes when you get within 25 yd. The arrow turns to
+  it too, and the minimap shows the same line. Not part of any route or plan. The map key (bottom
+  left) lists it, also while Questie draws the quest icons.
 - **Quest icons on the maps, as a quest helper shows them.** Every quest in your log has an icon
   at every spawn of what it still asks (swords, a bag, a hand, a bubble), a ? where it is handed in
   and a ! where quests are given on the shown map (on a continent map, those of every zone on it);

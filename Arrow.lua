@@ -701,7 +701,7 @@ function QL.SetArrowPoint(map, x, y, opts)
 	questId = nil
 	target = {
 		kind = "place", fixed = true, points = { { map = map, x = x, y = y } },
-		title = opts.title, label = opts.label, corpse = opts.corpse,
+		title = opts.title, label = opts.label, corpse = opts.corpse, waypoint = opts.waypoint,
 	}
 	saved()[charKey()] = nil
 	if frame then
