@@ -21,30 +21,89 @@ local function flag(id)
 	return 2 ^ (id - 1)
 end
 
-local function scanLog(log, complete)
+-- The client lists only the quests under open headers: a zone header folded in the game's quest
+-- log hides its quests from GetNumQuestLogEntries/GetInfo (so quests taken before QuestLineage, in
+-- a log whose headers were folded long ago, were missing). The scan opens the folded headers,
+-- reads, and folds them back at once (by title, bottom up, so the indices stay right), keeping the
+-- log's selection. The quest-log events those toggles cause are its own: they are ignored for a
+-- moment (`quietUntil`), or every scan would set off the next one.
+local quietUntil = 0
+local function header(i)
+	if GetQuestLogTitle then
+		local title, _, _, isHeader, isCollapsed = call(GetQuestLogTitle, i)
+		return isHeader and true or false, isCollapsed and true or false, title
+	end
+	local info = C_QuestLog and call(C_QuestLog.GetInfo, i)
+	if type(info) ~= "table" then return false, false, nil end
+	return info.isHeader and true or false, info.isCollapsed and true or false, info.title
+end
+local function logCount()
 	local Q = C_QuestLog
-	if Q and Q.GetNumQuestLogEntries and Q.GetInfo then
-		local n = call(Q.GetNumQuestLogEntries) or 0
-		for i = 1, n do
-			local info = call(Q.GetInfo, i)
-			if type(info) == "table" and not info.isHeader and info.questID and info.questID > 0 then
-				log[info.questID] = true
-				local isComplete = call(Q.IsComplete, info.questID)
-				if isComplete then complete[info.questID] = true end
-			end
-		end
-		return
-	end
-	if GetNumQuestLogEntries and GetQuestLogTitle then
-		local n = call(GetNumQuestLogEntries) or 0
-		for i = 1, n do
-			local _, _, _, isHeader, _, isComplete, _, questId = call(GetQuestLogTitle, i)
-			if not isHeader and type(questId) == "number" and questId > 0 then
-				log[questId] = true
-				if isComplete == 1 or isComplete == true then complete[questId] = true end
-			end
+	local n = (Q and Q.GetNumQuestLogEntries and call(Q.GetNumQuestLogEntries)) or call(GetNumQuestLogEntries)
+	return tonumber(n) or 0
+end
+local function withHeadersOpen(fn)
+	local expand, collapse = rawget(_G, "ExpandQuestHeader"), rawget(_G, "CollapseQuestHeader")
+	if type(expand) ~= "function" or type(collapse) ~= "function" then return fn() end
+	local folded, any = {}, false
+	for i = logCount(), 1, -1 do
+		local isHeader, isCollapsed, title = header(i)
+		if isHeader and isCollapsed then
+			folded[title or i] = true
+			any = true
+			call(expand, i)
 		end
 	end
+	if not any then return fn() end
+	local selected = call(rawget(_G, "GetQuestLogSelection"))
+	quietUntil = (call(GetTime) or 0) + 0.5
+	local ok, err = pcall(fn)
+	for i = logCount(), 1, -1 do
+		local isHeader, isCollapsed, title = header(i)
+		if isHeader and not isCollapsed and folded[title or i] then call(collapse, i) end
+	end
+	if type(selected) == "number" and selected > 0 then call(rawget(_G, "SelectQuestLogEntry"), selected) end
+	QL.logHeadersOpened = (QL.logHeadersOpened or 0) + 1
+	if not ok then error(err, 0) end
+end
+
+-- headers (optional): questID -> the log header it sits under (the game's own grouping: a zone, or
+-- a category such as a class or a profession), for "All my quests"
+local function scanLog(log, complete, headers)
+	headers = headers or {}
+	withHeadersOpen(function()
+		local Q = C_QuestLog
+		if Q and Q.GetNumQuestLogEntries and Q.GetInfo then
+			local n = call(Q.GetNumQuestLogEntries) or 0
+			local head
+			for i = 1, n do
+				local info = call(Q.GetInfo, i)
+				if type(info) == "table" and info.isHeader then
+					head = info.title
+				elseif type(info) == "table" and info.questID and info.questID > 0 then
+					log[info.questID] = true
+					headers[info.questID] = head
+					local isComplete = call(Q.IsComplete, info.questID)
+					if isComplete then complete[info.questID] = true end
+				end
+			end
+			return
+		end
+		if GetNumQuestLogEntries and GetQuestLogTitle then
+			local n = call(GetNumQuestLogEntries) or 0
+			local head
+			for i = 1, n do
+				local title, _, _, isHeader, _, isComplete, _, questId = call(GetQuestLogTitle, i)
+				if isHeader then
+					head = title
+				elseif type(questId) == "number" and questId > 0 then
+					log[questId] = true
+					headers[questId] = head
+					if isComplete == 1 or isComplete == true then complete[questId] = true end
+				end
+			end
+		end
+	end)
 end
 
 -- done is asked per quest and remembered (the client has no "all completed" list here).
@@ -74,8 +133,9 @@ function QL.Context()
 		done = doneTable(),
 		log = {},
 		complete = {},
+		logHeader = {}, -- questID -> its quest log header (the game's zone or category)
 	}
-	scanLog(ctx.log, ctx.complete)
+	scanLog(ctx.log, ctx.complete, ctx.logHeader)
 	cache = ctx
 	return ctx
 end
@@ -150,6 +210,8 @@ local function fireState()
 	QL.Fire("STATE_CHANGED")
 end
 QL.Event("QUEST_LOG_UPDATE", function()
+	-- the echo of the scan's own header toggles (withHeadersOpen): what it read is current
+	if cache and (call(GetTime) or 0) < quietUntil then return end
 	cache = nil
 	if pending then return end
 	if C_Timer and C_Timer.After then

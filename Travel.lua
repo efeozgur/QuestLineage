@@ -421,6 +421,24 @@ function QL.LearnTaxiNodes()
 end
 QL.Event("TAXIMAP_OPENED", function() QL.LearnTaxiNodes() end)
 
+-- The zone a flight point of the taxi map lies in: the friendly flight master within 150 yd of it (as
+-- QL.LearnTaxiNodes matches them), its zone. nil when none is near (never guessed).
+--   QL.TaxiNodeArea(taxiMap, x, y) -> area, flight master's npc id
+function QL.TaxiNodeArea(map, x, y)
+	if type(map) ~= "number" or type(x) ~= "number" or type(y) ~= "number" then return nil end
+	local w = world(map, x, y)
+	if not w then return nil end
+	local best, bestD
+	for _, f in ipairs(flightMasters()) do
+		if f.inst == w.inst then
+			local d = dist(f, w)
+			if d < 150 and (not bestD or d < bestD) then best, bestD = f, d end
+		end
+	end
+	if not (best and best.point and QL.AreaForMap) then return nil end
+	return QL.AreaForMap(best.point.map), best.npcId
+end
+
 -- Where the hearthstone takes you: the spot where you bound it (HEARTHSTONE_BOUND), else an
 -- innkeeper in the zone of that name (cities).
 QL.Event("HEARTHSTONE_BOUND", function()

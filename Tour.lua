@@ -104,6 +104,9 @@ QL.TOUR_STEPS = {
 	{ id = "zones", section = "BASICS", title = "Zones", needs = { "main" }, prepare = page("zones"),
 		text = "Every zone with quests for you, by level band; open one to see its quests on its map.",
 		target = function() return mainPart("side") end },
+	{ id = "dungeons", section = "BASICS", title = "Dungeons", needs = { "main" }, prepare = page("dungeons"),
+		text = "Every dungeon, raid and battleground with quests for you. Open one: its quests, an arrow to its entrance and one click to put them into your route.",
+		target = function() return mainPart("side") end },
 	{ id = "card", section = "BASICS", title = "At a quest giver",
 		text = "When you talk to an NPC, QuestLineage's own card shows the offer: the chain it belongs to, warnings (too high, closes another quest), the objectives and the rewards." },
 

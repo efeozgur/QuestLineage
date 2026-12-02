@@ -238,6 +238,9 @@ function T.Border(frame, c, size)
 		e[3]:SetPoint("TOPLEFT"); e[3]:SetPoint("BOTTOMLEFT")
 		e[4]:SetPoint("TOPRIGHT"); e[4]:SetPoint("BOTTOMRIGHT")
 		frame.qlEdges = e
+		-- a skinned panel (T.SkinPanel ran first) keeps its hairlines hidden: in the game's frame, or
+		-- with the borders turned off
+		if frame.qlNoEdges then for i = 1, 4 do e[i]:Hide() end end
 	end
 	size = size or 1
 	e[1]:SetHeight(size); e[2]:SetHeight(size); e[3]:SetWidth(size); e[4]:SetWidth(size)
@@ -319,13 +322,17 @@ function T.Tooltip()
 	tip:SetFrameStrata("TOOLTIP")
 	tip:SetClampedToScreen(true)
 	tip:Hide()
-	T.Fill(tip, { T.PanelA(0.97) })
+	local fill = T.Fill(tip, { T.PanelA(0.97) })
 	T.Border(tip, C.line)
 	local top = tip:CreateTexture(nil, "ARTWORK")
 	top:SetTexture(WHITE)
 	top:SetPoint("TOPLEFT", 1, -1); top:SetPoint("TOPRIGHT", -1, -1)
 	top:SetHeight(2)
 	T.Gradient(top, "HORIZONTAL", C.accent, C.accent2)
+	tip.fill, tip.top = fill, top
+	-- the Blizzard theme: the game's own tooltip (its border on the game's navy ground,
+	-- TOOLTIP_DEFAULT_BACKGROUND_COLOR); the text keeps QuestLineage's font (Turkish letters)
+	T.SkinPanel(tip, "panel", { fill, top }, function() return { 0.09, 0.09, 0.19, 0.95 } end)
 	tip.lines, tip.n = {}, 0
 	-- never left behind: closes when its owner is hidden (as the game's tooltip does), and a tip
 	-- that follows the cursor (map areas) closes once nothing moves it for a moment (whatever
@@ -489,8 +496,14 @@ function T.IconButton(parent, icon, size, caption)
 	end
 	local function paint(self, hover)
 		color(self.bg, self.active and C.rowActive or (hover and C.rowHover or { 0, 0, 0, 0 }))
-		local ic = self.active and C.accent or (hover and C.text or C.muted)
-		self.icon:SetVertexColor(ic[1], ic[2], ic[3], 1)
+		if self.fullColor then
+			-- the game's own coloured icon: never tinted; a touch dimmer at rest
+			local v = (hover or self.active) and 1 or 0.85
+			self.icon:SetVertexColor(v, v, v, 1)
+		else
+			local ic = self.active and C.accent or (hover and C.text or C.muted)
+			self.icon:SetVertexColor(ic[1], ic[2], ic[3], 1)
+		end
 		if self.caption then
 			local tc = hover and C.text or C.muted
 			self.caption:SetTextColor(tc[1], tc[2], tc[3], 1)
@@ -545,6 +558,383 @@ function T.RailButton(parent, icon, w, h)
 end
 
 -- Flat button: label, hover lift, an "active" state with an accent underline.
+-- The Blizzard theme's frames --------------------------------------------------------------------------
+-- The "blizzard" theme is a palette like the others (gold, white, black) plus the game's own frame
+-- textures: a panel registered with T.SkinPanel gets the tooltip backdrop (UI-Tooltip-Background /
+-- UI-Tooltip-Border, edge 16; "button" = the red button, for the tabs on a window's edge) in place of its
+-- flat parts (the fill and extra regions it names, and its T.Border hairlines), and every T.Button
+-- inside such a panel the game's red panel button (UI-Panel-Button-Up / -Down while pressed or active, -Highlight on hover;
+-- three slices so the ends keep their shape at any width) with a gold label, white when hovered or
+-- active. Texts keep QuestLineage's font: the game's fonts lack Turkish letters on this client. Where
+-- the client has no backdrop (no SetBackdrop, no BackdropTemplateMixin) the flat look stays.
+-- Another theme takes the textures off and shows the flat parts again (T.RefreshSkins on THEME_CHANGED).
+--   T.Skinned() -> the Blizzard theme is on      T.SkinPanel(frame, "panel"|"button"|"bare", hide, alphaFn) -> frame
+--   T.RefreshSkin(frame) (its alpha changed)       T.RefreshSkins()
+T.SKIN_GOLD = { 1, 0.82, 0, 1 } -- the game's NORMAL_FONT_COLOR
+local BACKDROPS = {
+	panel = {
+		bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
+		edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+		tile = true, tileSize = 16, edgeSize = 16,
+		insets = { left = 4, right = 4, top = 4, bottom = 4 },
+	},
+}
+T.BACKDROPS = BACKDROPS
+local skinPanels = setmetatable({}, { __mode = "k" })  -- frame -> { kind, hide, alpha, applied }
+local skinButtons = setmetatable({}, { __mode = "k" }) -- every T.Button
+
+function T.Skinned() return T.themeId == "blizzard" end
+
+-- A frame made without BackdropTemplate gets the client's mixin once (and its resize hook).
+local function backdropReady(f)
+	if f.SetBackdrop then return true end
+	local mixin, mix = rawget(_G, "BackdropTemplateMixin"), rawget(_G, "Mixin")
+	if type(mixin) ~= "table" or type(mix) ~= "function" then return false end
+	if not pcall(mix, f, mixin) or not f.SetBackdrop then return false end
+	if f.OnBackdropSizeChanged and f.HookScript then
+		f:HookScript("OnSizeChanged", function(self) pcall(self.OnBackdropSizeChanged, self) end)
+	end
+	return true
+end
+
+-- the borders (setting panelBorders, on): the game's frame edge in the Blizzard theme, the hairlines
+-- in the others; off = the ground alone
+local function bordersOn() return not (QL.DB and QL.DB().panelBorders == false) end
+local NO_EDGE = {}
+local function withoutEdge(kind)
+	if not NO_EDGE[kind] then
+		local b = BACKDROPS[kind]
+		NO_EDGE[kind] = { bgFile = b.bgFile, tile = b.tile, tileSize = b.tileSize, insets = { left = 0, right = 0, top = 0, bottom = 0 } }
+	end
+	return NO_EDGE[kind]
+end
+
+local redParts, buttonPressed, applyButton -- defined with the buttons below (used here first)
+
+-- kinds that are not a backdrop: "button" = the game's red button (tabs on a window's edge, the
+-- side tabs; pressed while f.active), "bare" = only the flat parts hidden (a holder whose own
+-- buttons are skinned one by one). Both follow the theme alone, never a parent panel, so the order
+-- T.RefreshSkins visits frames in does not matter.
+local function applyFlatKind(f, s)
+	local on = T.Skinned()
+	if s.kind == "button" then
+		if on then redParts(f) end
+		for _, t in ipairs(f.bzParts or {}) do t:SetShown(on) end
+		if f.bzHi then f.bzHi:SetShown(on) end
+		if on then buttonPressed(f, f.active) end
+	elseif s.kind == "input" then
+		-- the game's edit box (InputBoxTemplate's Common-Input-Border, three slices)
+		if on and not f.bzInput then
+			f.bzInput = {}
+			local coords = { { 0, 0.0625 }, { 0.0625, 0.9375 }, { 0.9375, 1 } }
+			for i, c in ipairs(coords) do
+				local t = f:CreateTexture(nil, "BACKGROUND", nil, 1)
+				t:SetTexture("Interface\\Common\\Common-Input-Border")
+				t:SetTexCoord(c[1], c[2], 0, 0.625)
+				f.bzInput[i] = t
+			end
+			local l, m, r = f.bzInput[1], f.bzInput[2], f.bzInput[3]
+			l:SetPoint("TOPLEFT", -2, 0); l:SetPoint("BOTTOMLEFT", -2, 0); l:SetWidth(8)
+			r:SetPoint("TOPRIGHT", 2, 0); r:SetPoint("BOTTOMRIGHT", 2, 0); r:SetWidth(8)
+			m:SetPoint("TOPLEFT", l, "TOPRIGHT"); m:SetPoint("BOTTOMRIGHT", r, "BOTTOMLEFT")
+		end
+		for _, t in ipairs(f.bzInput or {}) do t:SetShown(on) end
+	end
+	s.applied = on
+	f.qlSkin = on and "blizzard" or nil
+	f.qlNoEdges = (on or not bordersOn()) or nil
+	for _, r in ipairs(s.hide or {}) do if r and r.SetShown then r:SetShown(not on) end end
+	for _, e in ipairs(f.qlEdges or {}) do e:SetShown(not f.qlNoEdges) end
+end
+
+-- "overlay": the game's frame edge drawn on a layer ABOVE the frame's children (a mouse-less child,
+-- 60 levels up), for a big window whose panels reach its edges: nothing inside has to move. The
+-- frame keeps its own ground (the palette's); the listed flat parts and the hairlines go.
+local EDGE_ONLY = {
+	edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+	edgeSize = 16,
+	insets = { left = 4, right = 4, top = 4, bottom = 4 },
+}
+local function applyOverlay(f, s)
+	local on = T.Skinned()
+	local edges = bordersOn()
+	if on and not f.qlSkinEdge then
+		local template = rawget(_G, "BackdropTemplateMixin") and "BackdropTemplate" or nil
+		local e = CreateFrame("Frame", nil, f, template)
+		e:SetAllPoints()
+		e:SetFrameLevel(s.level or ((f:GetFrameLevel() or 1) + 60))
+		if e.EnableMouse then e:EnableMouse(false) end
+		backdropReady(e)
+		f.qlSkinEdge = e
+	end
+	local e = f.qlSkinEdge
+	if e then
+		e:SetShown(on and edges)
+		if on and edges and e.SetBackdrop then
+			pcall(e.SetBackdrop, e, EDGE_ONLY)
+			pcall(e.SetBackdropBorderColor, e, 1, 1, 1, 1)
+		end
+	end
+	s.applied = on
+	f.qlSkin = on and "blizzard" or nil
+	f.qlNoEdges = (on or not edges) or nil
+	for _, r in ipairs(s.hide or {}) do if r and r.SetShown then r:SetShown(not on) end end
+	for _, e2 in ipairs(f.qlEdges or {}) do e2:SetShown(not f.qlNoEdges) end
+end
+
+T.BackdropReady = backdropReady -- for widgets that draw a game backdrop themselves (the settings' sliders)
+
+local function applyPanel(f, s)
+	if s.kind == "button" or s.kind == "bare" or s.kind == "input" then return applyFlatKind(f, s) end
+	if s.kind == "overlay" then return applyOverlay(f, s) end
+	local on = T.Skinned() and backdropReady(f)
+	local edges = bordersOn()
+	if f.SetBackdrop and (on or s.applied) then
+		pcall(f.SetBackdrop, f, on and (edges and BACKDROPS[s.kind] or withoutEdge(s.kind)) or nil)
+		if on then
+			-- alphaFn gives the ground's alpha on black, or a whole colour {r, g, b, a} (the tooltip's navy)
+			local a = s.alpha and s.alpha() or 0.92
+			if type(a) == "table" then
+				pcall(f.SetBackdropColor, f, a[1] or 0, a[2] or 0, a[3] or 0, a[4] or 1)
+			else
+				pcall(f.SetBackdropColor, f, 0, 0, 0, tonumber(a) or 0.92)
+			end
+			pcall(f.SetBackdropBorderColor, f, 1, 1, 1, 1)
+		end
+	end
+	s.applied = on
+	f.qlSkin = on and "blizzard" or nil
+	f.qlNoEdges = (on or not edges) or nil
+	for _, r in ipairs(s.hide or {}) do if r and r.SetShown then r:SetShown(not on) end end
+	for _, e in ipairs(f.qlEdges or {}) do e:SetShown(not f.qlNoEdges) end
+end
+
+-- level: "overlay" only, the frame level of its edge layer (default 60 above the frame)
+function T.SkinPanel(f, kind, hide, alpha, level)
+	if not f then return f end
+	local s = { kind = (BACKDROPS[kind] or kind == "button" or kind == "bare" or kind == "overlay" or kind == "input") and kind or "panel", hide = hide, alpha = alpha, level = level }
+	skinPanels[f] = s
+	pcall(applyPanel, f, s)
+	-- buttons made inside it before it was registered take the game's button now
+	if s.applied then for b in pairs(skinButtons) do pcall(applyButton, b) end end
+	return f
+end
+
+function T.RefreshSkin(f)
+	local s = f and skinPanels[f]
+	if s then pcall(applyPanel, f, s) end
+end
+
+local BTN = "Interface\\Buttons\\UI-Panel-Button-"
+local SLICES = { { 0, 0.09375 }, { 0.09375, 0.53125 }, { 0.53125, 0.625 } }
+
+function buttonPressed(b, down)
+	for _, t in ipairs(b.bzParts or {}) do t:SetTexture(BTN .. (down and "Down" or "Up")) end
+end
+
+local function buttonLabel(b)
+	if not b.qlSkin then return end
+	local g = T.SKIN_GOLD
+	if b.active or b.hover then b.label:SetTextColor(1, 1, 1, 1) else b.label:SetTextColor(g[1], g[2], g[3], 1) end
+end
+
+-- Only a button inside a panel in the game's frame takes the game's button: the windows still in
+-- the flat look keep flat buttons.
+local function inSkinnedPanel(b)
+	local p = b.GetParent and b:GetParent()
+	for _ = 1, 12 do
+		if type(p) ~= "table" then return false end
+		local s = skinPanels[p]
+		if s and s.applied then return true end
+		p = p.GetParent and p:GetParent()
+	end
+	return false
+end
+
+-- the red button's parts on any button, made once: three slices, the hover glow, pressed on click
+function redParts(b)
+	if b.bzParts then return end
+	b.bzParts = {}
+	for i, sl in ipairs(SLICES) do
+		local t = b:CreateTexture(nil, "BACKGROUND", nil, 1)
+		t:SetTexture(BTN .. "Up")
+		t:SetTexCoord(sl[1], sl[2], 0, 0.6875)
+		b.bzParts[i] = t
+	end
+	local l, m, r = b.bzParts[1], b.bzParts[2], b.bzParts[3]
+	l:SetPoint("TOPLEFT"); l:SetPoint("BOTTOMLEFT"); l:SetWidth(12)
+	r:SetPoint("TOPRIGHT"); r:SetPoint("BOTTOMRIGHT"); r:SetWidth(12)
+	m:SetPoint("TOPLEFT", l, "TOPRIGHT"); m:SetPoint("BOTTOMRIGHT", r, "BOTTOMLEFT")
+	-- the HIGHLIGHT layer shows by itself while the mouse is on the button
+	b.bzHi = b:CreateTexture(nil, "HIGHLIGHT")
+	b.bzHi:SetTexture(BTN .. "Highlight")
+	b.bzHi:SetTexCoord(0, 0.625, 0, 0.6875)
+	b.bzHi:SetAllPoints()
+	if b.bzHi.SetBlendMode then b.bzHi:SetBlendMode("ADD") end
+	if b.HookScript then
+		b:HookScript("OnMouseDown", function(self) if self.qlSkin then buttonPressed(self, true) end end)
+		b:HookScript("OnMouseUp", function(self) if self.qlSkin then buttonPressed(self, self.active) end end)
+	end
+end
+
+function applyButton(b)
+	local on = T.Skinned() and inSkinnedPanel(b)
+	if on then redParts(b) end
+	for _, t in ipairs(b.bzParts or {}) do t:SetShown(on) end
+	if b.bzHi then b.bzHi:SetShown(on) end
+	b.bg:SetShown(not on)
+	for _, e in ipairs(b.qlEdges or {}) do e:SetShown(not on) end
+	b.qlSkin = on or nil
+	if on then
+		b.under:Hide()
+		buttonPressed(b, b.active)
+		buttonLabel(b)
+	else
+		b.under:SetShown(b.active and true or false)
+		b.label:SetTextColor(unpack((b.active or b.hover) and T.C.text or T.C.muted))
+	end
+end
+
+-- Any button with a font string (filter chips, text links): T.PaintTextButton(b, fs, hide, white)
+-- after the caller has drawn it. In the Blizzard theme, inside a skinned panel, it gets the red
+-- button (pressed while b.active), the listed flat regions hidden and its label gold (white when
+-- active, or always with `white`); otherwise the red parts are hidden and the flat regions shown,
+-- the caller's own colours kept. -> true when skinned (callers then pad and centre the label).
+function T.PaintTextButton(b, fs, hide, white)
+	local on = T.Skinned() and inSkinnedPanel(b)
+	if on then redParts(b) end
+	for _, t in ipairs(b.bzParts or {}) do t:SetShown(on) end
+	if b.bzHi then b.bzHi:SetShown(on) end
+	for _, r in ipairs(hide or {}) do if r and r.SetShown then r:SetShown(not on) end end
+	b.qlSkin = on or nil
+	if on then
+		buttonPressed(b, b.active)
+		local g = T.SKIN_GOLD
+		if white or b.active then fs:SetTextColor(1, 1, 1, 1) else fs:SetTextColor(g[1], g[2], g[3], 1) end
+	end
+	return on
+end
+
+-- The game's quest-log +/- for a fold control: T.FoldGlyph(owner, fs, open). The font string keeps
+-- "–" / "+" (and shows it in the flat look); in the Blizzard theme, inside a skinned panel, the
+-- game's UI-MinusButton / UI-PlusButton takes its place (and UI-PlusButton-Hilight on hover).
+local GLYPH = "Interface\\Buttons\\UI-"
+function T.FoldGlyph(owner, fs, open)
+	fs:SetText(open and "–" or "+")
+	local on = T.Skinned() and inSkinnedPanel(owner)
+	if on and not owner.bzFold then
+		owner.bzFold = owner:CreateTexture(nil, "OVERLAY", nil, 3)
+		owner.bzFold:SetSize(14, 14)
+		owner.bzFold:SetPoint("CENTER", fs, "CENTER", 0, 0)
+		owner.bzFoldHi = owner:CreateTexture(nil, "HIGHLIGHT")
+		owner.bzFoldHi:SetTexture(GLYPH .. "PlusButton-Hilight")
+		owner.bzFoldHi:SetAllPoints(owner.bzFold)
+		if owner.bzFoldHi.SetBlendMode then owner.bzFoldHi:SetBlendMode("ADD") end
+	end
+	if owner.bzFold then
+		owner.bzFold:SetShown(on)
+		owner.bzFoldHi:SetShown(on)
+		if on then owner.bzFold:SetTexture(GLYPH .. (open and "MinusButton-Up" or "PlusButton-Up")) end
+	end
+	fs:SetAlpha(on and 0 or 1)
+	owner.bzFoldOpen = open and true or false
+	return on
+end
+
+-- The game's dialog title plaque (UI-DialogBox-Header) in three slices, the label inside it:
+-- T.Plaque(parent) -> plaque with :Set(text, fs) (fs anchored in its middle, the width following the
+-- text) and :SetShown(on). The slices' coordinates are the plaque's edges and middle on that texture.
+local PLAQUE = "Interface\\DialogFrame\\UI-DialogBox-Header"
+function T.Plaque(parent)
+	local p = { parts = {} }
+	local coords = { { 0.21, 0.31, 30 }, { 0.31, 0.67 }, { 0.67, 0.77, 30 } }
+	for i, c in ipairs(coords) do
+		local t = parent:CreateTexture(nil, "ARTWORK", nil, 2)
+		t:SetTexture(PLAQUE)
+		t:SetTexCoord(c[1], c[2], 0, 0.63)
+		t:SetHeight(40)
+		if c[3] then t:SetWidth(c[3]) end
+		p.parts[i] = t
+	end
+	p.left, p.mid, p.right = p.parts[1], p.parts[2], p.parts[3]
+	p.left:SetPoint("RIGHT", p.mid, "LEFT")
+	p.right:SetPoint("LEFT", p.mid, "RIGHT")
+	function p:Place(...) self.mid:ClearAllPoints(); self.mid:SetPoint(...) end
+	function p:Set(fs, minW, maxW)
+		local w = (fs:GetStringWidth() or 60) + 12
+		self.mid:SetWidth(math.max(minW or 60, math.min(maxW or 160, w)))
+		fs:ClearAllPoints()
+		fs:SetPoint("TOP", self.mid, "TOP", 0, -14)
+	end
+	function p:SetShown(on) for _, t in ipairs(self.parts) do t:SetShown(on and true or false) end end
+	p:SetShown(false)
+	return p
+end
+
+-- A whole window in the Blizzard theme: T.SkinWindow(f, opts) -> skin. The game's frame edge over
+-- it (T.SkinPanel "overlay"), its name in the gold title plaque across the top edge and the game's
+-- close button (UIPanelCloseButton) in place of the flat one; the outer glow (T.Glow) goes. Buttons
+-- inside turn red by themselves. opts: hide = flat regions to hide, close = the flat close button,
+-- titleFs = the font string whose text goes in the plaque (hidden there while skinned), level =
+-- how far above the window the edge, plaque and close button sit (default 60: above panels that
+-- climb high, as a detail panel with 3D models does, pass more). Call T.RefreshWindowSkin(f) after
+-- the title text changes. Main window, quest preview, My routes and the confirm dialog use it.
+local skinWindows = setmetatable({}, { __mode = "k" })
+local function applyWindow(f, w)
+	local on = T.Skinned()
+	local text = w.titleFs and w.titleFs:GetText() or nil
+	if text == "" then text = nil end
+	w.plaque:SetShown(on and text ~= nil)
+	w.title:SetShown(on and text ~= nil)
+	if on and text then
+		w.title:SetText(text)
+		w.plaque:Set(w.title, 110, w.maxW or 240)
+	end
+	if w.titleFs then w.titleFs:SetAlpha(on and 0 or 1) end
+	if w.close then w.close:SetShown(not (on and w.gameClose)) end
+	if w.gameClose then w.gameClose:SetShown(on) end
+	if on and f.qlGlow then T.Glow(f, nil) end
+	if not on and w.glow and f.qlGlow then T.Glow(f, w.glow) end
+end
+
+function T.SkinWindow(f, opts)
+	opts = opts or {}
+	local base = (f:GetFrameLevel() or 1) + (opts.level or 60)
+	T.SkinPanel(f, "overlay", opts.hide, nil, base)
+	local host = CreateFrame("Frame", nil, f)
+	host:SetAllPoints()
+	host:SetFrameLevel(base + 2)
+	if host.EnableMouse then host:EnableMouse(false) end
+	local w = { titleFs = opts.titleFs, close = opts.close, maxW = opts.maxW, glow = opts.glow }
+	w.plaque = T.Plaque(host)
+	w.plaque:Place("TOP", f, "TOP", 0, 12)
+	w.title = T.Text(host, 13, T.SKIN_GOLD, "OVERLAY", true)
+	w.title:Hide()
+	local ok, gc = pcall(CreateFrame, "Button", nil, f, "UIPanelCloseButton")
+	if ok and gc then
+		gc:SetPoint("TOPRIGHT", -2, -2)
+		gc:SetFrameLevel(base + 6) -- above everything inside, resize grips included
+		gc:SetScript("OnClick", function() f:Hide() end)
+		gc:Hide()
+		w.gameClose = gc
+	end
+	skinWindows[f] = w
+	f.qlWindowSkin = w
+	pcall(applyWindow, f, w)
+	return w
+end
+
+function T.RefreshWindowSkin(f)
+	local w = f and skinWindows[f]
+	if w then pcall(applyWindow, f, w) end
+end
+
+function T.RefreshSkins()
+	for f, s in pairs(skinPanels) do pcall(applyPanel, f, s) end
+	for b in pairs(skinButtons) do pcall(applyButton, b) end
+	for f, w in pairs(skinWindows) do pcall(applyWindow, f, w) end
+end
+
 function T.Button(parent, w, h)
 	local C = T.C
 	local b = CreateFrame("Button", nil, parent)
@@ -567,13 +957,21 @@ function T.Button(parent, w, h)
 		T.Border(self, on and { C.accent[1], C.accent[2], C.accent[3], 0.45 } or C.line)
 		self.label:SetTextColor(unpack(on and C.text or C.muted))
 		self.under:SetShown(self.active)
+		-- the Blizzard theme: an active button stays pressed, its label white
+		if self.qlSkin then self.under:Hide(); buttonPressed(self, self.active); buttonLabel(self) end
 	end
 	b:SetScript("OnEnter", function(self)
+		self.hover = true
+		if self.qlSkin then buttonLabel(self); return end
 		if not self.active then color(self.bg, C.cardHover); self.label:SetTextColor(unpack(C.text)) end
 	end)
 	b:SetScript("OnLeave", function(self)
+		self.hover = nil
+		if self.qlSkin then buttonLabel(self); return end
 		if not self.active then color(self.bg, C.card); self.label:SetTextColor(unpack(C.muted)) end
 	end)
+	skinButtons[b] = true
+	applyButton(b)
 	return b
 end
 
@@ -665,13 +1063,16 @@ function T.Input(parent, w, h)
 	box:SetScript("OnEditFocusGained", function(self) T.Border(self, { C.accent[1], C.accent[2], C.accent[3], 0.8 }) end)
 	box:SetScript("OnEditFocusLost", function(self) T.Border(self, C.line) end)
 	box:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+	-- the Blizzard theme: the game's edit box in place of the flat field
+	T.SkinPanel(box, "input", { box.bg })
 	return box
 end
 
 -- Vertical scroll area: the wheel scrolls, a slim thumb shows where you are.
 -- A small confirmation dialog in the theme's look: title, text, a red action and Cancel. One
 -- frame, reused; Escape cancels.
-function T.Confirm(title, text, action, onYes, altAction, onAlt)
+-- tone: "danger" (default: red, for what cannot be undone) or "accent" (a plain question)
+function T.Confirm(title, text, action, onYes, altAction, onAlt, tone)
 	local C = T.C
 	local d = T.confirm
 	if not d then
@@ -689,6 +1090,7 @@ function T.Confirm(title, text, action, onYes, altAction, onAlt)
 		top:SetPoint("TOPLEFT", 1, -1); top:SetPoint("TOPRIGHT", -1, -1)
 		top:SetHeight(2)
 		color(top, C.danger)
+		d.top = top
 		d.title = T.Text(d, 14, C.text, nil, true)
 		d.title:SetPoint("TOPLEFT", 18, -18)
 		d.text = T.Text(d, 12, C.muted)
@@ -699,7 +1101,12 @@ function T.Confirm(title, text, action, onYes, altAction, onAlt)
 		d.yes:SetPoint("BOTTOMRIGHT", -16, 14)
 		d.yes.label:SetTextColor(C.danger[1], C.danger[2], C.danger[3], 1)
 		T.Border(d.yes, { C.danger[1], C.danger[2], C.danger[3], 0.6 })
-		d.yes:SetScript("OnLeave", function(self) color(self.bg, C.card); self.label:SetTextColor(C.danger[1], C.danger[2], C.danger[3], 1) end)
+		d.yes:SetScript("OnLeave", function(self)
+			self.hover = nil
+			if self.qlSkin then buttonLabel(self); return end
+			local c = d.toneColor or C.danger
+			color(self.bg, C.card); self.label:SetTextColor(c[1], c[2], c[3], 1)
+		end)
 		d.no = T.Button(d, 100, 30)
 		d.no:SetPoint("RIGHT", d.yes, "LEFT", -8, 0)
 		d.no:SetScript("OnClick", function() d:Hide() end)
@@ -717,15 +1124,25 @@ function T.Confirm(title, text, action, onYes, altAction, onAlt)
 			if fn then fn() end
 		end)
 		if UISpecialFrames then table.insert(UISpecialFrames, "QuestLineageConfirm") end
+		-- the Blizzard theme: the game's frame edge, the title in the gold plaque, red buttons
+		T.SkinWindow(d, { hide = { d.top }, titleFs = d.title })
 		T.confirm = d
 	end
 	d.onYes, d.onAlt = onYes, onAlt
+	local tc = tone == "accent" and C.accent or C.danger
+	d.toneColor = tc
+	if not T.Skinned() then T.Glow(d, tc) end
+	color(d.top, tc)
+	d.yes.label:SetTextColor(tc[1], tc[2], tc[3], 1)
+	T.Border(d.yes, { tc[1], tc[2], tc[3], 0.6 })
+	if d.yes.qlSkin then buttonLabel(d.yes) end -- a red game button keeps its gold label
 	local wide = altAction ~= nil
 	d:SetWidth(wide and 470 or 340)
 	d.text:SetWidth(wide and 434 or 304)
 	d.yes:SetWidth(wide and 150 or 120)
 	d.title:SetText(title)
 	d.text:SetText(text)
+	T.RefreshWindowSkin(d)
 	d.yes:SetLabel(action)
 	d.no:SetLabel(QL.L("Cancel"))
 	d.alt:ClearAllPoints()
@@ -964,6 +1381,17 @@ T.THEMES = {
 		cardFocus = rgb(0.18, 0.11, 0.1, 1), line = rgb(0.26, 0.17, 0.17, 1), lineSoft = rgb(0.26, 0.17, 0.17, 0.6),
 		rowActive = rgb(0.9, 0.25, 0.22, 0.09), accent = rgb(0.9, 0.25, 0.22, 1), accent2 = rgb(0.95, 0.62, 0.25, 1),
 		heroTop = rgb(0.19, 0.07, 0.07, 1), panel = rgb(0.065, 0.04, 0.04, 1) }) },
+	-- the game's own look: black grounds, the game's gold (NORMAL_FONT_COLOR) for headings and
+	-- accents, white text, plus the game's frame and button textures (T.Skinned, T.SkinPanel). No
+	-- two keys share a colour, and none is pure white or the hard-coded gold, so a live switch maps
+	-- every region back to its own key and leaves white icons and fixed colours alone.
+	{ id = "blizzard", label = "Blizzard (the game's own frames)", group = "Classic", colors = extend({
+		bg = rgb(0.02, 0.02, 0.024, 0.95), header = rgb(0.06, 0.055, 0.05, 1), sidebar = rgb(0.045, 0.042, 0.04, 1),
+		canvas = rgb(0.012, 0.012, 0.014, 1), card = rgb(0.1, 0.09, 0.07, 1), cardHover = rgb(0.15, 0.13, 0.09, 1),
+		cardFocus = rgb(0.17, 0.14, 0.07, 1), line = rgb(0.45, 0.4, 0.3, 1), lineSoft = rgb(0.45, 0.4, 0.3, 0.6),
+		text = rgb(0.995, 0.995, 0.995, 1), muted = rgb(0.84, 0.84, 0.84, 1), dim = rgb(0.6, 0.6, 0.6, 1),
+		rowActive = rgb(1.0, 0.815, 0.0, 0.1), accent = rgb(1.0, 0.815, 0.0, 1), accent2 = rgb(0.93, 0.56, 0.12, 1),
+		heroTop = rgb(0.13, 0.1, 0.05, 1), panel = rgb(0.008, 0.008, 0.01, 1) }) },
 	-- worked out when applied: your faction's palette, and the night palette in your class colour
 	{ id = "faction", label = "My faction", group = "Faction" },
 	{ id = "class", label = "Class colour", group = "Faction" },
@@ -1131,6 +1559,7 @@ QL.Event("ADDON_LOADED", function(_, name)
 end)
 QL.Event("PLAYER_LOGIN", function()
 	if not T.applied then pcall(T.Apply, QL.DB().theme or "night") end
+	pcall(T.RefreshSkins) -- anything built before the theme was known
 end)
 
 QL.On("SETTING_CHANGED", function(key, value)
@@ -1138,6 +1567,9 @@ QL.On("SETTING_CHANGED", function(key, value)
 		pcall(T.Switch, value or "night")
 	end
 end)
+-- the game's frame textures on or off (after the repaint, so the walk never sees half a skin)
+QL.On("THEME_CHANGED", function() pcall(T.RefreshSkins) end)
+QL.On("SETTING_CHANGED", function(key) if key == "panelBorders" then pcall(T.RefreshSkins) end end)
 QL.On("THEME_CHANGED", function()
 	if QL.RenderWindow then pcall(QL.RenderWindow, false) end
 	if QL.RefreshCurrent then pcall(QL.RefreshCurrent) end

@@ -2,7 +2,7 @@
 -- an unfinished objective of a quest in your log needs: to slay, or that drops an item you still
 -- collect. Settings: nameplates (on/off), plateSide (left | right | top), plateColorMode (accent |
 -- difficulty | custom) with plateColor, plateScale, plateCount (the counter), plateDroppers (item
--- droppers too).
+-- droppers too), plateIcon (item (default) | kind | mark: the badge's picture, QL.PlateIcon).
 --
 -- Index (rebuilt when the quest log changes): npc id -> the objective rows it counts for
 -- (QL.ObjectiveRows; an item objective's droppers from the item's npcDrops). Badges are our own
@@ -74,6 +74,24 @@ function QL.PlateText(npcId)
 	if QL.DB().plateCount == false then return "" end
 	if row.need and row.need > 0 then return ("%d/%d"):format(row.have or 0, row.need) end
 	return ""
+end
+
+-- The badge's picture (setting plateIcon): "kind" = what the objective asks (swords to slay, a bag
+-- for a creature that drops what you collect, a bubble to talk), "item" = for a dropper the item's
+-- own picture (in its own colours), else as "kind"; "mark" = the old quest mark.
+-- -> texture, tinted (false: the item's picture, never tinted)
+function QL.PlateIcon(npcId)
+	local mode = QL.DB().plateIcon or "item"
+	local list = QL.PlateIndex()[npcId]
+	local row = list and list[1] and list[1][2]
+	if mode == "mark" or not row then return MEDIA .. "quest_mark", true end
+	local task = row.task
+	if mode == "item" and task and task.kind == "item" then
+		local icon = QL.ItemIcon and QL.ItemIcon(task.id)
+		if icon then return icon, false end
+	end
+	local kind = QL.ObjectiveKind and QL.ObjectiveKind(task, row.text, row.need) or "slay"
+	return MEDIA .. "obj_" .. (kind or "slay"), true
 end
 
 -- Does the creature count for the current quest? nil when there is no current quest.
@@ -195,7 +213,15 @@ function QL.UpdatePlate(unit)
 	end
 	local b = badgeFor(plate)
 	placeBadge(b)
-	b.icon:SetVertexColor(QL.PlateColor(npcIdOf(unit)))
+	local tex, tinted = QL.PlateIcon(npcIdOf(unit))
+	b.icon:SetTexture(tex)
+	if tinted then
+		b.icon:SetTexCoord(0, 1, 0, 1)
+		b.icon:SetVertexColor(QL.PlateColor(npcIdOf(unit)))
+	else
+		b.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+		b.icon:SetVertexColor(1, 1, 1, 1)
+	end
 	b.text:SetText(text)
 	b:SetAlpha(QL.PlateAlpha(npcIdOf(unit)))
 	b:Show()
@@ -310,6 +336,12 @@ end)
 -- written in) switch over once.
 QL.Event("PLAYER_LOGIN", function()
 	local db = QL.DB()
+	-- a dropper's badge shows the item it drops by default since the badges got pictures: saves
+	-- still on the first default ("kind", the bag) move to it once; a choice made later stays
+	if not db.plateIconItemV1 then
+		db.plateIconItemV1 = true
+		if db.plateIcon == "kind" then db.plateIcon = "item" end
+	end
 	if not db.plateStatusDefault then
 		db.plateStatusDefault = true
 		if db.plateColorMode == "accent" then db.plateColorMode = "status" end

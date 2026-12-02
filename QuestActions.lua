@@ -8,7 +8,8 @@
 -- They are secure buttons: the game lets them change only outside combat, so a change asked for in
 -- combat waits for PLAYER_REGEN_ENABLED. Counters and cooldowns still update in combat.
 --
--- Setting questActions (on); the panel moves by its header or with Shift+drag on a button
+-- Setting questActions (off by default; questActionsOffV1 turned older saves off once); the "–/+" button in its header folds it down to the header
+-- (questActionsCollapsed; the buttons stay bound, so their keys still work); the panel moves by its header or with Shift+drag on a button
 -- (questActionsPoint). Key bindings (Bindings.xml): the first item button and the first target.
 --   QL.QuestUseItems(id) -> { itemId, ... }      QL.QuestTargetRows(id, ctx) -> { {npc, name, have, need}, ... }
 --   QL.RefreshQuestActions()                     test hook QL.questActionsShown = { items, targets }
@@ -243,12 +244,41 @@ local function build()
 	frame.wash:SetPoint("TOPLEFT", 1, -1); frame.wash:SetPoint("TOPRIGHT", -1, -1)
 	frame.wash:SetHeight(HEAD_H)
 	T.Gradient(frame.wash, "VERTICAL", { C.accent[1], C.accent[2], C.accent[3], 0 }, { C.accent[1], C.accent[2], C.accent[3], 0.10 })
+	-- the Blizzard theme: the game's tooltip frame in place of the fill, wash and hairlines
+	T.SkinPanel(frame, "panel", { frame.bg, frame.wash }, function() return 0.92 end)
 	frame.kicker = T.Text(frame, 9, C.accent, nil, true)
 	frame.kicker:SetPoint("TOPLEFT", PAD + 2, -PAD)
 	frame.title = T.Text(frame, 12, C.text, nil, true)
 	frame.title:SetPoint("TOPLEFT", frame.kicker, "BOTTOMLEFT", 0, -3)
-	frame.title:SetPoint("RIGHT", frame, "RIGHT", -PAD, 0)
+	frame.title:SetPoint("RIGHT", frame, "RIGHT", -PAD - 20, 0)
 	frame.title:SetJustifyH("LEFT")
+	-- "–" / "+": fold the panel down to its header, or open it again
+	local fold = CreateFrame("Button", nil, frame)
+	fold:SetSize(18, 18)
+	fold:SetPoint("TOPRIGHT", -6, -6)
+	fold:SetFrameLevel((frame:GetFrameLevel() or 1) + 5)
+	fold.bg = T.Fill(fold, { 0, 0, 0, 0 })
+	fold.text = T.Text(fold, 14, C.dim, nil, true)
+	fold.text:SetPoint("CENTER", 0, 1)
+	fold:SetScript("OnClick", function()
+		QL.Set("questActionsCollapsed", not QL.DB().questActionsCollapsed)
+		if QL.Tip then QL.Tip():Hide() end
+	end)
+	fold:SetScript("OnEnter", function(self)
+		T.Color(self.bg, C.rowHover)
+		self.text:SetTextColor(C.text[1], C.text[2], C.text[3], 1)
+		local tip = QL.Tip()
+		tip:SetOwner(self, "ANCHOR_LEFT")
+		tip:AddLine(QL.DB().questActionsCollapsed and L("Show the whole window") or L("Fold the window down to its title"), 1, 1, 1)
+		if inCombat() then tip:AddLine(L("After the fight"), 0.6, 0.6, 0.6) end
+		tip:Show()
+	end)
+	fold:SetScript("OnLeave", function(self)
+		T.Color(self.bg, { 0, 0, 0, 0 })
+		self.text:SetTextColor(C.dim[1], C.dim[2], C.dim[3], 1)
+		QL.Tip():Hide()
+	end)
+	frame.fold = fold
 	frame.rule = frame:CreateTexture(nil, "ARTWORK")
 	frame.rule:SetTexture(T.WHITE)
 	frame.rule:SetPoint("TOPLEFT", 1, -HEAD_H); frame.rule:SetPoint("TOPRIGHT", -1, -HEAD_H)
@@ -418,7 +448,14 @@ local function layout()
 	QL.questActionsShown = { items = items, targets = targets, quest = q }
 	if #items == 0 and #targets == 0 then frame:Hide(); return end
 
-	frame.kicker:SetText(L("QUEST TOOLS"))
+	local folded = QL.DB().questActionsCollapsed == true
+	QL.Theme.FoldGlyph(frame.fold, frame.fold.text, not folded)
+	frame.kicker:SetText(L("QUEST TOOLS") .. (folded and ("  ·  " .. table.concat((function()
+		local parts = {}
+		if #items > 0 then parts[#parts + 1] = L("%d to use"):format(#items) end
+		if #targets > 0 then parts[#parts + 1] = L("%d to target"):format(#targets) end
+		return parts
+	end)(), " · ")) or ""))
 	frame.title:SetText(QL.QuestTitle and QL.QuestTitle(q) or ("#" .. q))
 	local y = HEAD_H + 6
 	local rowW = W - PAD * 2
@@ -510,6 +547,14 @@ local function layout()
 			b:Hide()
 		end
 	end
+	-- folded: the header alone; the buttons keep their item and macro, so the keys still work
+	if folded then
+		frame.useLabel:Hide(); frame.targetLabel:Hide()
+		for _, b in ipairs(frame.items) do b:Hide() end
+		for _, b in ipairs(frame.targets) do b:Hide() end
+		y = HEAD_H + PAD - 5
+	end
+	frame.rule:SetShown(not folded)
 	frame:SetSize(W, y + PAD - 3)
 	frame:Show()
 	updateCounts()
@@ -534,6 +579,7 @@ function QL.RefreshActionFaces()
 end
 
 function QL.RefreshQuestActions()
+	if QL.Trace then QL.Trace("quest action buttons refreshed") end
 	if inCombat() then pending = true; return end
 	pending = false
 	local ok, err = pcall(layout)
@@ -556,13 +602,24 @@ local function refreshSoon()
 	if C_Timer and C_Timer.After then C_Timer.After(0.3, go) else go() end
 end
 
-QL.On("LOGIN", function() bindingNames(); QL.RefreshQuestActions() end)
+-- The panel is off by default since 0.2.4. Saved settings keep a copy of every default, so a save
+-- from before holds questActions = true without anyone having chosen it: turned off once
+-- (questActionsOffV1); whoever turns it on afterwards keeps it on.
+QL.On("LOGIN", function()
+	local db = QL.DB()
+	if not db.questActionsOffV1 then
+		db.questActions = false
+		db.questActionsOffV1 = true
+	end
+	bindingNames()
+	QL.RefreshQuestActions()
+end)
 QL.On("STATE_CHANGED", refreshSoon)
 QL.On("ARROW_CHANGED", refreshSoon)
 QL.On("ROUTE_CHANGED", refreshSoon)
 QL.On("SETTING_CHANGED", function(key)
 	if key == "lang" then bindingNames() end
-	if key == "questActions" or key == "lang" then QL.RefreshQuestActions() end
+	if key == "questActions" or key == "questActionsCollapsed" or key == "lang" or key == "theme" then QL.RefreshQuestActions() end
 end)
 QL.Event("BAG_UPDATE_DELAYED", refreshSoon)
 QL.Event("BAG_UPDATE_COOLDOWN", updateCounts)

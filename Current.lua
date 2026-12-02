@@ -139,6 +139,7 @@ end
 local function startMove()
 	if QL.DB().currentLocked == true then return end
 	frame:StartMoving()
+	if QL.HideLogItems then QL.HideLogItems() end
 end
 
 local function savePoint()
@@ -151,6 +152,7 @@ local function savePoint()
 	end
 	-- the side tabs (Route planner, Zone progress) go to the side with room
 	if QL.PlaceSideTabs then pcall(QL.PlaceSideTabs) end
+	if QL.SyncLogItems then QL.SyncLogItems() end
 end
 
 local function newRow()
@@ -213,19 +215,25 @@ local function build()
 			QL.Open(self.questId)
 		end
 	end)
-	T.Fill(frame, { QL.Theme.PanelA(0.92) })
+	frame.bgFill = T.Fill(frame, { QL.Theme.PanelA(0.92) })
 	T.Border(frame, C.line)
 	local top = frame:CreateTexture(nil, "ARTWORK")
 	top:SetTexture(T.WHITE)
 	top:SetPoint("TOPLEFT", 1, -1); top:SetPoint("TOPRIGHT", -1, -1)
 	top:SetHeight(2)
 	T.Gradient(top, "HORIZONTAL", C.accent, C.accent2)
+	frame.topLine = top
+	-- the Blizzard theme: the game's tooltip frame in place of the fill, hairlines and top line
+	T.SkinPanel(frame, "panel", { frame.bgFill, top }, function() return QL.CurrentAlpha and QL.CurrentAlpha() or 0.92 end)
 	frame.label = T.Text(frame, 10, C.accent, nil, true)
 	frame.label:SetPoint("TOPLEFT", 14, -12)
 	frame.meta = T.Text(frame, 11, C.muted)
 	frame.meta:SetPoint("TOPRIGHT", -34, -12) -- room for the minimise button
 	frame.meta:SetJustifyH("RIGHT")
 	frame.label:SetPoint("RIGHT", frame.meta, "LEFT", -6, 0)
+	-- the Blizzard theme: the label in the game's dialog title plaque at the top (placeHeader)
+	frame.plaque = T.Plaque(frame)
+	frame.plaque:Place("TOP", frame, "TOP", 0, -4)
 	frame.title = T.Text(frame, 15, C.text, nil, true)
 	frame.title:SetPoint("TOPLEFT", 14, -28)
 	frame.title:SetPoint("RIGHT", frame, "RIGHT", -30, 0) -- room for the abandon cross
@@ -343,6 +351,9 @@ local function build()
 	frame.logRows = {}
 	frame.logScroll = T.Scroll(frame)
 	frame.logScroll:Hide()
+	-- the item buttons over the rows follow the list (QL.SyncLogItems)
+	frame.logScroll:HookScript("OnMouseWheel", function() if QL.SyncLogItems then QL.SyncLogItems() end end)
+	frame:HookScript("OnHide", function() if QL.HideLogItems then QL.HideLogItems() end end)
 	local head = CreateFrame("Button", nil, frame)
 	head:SetHeight(24)
 	local line = head:CreateTexture(nil, "BORDER")
@@ -362,19 +373,21 @@ local function build()
 	head.all.text:SetPoint("RIGHT", 0, 0)
 	head.all.text:SetJustifyH("RIGHT")
 	head.all:SetScript("OnClick", function() QL.ToggleLogObjectives() end)
-	head.all:SetScript("OnEnter", function(self) self.text:SetTextColor(unpack(C.text)) end)
-	head.all:SetScript("OnLeave", function(self) self.text:SetTextColor(unpack(C.muted)) end)
+	head.all:SetScript("OnEnter", function(self) if not self.qlSkin then self.text:SetTextColor(unpack(C.text)) end end)
+	head.all:SetScript("OnLeave", function(self) if not self.qlSkin then self.text:SetTextColor(unpack(C.muted)) end end)
 	-- the interface language: an EN | TR tab on the window's top edge, left of the lock (the zone tab's
 	-- and the lock's twin), the chosen half lit (TR needs WoWTR, dimmed without it); placed with the lock below
 	local lang = CreateFrame("Frame", nil, frame)
 	lang:SetSize(52, 22)
 	lang:SetFrameLevel((frame:GetFrameLevel() or 1) + 5)
-	T.Fill(lang, { QL.Theme.PanelA(0.94) })
+	-- the Blizzard theme: each half a red game button (the chosen one pressed), the pill's own ground gone
+	local langFill = T.Fill(lang, { QL.Theme.PanelA(0.94) })
 	T.Border(lang, C.line)
 	lang.lit = lang:CreateTexture(nil, "ARTWORK")
 	lang.lit:SetTexture(T.WHITE)
 	lang.lit:SetSize(25, 20)
 	T.Color(lang.lit, { C.accent[1], C.accent[2], C.accent[3], 0.18 })
+	T.SkinPanel(lang, "bare", { langFill, lang.lit })
 	lang.halves = {}
 	for i, code in ipairs({ "en", "tr" }) do
 		local b = CreateFrame("Button", nil, lang)
@@ -384,6 +397,7 @@ local function build()
 		b.text = T.Text(b, 10, C.muted, nil, true)
 		b.text:SetPoint("CENTER", 0, 0)
 		b.text:SetText(code:upper())
+		T.SkinPanel(b, "button")
 		b:SetScript("OnClick", function()
 			if code == "tr" and not QL.HasWoWTR() then
 				QL.Print(L("Turkish needs WoWTR; showing English until it is loaded."), "warn")
@@ -507,7 +521,7 @@ local function build()
 	lock:SetSize(26, 22)
 	lock:SetPoint("BOTTOMRIGHT", frame, "TOPRIGHT", 0, -1)
 	lock:SetFrameLevel((frame:GetFrameLevel() or 1) + 5)
-	T.Fill(lock, { QL.Theme.PanelA(0.94) })
+	T.SkinPanel(lock, "button", { T.Fill(lock, { QL.Theme.PanelA(0.94) }) })
 	T.Border(lock, C.line)
 	lock.bg = T.Fill(lock, { 0, 0, 0, 0 }, "ARTWORK")
 	lock.icon = lock:CreateTexture(nil, "OVERLAY")
@@ -539,7 +553,7 @@ local function build()
 	gear:SetSize(26, 22)
 	gear:SetPoint("BOTTOMRIGHT", lock, "BOTTOMLEFT", 2, 0)
 	gear:SetFrameLevel((frame:GetFrameLevel() or 1) + 5)
-	T.Fill(gear, { QL.Theme.PanelA(0.94) })
+	T.SkinPanel(gear, "button", { T.Fill(gear, { QL.Theme.PanelA(0.94) }) })
 	T.Border(gear, C.line)
 	gear.bg = T.Fill(gear, { 0, 0, 0, 0 }, "ARTWORK")
 	gear.icon = gear:CreateTexture(nil, "OVERLAY")
@@ -574,42 +588,36 @@ local function build()
 	end)
 	frame.gear = gear
 	-- Side tabs: named buttons tucked into the window's outer side (the side with room), one under the
-	-- other. Only a tip shows (icon + short name); the mouse slides one out in full. Each slides inside
+	-- other. Only the icon shows; the mouse slides one out with its name (no tooltip). Each slides inside
 	-- a clipping strip that starts at the window's edge, so the tucked part is cut off, never drawn over
 	-- the window (frame levels alone let its border show on the quest list). QL.PlaceSideTabs picks the
-	-- side; the slide runs in each tab's OnUpdate; tooltips open under the tab.
-	local function sideTab(name, icon, short, full, tipText, onClick)
+	-- side; the slide runs in each tab's OnUpdate.
+	local function sideTab(name, icon, full, onClick)
 		local clip = CreateFrame("Frame", nil, frame)
 		clip:SetSize(160, 30)
 		if clip.SetClipsChildren then pcall(clip.SetClipsChildren, clip, true) end
 		local b = CreateFrame("Button", name, clip)
 		b:SetSize(160, 30)
-		b.clip, b.shortKey, b.fullKey = clip, short, full
+		b.clip, b.fullKey = clip, full
 		b.bg = T.Fill(b, { C.card[1], C.card[2], C.card[3], 0.97 })
 		T.Border(b, { C.accent[1], C.accent[2], C.accent[3], 0.7 })
 		b.stripe = b:CreateTexture(nil, "ARTWORK")
 		b.stripe:SetTexture(T.WHITE)
 		b.stripe:SetWidth(3)
 		T.Gradient(b.stripe, "VERTICAL", C.accent2, C.accent)
+		T.SkinPanel(b, "button", { b.bg, b.stripe })
 		b.icon = b:CreateTexture(nil, "ARTWORK")
 		b.icon:SetTexture("Interface\\AddOns\\QuestLineage\\Media\\" .. icon)
 		b.icon:SetSize(16, 16)
 		b.icon:SetVertexColor(C.accent[1], C.accent[2], C.accent[3], 1)
-		-- the full name (out) and the short one (tucked), cross-faded
+		-- the name, faded in as the tab slides out
 		b.text = T.Text(b, 12, C.text, nil, true)
-		b.short = T.Text(b, 12, C.text, nil, true)
 		b.open = 0      -- 0 tucked .. 1 out
 		b.goal = 0
 		b:SetScript("OnClick", function() QL.Tip():Hide(); onClick() end)
 		b:SetScript("OnEnter", function(self)
 			self.goal = 1
 			T.Color(self.bg, { C.accent[1], C.accent[2], C.accent[3], 0.28 })
-			-- under the tab, so it never covers it
-			local tip = QL.Tip()
-			tip:SetOwner(self, "ANCHOR_BOTTOM")
-			tip:AddLine(L(full), 1, 1, 1)
-			tip:AddLine(L(tipText), 0.7, 0.7, 0.7, true)
-			tip:Show()
 		end)
 		b:SetScript("OnLeave", function(self)
 			self.goal = 0
@@ -627,17 +635,30 @@ local function build()
 		b:SetScript("OnDragStop", function() frame:StopMovingOrSizing(); savePoint() end)
 		return b
 	end
-	local planner = sideTab("QuestLineagePlannerButton", "nav_chains", "Route", "Route planner",
-		"My adventure: a plan for the quests around you, in steps (pick up, do, turn in). Start it as a guide and the arrow leads stop by stop.",
+	local planner = sideTab("QuestLineagePlannerButton", "nav_chains", "Route planner",
 		function()
 			local w = rawget(_G, "QuestLineageFrame")
 			if w and w:IsShown() and QL.DB().page == "adventure" then w:Hide(); return end
 			if QL.OpenPlan then QL.OpenPlan() end
 		end)
-	local progress = sideTab("QuestLineageProgressButton", "nav_zones", "Progress", "Zone progress",
-		"How much of this zone you have done: the remaining quests, the done ones, its map.",
+	local progress = sideTab("QuestLineageProgressButton", "nav_zones", "Zone progress",
 		function() if QL.ToggleZoneProgress then QL.ToggleZoneProgress() end end)
-	frame.sideTabs = { planner, progress }
+	local dungeons = sideTab("QuestLineageDungeonsButton", "nav_dungeons", "Dungeons",
+		function()
+			local w = rawget(_G, "QuestLineageFrame")
+			if w and w:IsShown() and QL.DB().page == "dungeons" then w:Hide(); return end
+			local cur = QL.CurrentQuest and QL.CurrentQuest()
+			local d = cur and QL.QuestDungeon and QL.QuestDungeon(cur)
+			if QL.OpenDungeons then QL.OpenDungeons(d and d.area or nil) end
+		end)
+	-- every quest in your log in a window of its own (MyQuests.lua); again = close it
+	local myQuests = sideTab("QuestLineageMyQuestsButton", "nav_quests", "All my quests",
+		function() if QL.ToggleMyQuests then QL.ToggleMyQuests() end end)
+	-- the quests around you, with how far to look (Nearby.lua)
+	local nearbyTab = sideTab("QuestLineageNearbyButton", "nav_search", "Nearby quests",
+		function() if QL.ToggleNearbyList then QL.ToggleNearbyList() end end)
+	frame.sideTabs = { planner, progress, dungeons, myQuests, nearbyTab }
+	frame.nearbyTab = nearbyTab
 	-- they go and come with the window
 	frame:HookScript("OnShow", function() if QL.PlaceSideTabs then pcall(QL.PlaceSideTabs) end end)
 	frame:HookScript("OnHide", function()
@@ -645,6 +666,11 @@ local function build()
 	end)
 	frame.plannerClip = planner.clip
 	frame.progressTab = progress
+	frame.dungeonsTab = dungeons
+	frame.myQuestsTab = myQuests
+	if QL.NewDot then QL.NewDot(myQuests, "myQuestsTab", myQuests.icon, "TOPRIGHT", 2, 2) end
+	-- "NEW" on its icon (the part of the tab that always shows; WhatsNew.lua)
+	if QL.NewDot then QL.NewDot(dungeons, "dungeonsTab", dungeons.icon, "TOPRIGHT", 2, 2) end
 	frame.planner = planner
 	-- the EN | TR tab sits just left of the gear on the same edge
 	if frame.logHead and frame.logHead.lang then
@@ -805,13 +831,31 @@ local function objLine(r, i)
 end
 
 -- Lays out one objective line at y (from the card's top) and returns its height.
-local function drawObj(r, i, data, y, width)
+local function drawObj(r, i, data, y, width, plain)
 	local T, C = QL.Theme, QL.Theme.HUD
 	local g = T.STATUS.done
 	local o = objLine(r, i)
 	o:ClearAllPoints()
-	o:SetPoint("TOPLEFT", r, "TOPLEFT", 34, y)
+	o:SetPoint("TOPLEFT", r, "TOPLEFT", plain and 26 or 34, y)
 	o:SetPoint("RIGHT", r, "RIGHT", -18, 0)
+	o.text:ClearAllPoints()
+	o.text:SetPoint("TOPLEFT", plain and 0 or 13, 0)
+	-- the simple look (currentLogStyle "simple"): "- Boar Ribs: 2/5" as the game's tracker writes it,
+	-- grey once done; no dot, counter column or bar
+	if plain then
+		o.dot:Hide(); o.bar:Hide(); o.count:SetText("")
+		local counted = data.need and data.need > 1
+		local text = "- " .. (data.text or "") .. (counted and (": %d/%d"):format(math.min(data.have or 0, data.need), data.need) or "")
+		local c = data.full and C.dim or { 0.86, 0.86, 0.86 }
+		o.text:SetTextColor(c[1], c[2], c[3], 1)
+		o.text:SetText(text)
+		o.text:SetWidth(math.max(40, width + 8))
+		local h = math.max(12, o.text:GetStringHeight() or 12) + 2
+		o:SetHeight(h)
+		o:Show()
+		return h
+	end
+	o.dot:Show()
 	if data.full then
 		o.dot:SetTexture("Interface\\AddOns\\QuestLineage\\Media\\disc")
 		o.dot:SetVertexColor(g[1], g[2], g[3], 1)
@@ -886,6 +930,7 @@ local function foldButton(parent, onClick)
 	return b
 end
 
+local LOG_ITEM = 22
 local function logRow(i)
 	local T, C = QL.Theme, QL.Theme.HUD
 	local r = frame.logRows[i]
@@ -893,7 +938,7 @@ local function logRow(i)
 	r = CreateFrame("Button", nil, frame.logScroll.child)
 	r:SetHeight(LOG_ROW_H)
 	-- a card: soft ground, a hairline on top, the quest's colour as an edge on the left
-	r.card = T.Fill(r, { C.card[1], C.card[2], C.card[3], 0.55 })
+	r.card = T.Fill(r, { C.card[1], C.card[2], C.card[3], 0.55 * (QL.CurrentAlpha and QL.CurrentAlpha() or 1) })
 	r.card:ClearAllPoints(); r.card:SetPoint("TOPLEFT", 6, -2); r.card:SetPoint("BOTTOMRIGHT", -6, 2)
 	r.shine = r:CreateTexture(nil, "BACKGROUND", nil, 1)
 	r.shine:SetTexture(T.WHITE)
@@ -931,8 +976,15 @@ local function logRow(i)
 	r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 	r:SetScript("OnClick", function(self, button)
 		if button == "RightButton" then QL.Open(self.questId); return end
+		local shift = IsShiftKeyDown and IsShiftKeyDown()
+		-- a click on any quest of the list opens its information window; the objectives still fold
+		-- with the row's "–/+"
+		if not shift and QL.ShowQuestPreview and self.questId then
+			QL.ShowQuestPreview({ self.questId }, self.questId)
+			return
+		end
 		if self.routeCompleted then return end
-		if IsShiftKeyDown and IsShiftKeyDown() then
+		if shift then
 			-- on the Route filter: make it the route's next stop, and the arrow follows it either way
 			-- (pointing at the next stop also brings an off-route arrow back to the route)
 			-- the id first: the move redraws the list and this row may then hold another quest
@@ -950,12 +1002,13 @@ local function logRow(i)
 		QL.FillQuestTooltip(tip, self.questId)
 		if self.routeCompleted then
 			tip:AddLine(L('Completed'), 0.6, 0.6, 0.6)
+			tip:AddLine(L("Click: quest information"), 0.5, 0.5, 0.5)
 		elseif QL.RouteActive and QL.RouteActive() then
 			local stop = QL.RouteStop and QL.RouteStop(self.questId)
 			tip:AddLine(L(stop and "In the route" or "Off route"), 0.7, 0.7, 0.7)
-			tip:AddLine(L(self.routeEditing and "Shift-click: make next and point the arrow · Right-click: open" or "Click: toggle objectives · Shift-click: point arrow"), 0.5, 0.5, 0.5)
+			tip:AddLine(L((self.routeEditing or stop) and "Click: quest information · Shift-click: make next and point the arrow · Right-click: open in the window" or "Click: quest information · Shift-click: point arrow"), 0.5, 0.5, 0.5)
 		else
-			tip:AddLine(L("Click: toggle objectives · Shift-click: point arrow"), 0.5, 0.5, 0.5)
+			tip:AddLine(L("Click: quest information · Shift-click: point arrow"), 0.5, 0.5, 0.5)
 		end
 		tip:Show()
 	end)
@@ -1005,12 +1058,116 @@ local function logRow(i)
 	-- minimise: hide or show this quest's objectives
 	r.fold = foldButton(r, function() if r.questId then QL.ToggleLogObjectives(r.questId) end end)
 	r.fold:SetPoint("TOPRIGHT", -10, -6)
+	-- where the quest's item goes (a secure button over it, QL.SyncLogItems): an empty frame
+	r.itemSlot = CreateFrame("Frame", nil, r)
+	r.itemSlot:SetSize(LOG_ITEM, LOG_ITEM)
 	-- dragging a row moves the window
 	r:RegisterForDrag("LeftButton")
 	r:SetScript("OnDragStart", function() startMove() end)
 	r:SetScript("OnDragStop", function() frame:StopMovingOrSizing(); savePoint() end)
 	frame.logRows[i] = r
 	return r
+end
+
+-- The quests' items in the list: secure item buttons (as QuestActions.lua's) over each row's
+-- itemSlot. They sit on UIParent, placed by screen position, never anchored to the rows: a secure
+-- frame anchored to the list would make the list protected, and the list is redrawn in combat. So
+-- they are placed, filled and shown only out of combat (QL.SyncLogItems after every refresh, scroll,
+-- drag and on PLAYER_REGEN_ENABLED); in combat they keep their place until the fight ends.
+do
+	local pool, pending = {}, false
+	local MAX = 8
+	local function fighting() return InCombatLockdown and InCombatLockdown() end
+	local function button(i)
+		if pool[i] then return pool[i] end
+		local T, C = QL.Theme, QL.Theme.HUD
+		local ok, b = pcall(CreateFrame, "Button", "QuestLineageLogItem" .. i, UIParent, "SecureActionButtonTemplate")
+		if not ok or not b then return nil end
+		b:SetSize(LOG_ITEM, LOG_ITEM)
+		if not pcall(b.RegisterForClicks, b, "AnyUp", "AnyDown") then pcall(b.RegisterForClicks, b, "AnyUp") end
+		b:SetAttribute("type", "item")
+		b.icon = b:CreateTexture(nil, "ARTWORK")
+		b.icon:SetAllPoints()
+		b.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+		T.Border(b, C.line)
+		b.count = T.Text(b, 9, C.text, "OVERLAY", true)
+		b.count:SetPoint("BOTTOMRIGHT", 1, -1)
+		if b.count.SetShadowOffset then b.count:SetShadowOffset(1, -1) end
+		b.cd = CreateFrame("Cooldown", nil, b, "CooldownFrameTemplate")
+		if b.cd then b.cd:SetAllPoints() end
+		-- items are the game's: its own tooltip draws them
+		b:SetScript("OnEnter", function(self)
+			if not (self.item and GameTooltip) then return end
+			GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+			pcall(GameTooltip.SetItemByID, GameTooltip, self.item)
+			GameTooltip:AddLine(L("Click: use it"), 0.24, 0.84, 0.78)
+			GameTooltip:Show()
+		end)
+		b:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+		b:Hide()
+		pool[i] = b
+		return b
+	end
+	local function counts(b)
+		local n = (GetItemCount and tonumber((GetItemCount(b.item)))) or 0
+		b.count:SetText(n > 1 and tostring(n) or "")
+		local ok, start, dur = pcall(function()
+			if GetItemCooldown then return GetItemCooldown(b.item) end
+			if C_Container and C_Container.GetItemCooldown then return C_Container.GetItemCooldown(b.item) end
+		end)
+		if ok and b.cd and b.cd.SetCooldown and type(start) == "number" and type(dur) == "number" then pcall(b.cd.SetCooldown, b.cd, start, dur) end
+	end
+
+	function QL.HideLogItems()
+		if fighting() then pending = true; return end
+		for _, b in ipairs(pool) do b.item = nil; b:SetAttribute("item", nil); b:Hide() end
+	end
+
+	-- -> how many buttons show
+	function QL.SyncLogItems()
+		if not frame then return 0 end
+		if fighting() then pending = true; return 0 end
+		pending = false
+		local used = 0
+		local sf = frame.logScroll
+		local ui = UIParent
+		local uiScale = ui and ui.GetEffectiveScale and tonumber(ui:GetEffectiveScale()) or 1
+		if uiScale <= 0 then uiScale = 1 end
+		local top, bottom = sf and sf:GetTop(), sf and sf:GetBottom()
+		if frame:IsVisible() and sf and sf:IsVisible() and type(top) == "number" and type(bottom) == "number" then
+			for _, r in ipairs(frame.logRows) do
+				if used >= MAX then break end
+				if r.useItem and r:IsVisible() then
+					local x, y = r.itemSlot:GetCenter()
+					local half = LOG_ITEM / 2
+					-- only what the list shows: a row scrolled out of view gets none
+					if type(x) == "number" and type(y) == "number" and y + half <= top + 0.5 and y - half >= bottom - 0.5 then
+						local b = button(used + 1)
+						if b then
+							used = used + 1
+							local k = (tonumber(r.itemSlot:GetEffectiveScale()) or uiScale) / uiScale
+							b:SetScale(k)
+							b:ClearAllPoints()
+							b:SetPoint("CENTER", ui, "BOTTOMLEFT", x, y)
+							b:SetFrameStrata(frame:GetFrameStrata() or "MEDIUM")
+							b:SetFrameLevel((tonumber(frame:GetFrameLevel()) or 1) + 40)
+							b.item, b.questId = r.useItem, r.questId
+							b:SetAttribute("item", "item:" .. r.useItem)
+							b.icon:SetTexture(QL.ItemIcon and QL.ItemIcon(r.useItem) or "Interface\\Icons\\INV_Misc_QuestionMark")
+							counts(b)
+							b:Show()
+						end
+					end
+				end
+			end
+		end
+		for i = used + 1, #pool do pool[i].item = nil; pool[i]:SetAttribute("item", nil); pool[i]:Hide() end
+		QL.logItemsShown = used
+		return used
+	end
+	QL.Event("PLAYER_REGEN_ENABLED", function() if pending then QL.SyncLogItems() end end)
+	QL.Event("BAG_UPDATE_COOLDOWN", function() for _, b in ipairs(pool) do if b.item then counts(b) end end end)
+	QL.Event("BAG_UPDATE_DELAYED", function() if frame and frame:IsShown() then QL.RefreshCurrent() end end)
 end
 
 -- Filters for the list (setting currentLogFilter): every quest, the quests of the zone you are
@@ -1079,8 +1236,10 @@ local function drawChips(y, groups, filter)
 		local n = #groups[f.id]
 		b.text:SetText(L(f.label) .. " " .. (b.active and T.Hex(C.text) or T.Hex(C.dim)) .. n .. "|r")
 		b.text:SetTextColor(unpack(b.active and C.accent or (n > 0 and C.muted or C.dim)))
-		b.under:SetShown(b.active)
-		b:SetWidth(math.max(44, (b.text:GetStringWidth() or 40) + 16))
+		-- the Blizzard theme: a red game button, pressed while chosen
+		local skinned = T.PaintTextButton(b, b.text, { b.bg })
+		b.under:SetShown(b.active and not skinned)
+		b:SetWidth(math.max(44, (b.text:GetStringWidth() or 40) + (skinned and 24 or 16)))
 		if x > 10 and x + b:GetWidth() > (frame:GetWidth() or W) - 10 then
 			x, y = 10, y - 24
 		end
@@ -1101,6 +1260,13 @@ function QL.RefreshLangPill()
 	for i, b in ipairs(lang.halves) do
 		b.on = (b.code == "tr") == tr
 		local c = b.on and C.accent or (b.code == "tr" and not QL.HasWoWTR() and C.dim or C.muted)
+		-- the Blizzard theme: the language in use is the pressed button, in white; the other in gold
+		b.active = b.on
+		QL.Theme.RefreshSkin(b)
+		if b.qlSkin then
+			local g = QL.Theme.SKIN_GOLD
+			c = b.on and { 1, 1, 1 } or ((b.code == "tr" and not QL.HasWoWTR()) and C.dim or g)
+		end
 		b.text:SetTextColor(c[1], c[2], c[3], 1)
 		if b.on then
 			lang.lit:ClearAllPoints()
@@ -1417,9 +1583,19 @@ local function drawLog(y, ctx, currentId)
 	head:SetPoint("RIGHT", frame, "RIGHT", 0, 0)
 	local folded = QL.DB().currentLogCollapsed
 	head.text:SetText(L("QUESTS") .. "  " .. T.Hex(C.muted) .. #ids .. "|r")
-	head.fold:SetText(folded and "+" or "–")
+	T.FoldGlyph(head, head.fold, not folded)
 	head.all:SetShown(not folded)
 	head.all.text:SetText((QL.DB().logObjectives ~= false) and L("– objectives") or L("+ objectives"))
+	local allSkin = T.PaintTextButton(head.all, head.all.text, nil)
+	if not allSkin then head.all.text:SetTextColor(unpack(C.muted)) end
+	head.all.text:ClearAllPoints()
+	if allSkin then
+		head.all:SetSize((head.all.text:GetStringWidth() or 70) + 24, 18)
+		head.all.text:SetPoint("CENTER", 0, 0)
+	else
+		head.all:SetSize(90, 18)
+		head.all.text:SetPoint("RIGHT", 0, 0)
+	end
 	QL.RefreshLangPill()
 	head:Show()
 	y = y - 26
@@ -1463,25 +1639,33 @@ local function drawLog(y, ctx, currentId)
 			if QL.RecalculateRoute then QL.RecalculateRoute() end
 		end)
 		rc:SetScript("OnEnter", function(self)
-			self.text:SetTextColor(unpack(C.accent))
+			if not self.qlSkin then self.text:SetTextColor(unpack(C.accent)) end
 			local tip = QL.Tip()
 			tip:SetOwner(self, "ANCHOR_TOP")
 			tip:AddLine(L("Recalculate the route"), 1, 1, 1)
 			tip:AddLine(L("Puts the stops in the shortest order from where you stand, by their distance to each other. Your own order and an old plan's steps are dropped; the quests stay."), 0.7, 0.7, 0.7, true)
 			tip:Show()
 		end)
-		rc:SetScript("OnLeave", function(self) self.text:SetTextColor(unpack(C.muted)); QL.Tip():Hide() end)
+		rc:SetScript("OnLeave", function(self) if not self.qlSkin then self.text:SetTextColor(unpack(C.muted)) end; QL.Tip():Hide() end)
 		frame.recalcBtn = rc
 	end
 	if filter == "route" then
 		rb.text:SetText(L("My routes (%d)"):format(QL.RouteCount and QL.RouteCount() or 0) .. " ›")
-		rb:SetWidth((rb.text:GetStringWidth() or 80) + 4)
+		local rbSkin = T.PaintTextButton(rb, rb.text, nil)
+		if not rbSkin then rb.text:SetTextColor(unpack(C.accent)) end
+		rb.text:ClearAllPoints()
+		rb.text:SetPoint(rbSkin and "CENTER" or "RIGHT", 0, 0)
+		rb:SetWidth((rb.text:GetStringWidth() or 80) + (rbSkin and 24 or 4))
 		rb:ClearAllPoints()
 		rb:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -12, y + 2)
 		rb:Show()
 		if QL.RouteActive and QL.RouteActive() then
 			rc.text:SetText(L("Recalculate"))
-			rc:SetWidth((rc.text:GetStringWidth() or 70) + 4)
+			local rcSkin = T.PaintTextButton(rc, rc.text, nil)
+			if not rcSkin then rc.text:SetTextColor(unpack(C.muted)) end
+			rc.text:ClearAllPoints()
+			rc.text:SetPoint(rcSkin and "CENTER" or "RIGHT", 0, 0)
+			rc:SetWidth((rc.text:GetStringWidth() or 70) + (rcSkin and 24 or 4))
 			rc:ClearAllPoints()
 			rc:SetPoint("RIGHT", rb, "LEFT", -14, 0)
 			rc:Show()
@@ -1538,7 +1722,7 @@ local function drawLog(y, ctx, currentId)
 			frame.doneHead = dh
 		end
 		dh.text:SetText(T.Hex(ready) .. "✓|r  " .. L("COMPLETED") .. "  " .. T.Hex(C.dim) .. #doneIds .. "|r")
-		dh.fold:SetText(QL.DB().routeDoneOpen and "–" or "+")
+		T.FoldGlyph(dh, dh.fold, QL.DB().routeDoneOpen and true or false)
 		dh:ClearAllPoints()
 		dh:SetPoint("TOPLEFT", frame.logScroll.child, "TOPLEFT", 0, at)
 		dh:SetPoint("RIGHT", frame.logScroll.child, "RIGHT", 0, 0)
@@ -1546,6 +1730,7 @@ local function drawLog(y, ctx, currentId)
 		return at - 26
 	end
 	if headAt == 0 then rowY = doneHead(rowY) end
+	local plain = QL.DB().currentLogStyle == "simple"
 	for i, id in ipairs(ids) do
 		if headAt and headAt > 0 and i == headAt + 1 then rowY = doneHead(rowY) end
 		local r = logRow(i)
@@ -1555,8 +1740,14 @@ local function drawLog(y, ctx, currentId)
 		r.removeRoute:SetShown(r.routeEditing and true or false)
 		r.moveUp:SetShown(r.routeEditing and i > 1)
 		r.moveDown:SetShown(r.routeEditing and i < activeRouteCount)
-		r.title:ClearAllPoints(); r.title:SetPoint("TOPLEFT", 32, -8); r.title:SetPoint("RIGHT", r, "RIGHT", r.routeEditing and -125 or -80, 0)
-		r.right:ClearAllPoints(); r.right:SetPoint("TOPRIGHT", r.routeEditing and -78 or -32, -9)
+		-- the quest's item to use (as the quest tools panel shows it), before the level
+		r.useItem = (not r.routeCompleted and QL.QuestUseItems) and QL.QuestUseItems(id)[1] or nil
+		local rightX = r.routeEditing and -78 or -32
+		r.itemSlot:ClearAllPoints()
+		r.itemSlot:SetPoint("TOPRIGHT", r, "TOPRIGHT", rightX - 40, -4)
+		r.itemSlot:SetShown(r.useItem ~= nil)
+		r.title:ClearAllPoints(); r.title:SetPoint("TOPLEFT", 32, -8); r.title:SetPoint("RIGHT", r, "RIGHT", (r.routeEditing and -125 or -80) - (r.useItem and (LOG_ITEM + 6) or 0), 0)
+		r.right:ClearAllPoints(); r.right:SetPoint("TOPRIGHT", rightX, -9)
 		if r.routeEditing or r.routeCompleted then r.drop:Hide() end
 		r:ClearAllPoints()
 		r:SetPoint("TOPLEFT", 0, rowY)
@@ -1575,7 +1766,13 @@ local function drawLog(y, ctx, currentId)
 			edge = type(dc) == "table" and dc or C.muted
 		end
 		r.edge:SetVertexColor(edge[1], edge[2], edge[3], r.routeCompleted and 0.5 or 0.9)
-		r.card:SetVertexColor(C.card[1], C.card[2], C.card[3], r.routeCompleted and 0.3 or 0.55)
+		r.card:SetVertexColor(C.card[1], C.card[2], C.card[3], (r.routeCompleted and 0.3 or 0.55) * QL.CurrentAlpha())
+		-- the simple look: no card, edge, bar or where-to line; the level before the title
+		r.card:SetShown(not plain); r.shine:SetShown(not plain); r.edge:SetShown(not plain)
+		if plain and not r.routeCompleted then
+			local level = QL.QuestLevel(id)
+			if level then r.title:SetText(T.Hex(C.dim) .. "[" .. level .. "]|r " .. (r.title:GetText() or "")) end
+		end
 		local objs, sentence, frac = summary(id, ctx)
 		local width = math.max(80, (frame:GetWidth() or 300) - 34 - 18)
 		local open = QL.LogObjectivesOpen(id)
@@ -1593,13 +1790,13 @@ local function drawLog(y, ctx, currentId)
 			where = whereLine(id, ctx, true)
 		else
 			local level = QL.QuestLevel(id)
-			r.right:SetText(level and QL.LevelMarkup(id, ctx) or "")
+			r.right:SetText((level and not plain) and QL.LevelMarkup(id, ctx) or "")
 			r.right:SetTextColor(C.muted[1], C.muted[2], C.muted[3], 1)
 			where = whereLine(id, ctx, false)
 			if #objs > 0 and open then
 				for k, data in ipairs(objs) do
 					shown = k
-					y = y - drawObj(r, k, data, y, width) - 1
+					y = y - drawObj(r, k, data, y, width, plain) - (plain and 0 or 1)
 				end
 			elseif #objs > 0 then
 				-- minimised: one line with how far it is
@@ -1614,12 +1811,12 @@ local function drawLog(y, ctx, currentId)
 		for k = shown + 1, #r.objs do r.objs[k]:Hide() end
 		if (r.sub:GetText() or "") ~= "" then
 			r.sub:ClearAllPoints()
-			r.sub:SetPoint("TOPLEFT", r, "TOPLEFT", 34, y)
+			r.sub:SetPoint("TOPLEFT", r, "TOPLEFT", plain and 26 or 34, y)
 			r.sub:SetWidth(width)
 			r.sub:Show()
 			y = y - (r.sub:GetStringHeight() or 12) - 3
 		end
-		if where then
+		if where and not plain then
 			y = y - 2
 			local pc = isReady and ready or C.dim
 			r.pin:ClearAllPoints()
@@ -1632,16 +1829,16 @@ local function drawLog(y, ctx, currentId)
 		else
 			r.pin:Hide(); r.where:Hide()
 		end
-		r.fold:SetShown(not r.routeCompleted and not isReady and #objs > 0)
-		r.fold.text:SetText(open and "–" or "+")
-		if frac and not isReady and not r.routeCompleted then
+		r.fold:SetShown(not plain and not r.routeCompleted and not isReady and #objs > 0)
+		T.FoldGlyph(r.fold, r.fold.text, open)
+		if frac and not isReady and not r.routeCompleted and not plain then
 			r.bar:Show()
 			r.bar:SetValue(frac, frac >= 1 and ready or nil)
 		else
 			r.bar:Hide()
 		end
 		-- the card grows with what it holds, with a small gap under it
-		local h = math.max(LOG_ROW_H, -y + 10)
+		local h = plain and math.max(26, -y + 6) or math.max(LOG_ROW_H, -y + 10)
 		r:SetHeight(h)
 		r:Show()
 		rowY = rowY - h
@@ -1677,6 +1874,34 @@ function QL.RefreshCurrentLock()
 	lock:Show()
 end
 
+-- The header's place. In the Blizzard theme the label sits in the game's title plaque at the top
+-- and everything under it moves down by the plaque's height (-> that shift, 0 in the flat look);
+-- the title is in the game's gold there.
+local PLAQUE_SHIFT = 32
+local function placeHeader()
+	local plaque = QL.Theme.Skinned() and frame.qlSkin ~= nil
+	local hd = plaque and PLAQUE_SHIFT or 0
+	frame.plaque:SetShown(plaque)
+	frame.label:ClearAllPoints()
+	if plaque then
+		frame.plaque:Set(frame.label, 70, 170)
+	else
+		frame.label:SetPoint("TOPLEFT", 14, -12)
+		frame.label:SetPoint("RIGHT", frame.meta, "LEFT", -6, 0)
+	end
+	frame.meta:ClearAllPoints(); frame.meta:SetPoint("TOPRIGHT", -34, -12 - hd)
+	frame.title:ClearAllPoints()
+	frame.title:SetPoint("TOPLEFT", 14, -28 - hd)
+	frame.title:SetPoint("RIGHT", frame, "RIGHT", -30, 0)
+	frame.stateDot:ClearAllPoints(); frame.stateDot:SetPoint("TOPLEFT", 14, -53 - hd)
+	frame.progress:ClearAllPoints(); frame.progress:SetPoint("TOPRIGHT", -14, -48 - hd)
+	frame.way:ClearAllPoints()
+	frame.way:SetPoint("TOPLEFT", 14, -71 - hd); frame.way:SetPoint("TOPRIGHT", -14, -71 - hd)
+	frame.drop:ClearAllPoints(); frame.drop:SetPoint("TOPRIGHT", -8, -26 - hd)
+	frame.headerShift = hd
+	return hd, plaque
+end
+
 function QL.RefreshCurrent(flashes)
 	if not frame then return end
 	if QL.DB().currentQuest == false then frame:Hide(); return end
@@ -1691,6 +1916,7 @@ function QL.RefreshCurrent(flashes)
 		-- no current quest: the window shows the log alone (or nothing when the log is empty)
 		frame.questId = nil
 		for _, p in ipairs(currentParts) do p:Hide() end
+		frame.plaque:SetShown(false)
 		frame.release:Hide()
 		frame.way:Hide(); frame.way.trip = nil
 		frame.sep:Hide()
@@ -1707,6 +1933,7 @@ function QL.RefreshCurrent(flashes)
 	local positions, total = routeLabels()
 	local route = routeText(positions, total, id)
 	frame.label:SetText(L("DO NOW") .. (route and ("  ·  " .. route) or ""))
+	local hd, plaque = placeHeader()
 	-- the release chip: the arrow was pointed here by hand
 	local rel = frame.release
 	rel.mode = nil
@@ -1719,7 +1946,14 @@ function QL.RefreshCurrent(flashes)
 		rel.text:SetText("× " .. L(rel.mode == "route" and "Back to route" or "Release arrow"))
 		rel:SetWidth((rel.text:GetStringWidth() or 60) + 16)
 		rel:ClearAllPoints()
-		rel:SetPoint("LEFT", frame, "TOPLEFT", 14 + (frame.label:GetStringWidth() or 60) + 8, -16)
+		-- the Blizzard theme: a red game button with white text, on the line under the plaque
+		local relSkin = T.PaintTextButton(rel, rel.text, { rel.bg, rel.halo }, true)
+		rel:SetWidth((rel.text:GetStringWidth() or 60) + (relSkin and 24 or 16))
+		if plaque then
+			rel:SetPoint("LEFT", frame, "TOPLEFT", 14, -18 - hd)
+		else
+			rel:SetPoint("LEFT", frame, "TOPLEFT", 14 + (frame.label:GetStringWidth() or 60) + 8, -16)
+		end
 		rel:Show()
 	else
 		rel:Hide()
@@ -1731,7 +1965,12 @@ function QL.RefreshCurrent(flashes)
 	if dungeon then meta = dungeon .. "  ·  " .. meta end
 	frame.meta:SetText(meta)
 	frame.title:SetText(QL.QuestTitle(id))
-	frame.title:SetTextColor(unpack(QL.TitleColor(id, ctx) or C.text))
+	if plaque then
+		local g = T.SKIN_GOLD
+		frame.title:SetTextColor(g[1], g[2], g[3], 1)
+	else
+		frame.title:SetTextColor(unpack(QL.TitleColor(id, ctx) or C.text))
+	end
 	local status = QL.NodeStatus(id, ctx)
 	local s = T.STATUS[status] or T.STATUS.available
 	frame.stateDot:SetVertexColor(s[1], s[2], s[3], 1)
@@ -1764,10 +2003,10 @@ function QL.RefreshCurrent(flashes)
 
 	-- minimised: only the label, the title, the share done and the bar
 	local mini = QL.DB().currentMinimized and true or false
-	frame.mini.text:SetText(mini and "+" or "–")
+	T.FoldGlyph(frame.mini, frame.mini.text, not mini)
 	frame.bar:ClearAllPoints()
-	frame.bar:SetPoint("TOPLEFT", 14, mini and -50 or -64)
-	frame.bar:SetPoint("TOPRIGHT", -14, mini and -50 or -64)
+	frame.bar:SetPoint("TOPLEFT", 14, (mini and -50 or -64) - hd)
+	frame.bar:SetPoint("TOPRIGHT", -14, (mini and -50 or -64) - hd)
 	if mini then
 		for _, q in ipairs({ frame.stateDot, frame.state, frame.progress, frame.sep, frame.foldHint, frame.logHead, frame.logMore, frame.way }) do q:Hide() end
 		for _, r in ipairs(frame.rows) do r:Hide() end
@@ -1780,7 +2019,7 @@ function QL.RefreshCurrent(flashes)
 		else
 			frame.meta:SetText("")
 		end
-		frame:SetHeight(p and 62 or 50)
+		frame:SetHeight((p and 62 or 50) + hd)
 		frame:Show()
 		return
 	end
@@ -1801,12 +2040,12 @@ function QL.RefreshCurrent(flashes)
 		frame.way:Hide(); frame.way.trip = nil
 	end
 	frame.sep:ClearAllPoints()
-	frame.sep:SetPoint("TOPLEFT", 14, -74 - wayOff); frame.sep:SetPoint("TOPRIGHT", -14, -74 - wayOff)
+	frame.sep:SetPoint("TOPLEFT", 14, -74 - wayOff - hd); frame.sep:SetPoint("TOPRIGHT", -14, -74 - wayOff - hd)
 	frame.foldHint:ClearAllPoints()
-	frame.foldHint:SetPoint("TOPLEFT", 14, -74 - wayOff)
+	frame.foldHint:SetPoint("TOPLEFT", 14, -74 - wayOff - hd)
 	frame.foldHint:SetShown(folded)
 	if folded then frame.foldHint:SetText(L("%d objectives hidden · right-click: show"):format(#all)) end
-	local y = -82 - wayOff
+	local y = -82 - wayOff - hd
 	for i, o in ipairs(rows) do
 		local r = frame.rows[i]
 		if not r then r = newRow(); frame.rows[i] = r end
@@ -1868,7 +2107,7 @@ function QL.BuildZoneTab()
 		if self.dragged then self.dragged = nil; return end
 		if button == "LeftButton" and QL.ToggleZoneProgress then QL.ToggleZoneProgress() end
 	end)
-	T.Fill(tab, { QL.Theme.PanelA(0.94) })
+	T.SkinPanel(tab, "button", { T.Fill(tab, { QL.Theme.PanelA(0.94) }) })
 	T.Border(tab, C.line)
 	tab.pin = tab:CreateTexture(nil, "ARTWORK")
 	tab.pin:SetTexture("Interface\\AddOns\\QuestLineage\\Media\\disc")
@@ -1957,12 +2196,12 @@ end
 local refreshCurrentInner = QL.RefreshCurrent
 function QL.RefreshCurrent(flashes)
 	refreshCurrentInner(flashes)
-	if frame then pcall(QL.RefreshZoneTab); pcall(QL.PlaceSideTabs) end
+	if frame then pcall(QL.RefreshZoneTab); pcall(QL.PlaceSideTabs); pcall(QL.SyncLogItems) end
 end
 
 -- The side tabs (Route planner, Zone progress): tucked behind the window's right edge while the window
 -- stands on the left half of the screen, behind its left edge otherwise, one under the other from the
--- window's top (folding keeps them put). Tucked, only a tip shows (icon + short name); out, the whole tab.
+-- window's top (folding keeps them put). Tucked, only the icon shows; out, the whole tab with its name.
 local PEEK_PAD = 10
 local TAB_STEP = 36
 local function easeOut(t) return 1 - (1 - t) ^ 3 end
@@ -1980,7 +2219,6 @@ function QL.SlideSideTab(b)
 		b:SetPoint("TOPLEFT", b.clip, "TOPLEFT", out - b.full, 0)
 	end
 	b.text:SetAlpha(k)
-	b.short:SetAlpha(1 - k)
 end
 
 function QL.SlidePlannerButton() if frame and frame.planner then QL.SlideSideTab(frame.planner) end end
@@ -1996,18 +2234,16 @@ local function placeTab(b, i, left, full, peek)
 	clip:ClearAllPoints()
 	if left then clip:SetPoint("TOPRIGHT", frame, "TOPLEFT", 0, y) else clip:SetPoint("TOPLEFT", frame, "TOPRIGHT", 0, y) end
 	clip:Show()
-	-- everything sits at the tab's outer edge, so the tip shows the icon and the short name
-	b.icon:ClearAllPoints(); b.text:ClearAllPoints(); b.short:ClearAllPoints(); b.stripe:ClearAllPoints()
+	-- everything sits at the tab's outer edge, so the tucked tab shows its icon
+	b.icon:ClearAllPoints(); b.text:ClearAllPoints(); b.stripe:ClearAllPoints()
 	if left then
 		b.stripe:SetPoint("TOPLEFT"); b.stripe:SetPoint("BOTTOMLEFT")
 		b.icon:SetPoint("LEFT", b, "LEFT", PEEK_PAD, 0)
 		b.text:SetPoint("LEFT", b.icon, "RIGHT", 8, 0)
-		b.short:SetPoint("LEFT", b.icon, "RIGHT", 6, 0)
 	else
 		b.stripe:SetPoint("TOPRIGHT"); b.stripe:SetPoint("BOTTOMRIGHT")
 		b.icon:SetPoint("RIGHT", b, "RIGHT", -PEEK_PAD, 0)
 		b.text:SetPoint("RIGHT", b.icon, "LEFT", -8, 0)
-		b.short:SetPoint("RIGHT", b.icon, "LEFT", -6, 0)
 	end
 	QL.SlideSideTab(b)
 	b:Show()
@@ -2023,16 +2259,14 @@ function QL.PlaceSideTabs()
 	local cx = frame.GetCenter and frame:GetCenter()
 	local sw = UIParent and UIParent.GetWidth and UIParent:GetWidth()
 	local left = type(cx) == "number" and type(sw) == "number" and (cx * (frame:GetEffectiveScale() or 1)) > (sw * (UIParent:GetEffectiveScale() or 1)) / 2
-	-- sizes: the whole tab and the tip that shows (icon + short name), the widest of the tabs
-	local fullText, shortText = 0, 0
+	-- sizes: the whole tab (the widest name) and the part that shows tucked (the icon)
+	local fullText = 0
 	for _, b in ipairs(tabs) do
 		b.text:SetText(L(b.fullKey))
-		b.short:SetText(L(b.shortKey))
 		fullText = math.max(fullText, b.text:GetStringWidth() or 90)
-		shortText = math.max(shortText, b.short:GetStringWidth() or 34)
 	end
 	local full = PEEK_PAD + 16 + 8 + fullText + PEEK_PAD + 4
-	local peek = PEEK_PAD + 16 + 6 + shortText + PEEK_PAD
+	local peek = PEEK_PAD + 16 + PEEK_PAD
 	for i, b in ipairs(tabs) do placeTab(b, i, left, full, peek) end
 end
 QL.PlacePlannerButton = QL.PlaceSideTabs
@@ -2094,6 +2328,7 @@ local function getHiddenParent()
 end
 
 local function silence(f)
+	if QL.Trace then QL.Trace("hide game tracker " .. tostring(f.GetName and f:GetName())) end
 	pcall(f.SetAlpha, f, 0)
 	if inCombat() then pendingTracker = true; return end
 	local hp = getHiddenParent()
@@ -2109,6 +2344,7 @@ end
 
 local function restore(f, name)
 	if inCombat() then pendingTracker = true; return end
+	if QL.Trace then QL.Trace("restore game tracker " .. tostring(name)) end
 	if f.qlMoved and f.SetParent then pcall(f.SetParent, f, f.qlParent or UIParent) end
 	f.qlParent, f.qlMoved = nil, nil
 	pcall(f.SetAlpha, f, 1)
@@ -2152,9 +2388,27 @@ function QL.ApplyCurrentScale()
 	frame:SetScale(math.max(0.6, math.min(1.6, pct / 100)))
 end
 
+-- The window's background opacity (setting currentAlpha, 0-100 %): its ground and the list's
+-- row cards; text, bars and borders stay as they are.
+function QL.CurrentAlpha()
+	local pct = tonumber(QL.DB().currentAlpha) or 92
+	return math.max(0, math.min(1, pct / 100)) -- 0: no ground at all, the text alone
+end
+function QL.ApplyCurrentAlpha()
+	if not frame then return end
+	local T, C = QL.Theme, QL.Theme.HUD
+	local a = QL.CurrentAlpha()
+	if frame.bgFill then T.Color(frame.bgFill, { T.PanelA(a) }) end
+	if T.RefreshSkin then T.RefreshSkin(frame) end -- the Blizzard frame's ground follows too
+	for _, r in ipairs(frame.logRows or {}) do
+		if r.card then T.Color(r.card, { C.card[1], C.card[2], C.card[3], 0.55 * a }) end
+	end
+end
+
 QL.On("SETTING_CHANGED", function(key)
 	if key == "hideGameTracker" then pcall(QL.ApplyGameTracker) end
 	if key == "currentScale" then pcall(QL.ApplyCurrentScale) end
+	if key == "currentAlpha" then pcall(QL.ApplyCurrentAlpha) end
 end)
 
 QL.Event("PLAYER_LOGIN", function()
@@ -2184,8 +2438,19 @@ QL.Event("QUEST_ACCEPTED", function(_, a, b)
 	if QL.RouteActive and QL.RouteActive() then return end
 	local t = QL.ArrowTarget and QL.ArrowTarget()
 	if t and t.corpse then return end
-	if QL.SetArrowTarget then pcall(QL.SetArrowTarget, id, true) end
-	pcall(QL.RefreshCurrent)
+	local function go()
+		if QL.SetArrowTarget then pcall(QL.SetArrowTarget, id, true) end
+		pcall(QL.RefreshCurrent)
+	end
+	-- acceptedAsk: a question first (the arrow and the way on the maps follow the answer)
+	if QL.DB().acceptedAsk == true and QL.Theme.Confirm then
+		local L = QL.L
+		QL.Theme.Confirm(L("Show the way to this quest?"),
+			L("%s: the arrow and the route on the maps turn to it. Otherwise they stay as they are."):format(QL.Theme.Hex(QL.Theme.C.text) .. QL.QuestTitle(id) .. "|r"),
+			L("Show the way"), go, nil, nil, "accent")
+		return
+	end
+	go()
 end)
 
 QL.On("STATE_CHANGED", function()
@@ -2342,6 +2607,9 @@ local function buildRoutesWindow()
 	f.sub:SetPoint("TOPRIGHT", f, "TOPRIGHT", -40, -38)
 	f.close = T.CloseButton(f)
 	f.close:SetPoint("TOPRIGHT", -6, -8)
+	f.stripe = stripe
+	-- the Blizzard theme: the game's frame edge, "My routes" in the gold plaque, the game's close button
+	T.SkinWindow(f, { hide = { stripe }, close = f.close, titleFs = f.title })
 	f.rows = {}
 	f.empty = T.Text(f, 11, C.muted)
 	f.empty:SetPoint("TOPLEFT", f, "TOPLEFT", 16, -64)
@@ -2359,6 +2627,7 @@ function QL.RefreshRoutesWindow()
 	local T, C = QL.Theme, QL.Theme.C
 	local ctx = QL.Context()
 	f.title:SetText(L("My routes"))
+	T.RefreshWindowSkin(f)
 	f.sub:SetText(L("%d of %d kept · a new route never drops the running one: it waits here"):format(QL.RouteCount and QL.RouteCount() or 0, QL.MAX_ROUTES or 10))
 	for _, r in ipairs(f.rows) do r:Hide() end
 	local entries = {}

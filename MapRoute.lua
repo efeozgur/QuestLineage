@@ -168,7 +168,8 @@ function QL.MapRouteStops()
 			return stops, nil
 		end
 	end
-	if target then
+	-- the way mark's arrow has its own pink line (Waypoint.lua)
+	if target and not target.waypoint then
 		local loc = QL.Locate(target)
 		if loc and loc.point then stops[1] = { id = q or target.questId, title = target.title, spot = loc.point, n = 1 } end
 	end
@@ -337,6 +338,89 @@ local function dot()
 	return d
 end
 
+-- A quest stop's picture: the game's own quest marks for a pick-up ("!") and a hand-in ("?"; the blue
+-- ones of a repeatable quest), drawn from the game's files (GossipFrame icons; QuestLineage's own
+-- mark_*.tga when the client lacks them), and for an objective what it asks (swords, a bag, a hand, a
+-- bubble: Media/obj_*, in that kind's colour). The stop's number then sits small in a corner chip.
+-- QL.RouteStopIcon(id, ctx) -> texture, colour, game (true: the game's art, never tinted) | nil
+local GAME_MARKS = {
+	excl = "Interface\\GossipFrame\\AvailableQuestIcon",
+	query = "Interface\\GossipFrame\\ActiveQuestIcon",
+	exclRep = "Interface\\GossipFrame\\DailyQuestIcon",
+	queryRep = "Interface\\GossipFrame\\DailyActiveQuestIcon",
+}
+local STOP_KIND_COLOR = { slay = { 1, 0.42, 0.36 }, loot = { 1, 0.78, 0.3 }, use = { 0.45, 0.9, 0.5 }, talk = { 0.92, 0.92, 1 } }
+local fileKnown = {}
+local function gameFile(path)
+	if fileKnown[path] == nil then
+		local find = rawget(_G, "GetFileIDFromPath")
+		if type(find) ~= "function" then
+			fileKnown[path] = true -- no way to ask: trust the classic file
+		else
+			local ok, id = pcall(find, path)
+			fileKnown[path] = (ok and id) and true or false
+		end
+	end
+	return fileKnown[path]
+end
+-- kept per context: the minimap's route is drawn 25 times a second, a quest's stage only changes
+-- with the quest log (a new context)
+local stopIcons = setmetatable({}, { __mode = "k" })
+QL.ResetRouteIconFiles = function() fileKnown = {} end -- tests
+local stopIconRaw
+function QL.RouteStopIcon(id, ctx)
+	if type(id) ~= "number" or not QL.QuestStage then return nil end
+	ctx = ctx or QL.Context()
+	local per = stopIcons[ctx]
+	if not per then per = {}; stopIcons[ctx] = per end
+	local hit = per[id]
+	if hit == nil then
+		local tex, c, game = stopIconRaw(id, ctx)
+		hit = tex and { tex, c, game } or false
+		per[id] = hit
+	end
+	if not hit then return nil end
+	return hit[1], hit[2], hit[3]
+end
+function stopIconRaw(id, ctx)
+	local stage = QL.QuestStage(id, ctx)
+	if stage == "pickup" or stage == "turnin" then
+		local glyph = stage == "pickup" and "excl" or "query"
+		local repeatable = QL.QuestRepeatable and QL.QuestRepeatable(id)
+		local path = GAME_MARKS[glyph .. (repeatable and "Rep" or "")]
+		if path and gameFile(path) then return path, { 1, 1, 1 }, true end
+		path = GAME_MARKS[glyph]
+		if not repeatable and gameFile(path) then return path, { 1, 1, 1 }, true end
+		return MEDIA .. "mark_" .. glyph, repeatable and { 0.32, 0.66, 1 } or { 1, 0.82, 0 }, false
+	elseif stage == "objective" and QL.WorldMarkLook then
+		local glyph, _, tex = QL.WorldMarkLook("active", id, ctx)
+		local kind = type(glyph) == "string" and glyph:match("^obj_(.+)$")
+		if kind then return tex, STOP_KIND_COLOR[kind] or STOP_KIND_COLOR.use, false end
+	end
+	return nil
+end
+
+-- puts a stop's picture on its badge (the number to a corner chip), or the number alone
+local function stopFace(b, id, n, size)
+	local tex, c, game = QL.RouteStopIcon(id)
+	if not tex then
+		b.icon:Hide(); b.chip:Hide(); b.chipNum:Hide()
+		b.num:Show()
+		return false
+	end
+	b.icon:SetTexture(tex)
+	b.icon:SetSize(size, size)
+	b.icon:SetVertexColor(c[1], c[2], c[3], 1)
+	b.icon:Show()
+	b.num:Hide()
+	local hasNum = n ~= nil and n ~= ""
+	b.chip:SetShown(hasNum); b.chipNum:SetShown(hasNum)
+	b.chipNum:SetText(hasNum and tostring(n) or "")
+	b.stopIcon = tex
+	return true
+end
+QL.RouteStopFace = stopFace -- for tests
+
 local function badge()
 	local T, C = QL.Theme, QL.Theme.HUD
 	used.badge = used.badge + 1
@@ -358,6 +442,19 @@ local function badge()
 		b.num = T.Text(b, 12, C.text, nil, true)
 		b.num:SetPoint("CENTER", 0, 0)
 		b.num:SetJustifyH("CENTER")
+		-- what the stop asks, in the middle; then its number in a chip at the bottom right
+		b.icon = b:CreateTexture(nil, "OVERLAY", nil, 1)
+		b.icon:SetPoint("CENTER", 0, 0)
+		b.icon:Hide()
+		b.chip = b:CreateTexture(nil, "OVERLAY", nil, 2)
+		b.chip:SetTexture(MEDIA .. "disc")
+		b.chip:SetSize(13, 13)
+		b.chip:SetPoint("CENTER", b, "BOTTOMRIGHT", -2, 2)
+		b.chip:SetVertexColor(0.05, 0.05, 0.06, 0.95)
+		b.chip:Hide()
+		b.chipNum = T.Text(b, 8, C.text, "OVERLAY", true)
+		b.chipNum:SetPoint("CENTER", b.chip, "CENTER", 0, 0)
+		b.chipNum:Hide()
 		b:SetScript("OnEnter", function(self)
 			local tip = QL.Tip()
 			tip:SetOwner(self, "ANCHOR_RIGHT")
@@ -458,23 +555,63 @@ local function hideAll()
 	for k in pairs(used) do used[k] = 0 end
 	segments = {}
 	if overlay and overlay.player then overlay.player:Hide(); overlay.playerRing:Hide() end
+	if overlay and overlay.pinDisc then overlay.pinDisc:Hide(); overlay.pinRing:Hide() end
 	if caption then caption:Hide(); caption.bg:Hide() end
 end
 
 -- The next leg in the accent, the legs after it in violet fading (or your own colour).
 local function legColor(k) return QL.RouteLineColor(k) end
 
+-- The way mark (Waypoint.lua): a pink line from you to the spot that was Ctrl/Alt-clicked, drawn whatever
+-- the route setting says and beside any route (it is not part of one).
+local WAY_COLOR = { 1, 0.4, 0.78 } -- hot pink: apart from the route's teal/violet and the quest marks' gold
+QL.WAY_COLOR = WAY_COLOR -- the map key (ZoneMap.lua) shows the same colour
+local function drawWaypoint(mapID, w, h, zoom)
+	local wpts = QL.WaypointPoints and QL.WaypointPoints(mapID, w, h)
+	if not wpts then return end
+	if wpts.player then
+		local prev = wpts.player
+		for _, p in ipairs(wpts.road or { wpts.pin }) do
+			segment(prev[1], prev[2], p[1], p[2], WAY_COLOR, 1, zoom, true)
+			prev = p
+		end
+		if wpts.road then segment(prev[1], prev[2], wpts.pin[1], wpts.pin[2], WAY_COLOR, 1, zoom, true) end
+		local p = overlay.player
+		p:SetSize(12 / zoom, 12 / zoom)
+		p:ClearAllPoints()
+		p:SetPoint("CENTER", overlay, "TOPLEFT", wpts.player[1], wpts.player[2])
+		p:SetVertexColor(QL.Theme.HUD.accent[1], QL.Theme.HUD.accent[2], QL.Theme.HUD.accent[3], 1)
+		p:Show()
+	end
+	if not overlay.pinDisc then
+		overlay.pinDisc = overlay:CreateTexture(nil, "OVERLAY", nil, 2)
+		overlay.pinDisc:SetTexture(MEDIA .. "disc")
+		overlay.pinRing = overlay:CreateTexture(nil, "OVERLAY", nil, 3)
+		overlay.pinRing:SetTexture(MEDIA .. "ring")
+	end
+	for _, t in ipairs({ overlay.pinDisc, overlay.pinRing }) do
+		t:ClearAllPoints()
+		t:SetPoint("CENTER", overlay, "TOPLEFT", wpts.pin[1], wpts.pin[2])
+	end
+	overlay.pinDisc:SetSize(9 / zoom, 9 / zoom)
+	overlay.pinDisc:SetVertexColor(WAY_COLOR[1], WAY_COLOR[2], WAY_COLOR[3], 1)
+	overlay.pinRing:SetSize(20 / zoom, 20 / zoom)
+	overlay.pinRing:SetVertexColor(WAY_COLOR[1], WAY_COLOR[2], WAY_COLOR[3], 1)
+	overlay.pinDisc:Show(); overlay.pinRing:Show()
+end
+
 function QL.RefreshMapRoute()
 	if not overlay then return end
 	hideAll()
+	local mapID = WorldMapFrame and WorldMapFrame.GetMapID and WorldMapFrame:GetMapID()
+	local w, h = overlay:GetWidth() or 0, overlay:GetHeight() or 0
+	if not mapID or w <= 0 or h <= 0 then return end
+	drawWaypoint(mapID, w, h, canvasScale())
 	local mode = QL.RouteDisplay("world")
 	-- editing your own route or a detour needs its line, whatever the setting
 	local editingRoute = (QL.DetourEditing and QL.DetourEditing()) or (QL.PathStops and select(2, QL.PathStops()) and select(2, QL.PathStops()).editing)
 	if editingRoute then mode = "line" end
 	if not mode then return end
-	local mapID = WorldMapFrame and WorldMapFrame.GetMapID and WorldMapFrame:GetMapID()
-	local w, h = overlay:GetWidth() or 0, overlay:GetHeight() or 0
-	if not mapID or w <= 0 or h <= 0 then return end
 	local pts = QL.MapRoutePoints(mapID, w, h)
 	if #pts.stops == 0 then return end
 	local zoom = canvasScale()
@@ -545,6 +682,9 @@ function QL.RefreshMapRoute()
 		b.title = s.title
 		b.pathIndex = s.custom and s.n or nil
 		b.num:SetText(tostring(s.n))
+		-- a quest stop shows what it asks (! pick up, ? hand in, swords/bag/hand/bubble), its number small
+		if s.custom then b.icon:Hide(); b.chip:Hide(); b.chipNum:Hide(); b.num:Show()
+		else stopFace(b, s.id, s.n, 18) end
 		-- the next stop leads (accent, pulsing); a route only looked at or edited has no "next"
 		local lead = k == 1 and not (pts.info and pts.info.custom and not pts.info.following)
 		local c = lead and C.accent or C.accent2
@@ -704,7 +844,7 @@ end
 QL.Event("PLAYER_LOGIN", function() pcall(hook) end)
 -- the world map may load later on some clients
 QL.Event("ADDON_LOADED", function(_, name) if name == "Blizzard_WorldMap" then pcall(hook) end end)
-for _, m in ipairs({ "ROUTE_CHANGED", "ARROW_CHANGED", "SETTING_CHANGED", "PATH_CHANGED" }) do
+for _, m in ipairs({ "ROUTE_CHANGED", "ARROW_CHANGED", "SETTING_CHANGED", "PATH_CHANGED", "WAYPOINT_CHANGED" }) do
 	QL.On(m, function() if overlay then pcall(QL.RefreshMapRoute) end end)
 end
 
@@ -815,6 +955,18 @@ local function mmBadge(i)
 	b.num = T.Text(b, 9, C.text, nil, true)
 	b.num:SetPoint("CENTER", 0, 0)
 	b.num:SetJustifyH("CENTER")
+	b.icon = b:CreateTexture(nil, "OVERLAY", nil, 1)
+	b.icon:SetPoint("CENTER", 0, 0)
+	b.icon:Hide()
+	b.chip = b:CreateTexture(nil, "OVERLAY", nil, 2)
+	b.chip:SetTexture(MEDIA .. "disc")
+	b.chip:SetSize(9, 9)
+	b.chip:SetPoint("CENTER", b, "BOTTOMRIGHT", -1, 1)
+	b.chip:SetVertexColor(0.05, 0.05, 0.06, 0.95)
+	b.chip:Hide()
+	b.chipNum = T.Text(b, 7, C.text, "OVERLAY", true)
+	b.chipNum:SetPoint("CENTER", b.chip, "CENTER", 0, 0)
+	b.chipNum:Hide()
 	mmr.badges[i] = b
 	return b
 end
@@ -928,6 +1080,7 @@ local function drawMinimapRoute()
 				local c = p.next and C.accent or C.accent2
 				b.ring:SetVertexColor(c[1], c[2], c[3], 1)
 				b.num:SetText(p.single and "" or tostring(p.n)) -- one target: no number
+				stopFace(b, p.id, not p.single and p.n or nil, 11)
 				b:SetAlpha(inside and 1 or 0.8)
 				-- icons only: the next stop as always, the later ones small and faint
 				local small = iconsOnly and not p.next
@@ -955,6 +1108,54 @@ local function drawMinimapRoute()
 end
 QL.DrawMinimapRoute = function() local ok, err = pcall(drawMinimapRoute); if not ok then QL.Debug("minimap route: " .. tostring(err)) end end
 
+-- The way mark on the minimap (Waypoint.lua): a pink line from you along the road to the mark, clipped
+-- to the rim; the mark itself inside the rim, or waiting on it when beyond. Always a plain line.
+local way = { lines = {} }
+local function drawMinimapWay()
+	if not mmr.frame then return end
+	for _, l in ipairs(way.lines) do l:Hide() end
+	if way.disc then way.disc:Hide(); way.ring:Hide() end
+	QL.minimapWayDrawn = nil
+	if not (QL.MinimapWaypointPoints and Minimap:IsVisible()) then return end
+	local half = (Minimap:GetWidth() or 140) / 2
+	local pts = QL.MinimapWaypointPoints(half)
+	if not pts or #pts == 0 then return end
+	local edge = half * 0.94
+	local ax, ay, n = 0, 0, 0
+	for _, p in ipairs(pts) do
+		local sx, sy, ex, ey = QL.ClipToCircle(ax, ay, p.x, p.y, edge)
+		if sx then
+			n = n + 1
+			local l = way.lines[n]
+			if not l then l = mmr.frame:CreateLine(nil, "ARTWORK", nil, 1); way.lines[n] = l end
+			l:SetThickness(2)
+			l:SetColorTexture(WAY_COLOR[1], WAY_COLOR[2], WAY_COLOR[3], 0.9)
+			l:SetStartPoint("CENTER", Minimap, sx, sy); l:SetEndPoint("CENTER", Minimap, ex, ey)
+			l:Show()
+		end
+		ax, ay = p.x, p.y
+	end
+	local pin = pts[#pts]
+	local dist = math.sqrt(pin.x * pin.x + pin.y * pin.y)
+	local bx, by = pin.x, pin.y
+	local inside = dist <= edge
+	if not inside then bx, by = pin.x / dist * edge, pin.y / dist * edge end
+	if not way.disc then
+		way.disc = mmr.frame:CreateTexture(nil, "ARTWORK", nil, 3)
+		way.disc:SetTexture(MEDIA .. "disc")
+		way.ring = mmr.frame:CreateTexture(nil, "ARTWORK", nil, 4)
+		way.ring:SetTexture(MEDIA .. "ring")
+	end
+	for _, t in ipairs({ way.disc, way.ring }) do t:ClearAllPoints(); t:SetPoint("CENTER", Minimap, "CENTER", bx, by) end
+	way.disc:SetSize(6, 6); way.ring:SetSize(13, 13)
+	local a = inside and 1 or 0.8
+	way.disc:SetVertexColor(WAY_COLOR[1], WAY_COLOR[2], WAY_COLOR[3], a)
+	way.ring:SetVertexColor(WAY_COLOR[1], WAY_COLOR[2], WAY_COLOR[3], a)
+	way.disc:Show(); way.ring:Show()
+	QL.minimapWayDrawn = { lines = n, onRim = not inside }
+end
+QL.DrawMinimapWay = function() local ok, err = pcall(drawMinimapWay); if not ok then QL.Debug("minimap way: " .. tostring(err)) end end
+
 QL.Event("PLAYER_LOGIN", function()
 	if not (Minimap and CreateFrame) then return end
 	local f = CreateFrame("Frame", nil, Minimap)
@@ -970,6 +1171,7 @@ QL.Event("PLAYER_LOGIN", function()
 		if since < 0.04 then return end
 		since = 0
 		QL.DrawMinimapRoute()
+		QL.DrawMinimapWay()
 	end)
 end)
 

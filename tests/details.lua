@@ -99,6 +99,44 @@ Eq(dz and dz.name, "The Deadmines", "dungeon by zone")
 Eq(dz.kind, "dungeon", "a dungeon, not a raid")
 Eq(QL.QuestDungeon(26) and QL.QuestDungeon(26).area, 1581, "dungeon by its creature's alternative area")
 Eq(QL.QuestDungeon(3), nil, "a field quest")
+Eq(QL.QuestDungeonArea(26), 1581, "the dungeon area alone")
+Eq(QL.QuestDungeonArea(3), nil, "no dungeon area for a field quest")
+local di = QL.DungeonInfo(1581)
+Eq(di and di.parent, 40, "the dungeon's parent area")
+Eq(#di.entrances, 1, "a malformed entrance is skipped")
+Eq(di.entrances[1].map, 1411, "entrance on its area's map")
+Check(math.abs(di.entrances[1].x - 0.426) < 1e-9 and math.abs(di.entrances[1].y - 0.718) < 1e-9, "entrance in 0-1")
+Eq(#QL.DungeonInfo(2717).entrances, 0, "no entrance: none guessed")
+Eq(QL.DungeonInfo(2717).kind, "raid", "Molten Core is a raid")
+Eq(QL.DungeonInfo(14), nil, "a field zone is no dungeon")
+Eq(#QL.DungeonList(), 2, "every dungeon of the database")
+-- /ql dungeon test: prints what the client and the database give, without a client too
+do
+	local said, chat = {}, QL.Chat
+	QL.Chat = function(msg) said[#said + 1] = msg end
+	QL.DungeonProbe("1581")
+	QL.Chat = chat
+	local all = table.concat(said, " | ")
+	Check(all:find("The Deadmines (area 1581)", 1, true), "names the dungeon: " .. all)
+	Check(all:find("creatures here: 1", 1, true), "counts the database's creatures in it: " .. all)
+	Check(all:find("none", 1, true), "says when there is no position")
+	Check(all:find("encounter journal:", 1, true), "checks the game's encounter journal: " .. all)
+	-- a client with the journal: the dungeon found by name, its bosses and their pictures listed
+	EJ_GetNumTiers = function() return 1 end
+	EJ_SelectTier = function() end
+	EJ_GetInstanceByIndex = function(i, raid) if i == 1 and not raid then return 63, "The Deadmines" end end
+	EJ_SelectInstance = function() end
+	EJ_GetEncounterInfoByIndex = function(i) if i == 1 then return "Rhahk'Zor", "", 89 end end
+	EJ_GetCreatureInfo = function() return 1, "Rhahk'Zor", "", 7051, 522024 end
+	said = {}
+	QL.Chat = function(msg) said[#said + 1] = msg end
+	QL.DungeonProbe("1581")
+	QL.Chat = chat
+	all = table.concat(said, " | ")
+	Check(all:find("journal instance: 63", 1, true), "the dungeon found in the journal: " .. all)
+	Check(all:find("boss 1: Rhahk'Zor (encounter 89, display 7051, picture 522024)", 1, true), "its boss and picture: " .. all)
+	EJ_GetNumTiers, EJ_SelectTier, EJ_GetInstanceByIndex, EJ_SelectInstance, EJ_GetEncounterInfoByIndex, EJ_GetCreatureInfo = nil, nil, nil, nil, nil, nil
+end
 
 -- difficulty against the player's level
 Eq((QL.QuestDifficulty(15, 10)), "impossible", "5 above: very hard")

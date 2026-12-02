@@ -11,10 +11,14 @@
 --   QL.Toast(text, kind, opts)   opts = { head = "header text", onClick = function, life = seconds,
 --                                         icon = texture path or id, crop = true (an item icon) }
 --   kind "quest" (violet) is for the other-quest hints (Nearby.lua): a click runs onClick.
+--   opts.rows = { { icon, crop, title, sub, color = {r,g,b} }, ... } puts one line per entry instead of
+--   the text: a picture, the title (in its colour) and a muted line under it; opts.foot = a last small
+--   line under the rows.
 
 local _, QL = ...
 
 local W = 300
+local ROW_H = 38
 local MAX = 4
 local LIFE = { info = 5, success = 5, warn = 6, error = 9, quest = 8 }
 local FADE, SLIDE = 0.35, 0.22
@@ -74,12 +78,14 @@ local function newCard()
 	if card then return card end
 	card = CreateFrame("Button", nil, anchor)
 	card:SetWidth(W)
-	T.Fill(card, { QL.Theme.PanelA(0.95) })
+	card.fill = T.Fill(card, { QL.Theme.PanelA(0.95) })
 	T.Border(card, C.line)
 	card.bar = card:CreateTexture(nil, "ARTWORK")
 	card.bar:SetTexture(T.WHITE)
 	card.bar:SetPoint("TOPLEFT", 1, -1); card.bar:SetPoint("BOTTOMLEFT", 1, 1)
 	card.bar:SetWidth(3)
+	-- the Blizzard theme: the game's tooltip frame (the kind's colour stays on the dot)
+	T.SkinPanel(card, "panel", { card.fill, card.bar }, function() return 0.95 end)
 	card.dot = card:CreateTexture(nil, "ARTWORK")
 	card.dot:SetTexture("Interface\\AddOns\\QuestLineage\\Media\\disc")
 	card.dot:SetSize(8, 8)
@@ -97,6 +103,7 @@ local function newCard()
 	card.icon:SetSize(34, 34)
 	card.icon:SetPoint("TOPLEFT", 14, -28)
 	card.icon:Hide()
+	card.rowList = {}
 	if card.text.SetWordWrap then card.text:SetWordWrap(true) end
 	card:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 	card:SetScript("OnClick", function(self, button)
@@ -113,6 +120,24 @@ local function newCard()
 	return card
 end
 
+-- one row of a card with rows: a picture, a title and a line under it
+local function cardRow(card, i)
+	local r = card.rowList[i]
+	if r then return r end
+	local T, C = QL.Theme, QL.Theme.HUD
+	r = {}
+	r.icon = card:CreateTexture(nil, "ARTWORK")
+	r.icon:SetSize(28, 28)
+	r.title = T.Text(card, 12, C.text, nil, true)
+	r.title:SetJustifyH("LEFT")
+	if r.title.SetWordWrap then r.title:SetWordWrap(false) end
+	r.sub = T.Text(card, 10, C.muted)
+	r.sub:SetJustifyH("LEFT")
+	if r.sub.SetWordWrap then r.sub:SetWordWrap(false) end
+	card.rowList[i] = r
+	return r
+end
+
 function QL.Toast(text, kind, opts)
 	if not CreateFrame then error("no frames") end
 	kind = LIFE[kind] and kind or "info"
@@ -126,7 +151,33 @@ function QL.Toast(text, kind, opts)
 	card.dot:SetVertexColor(c[1], c[2], c[3], 1)
 	local hasIcon = opts.icon ~= nil
 	card.text:ClearAllPoints()
-	if hasIcon then
+	for _, r in ipairs(card.rowList) do r.icon:Hide(); r.title:Hide(); r.sub:Hide() end
+	if opts.rows and #opts.rows > 0 then
+		-- one line per entry, then the foot
+		card.icon:Hide()
+		for i, row in ipairs(opts.rows) do
+			local r = cardRow(card, i)
+			local y = -30 - (i - 1) * ROW_H
+			r.icon:ClearAllPoints(); r.icon:SetPoint("TOPLEFT", 14, y)
+			r.icon:SetTexture(row.icon)
+			if row.crop then r.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92) else r.icon:SetTexCoord(0, 1, 0, 1) end
+			r.title:ClearAllPoints(); r.title:SetPoint("TOPLEFT", 50, y - 1); r.title:SetPoint("RIGHT", card, "RIGHT", -14, 0)
+			r.title:SetText(row.title or "")
+			local tc = row.color or QL.Theme.HUD.text
+			r.title:SetTextColor(tc[1], tc[2], tc[3], 1)
+			r.sub:ClearAllPoints(); r.sub:SetPoint("TOPLEFT", 50, y - 16); r.sub:SetPoint("RIGHT", card, "RIGHT", -14, 0)
+			r.sub:SetText(row.sub or "")
+			r.icon:Show(); r.title:Show(); r.sub:Show()
+		end
+		local below = -30 - #opts.rows * ROW_H
+		card.text:SetPoint("TOPLEFT", 14, below)
+		card.text:SetWidth(W - 28)
+		card.text:SetText(opts.foot or "")
+		local dim = QL.Theme.HUD.dim
+		card.text:SetTextColor(dim[1], dim[2], dim[3], 1)
+		local foot = (opts.foot and opts.foot ~= "") and 18 or 0
+		card:SetHeight(-below + foot + 8)
+	elseif hasIcon then
 		card.icon:SetTexture(opts.icon)
 		if opts.crop then card.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92) else card.icon:SetTexCoord(0, 1, 0, 1) end
 		card.icon:Show()
@@ -137,8 +188,12 @@ function QL.Toast(text, kind, opts)
 		card.text:SetPoint("TOPLEFT", 14, -28)
 		card.text:SetWidth(W - 28)
 	end
-	card.text:SetText(text)
-	card:SetHeight(math.max(hasIcon and 74 or 48, (card.text:GetStringHeight() or 14) + 40))
+	if not (opts.rows and #opts.rows > 0) then
+		local tx = QL.Theme.HUD.text
+		card.text:SetTextColor(tx[1], tx[2], tx[3], 1)
+		card.text:SetText(text)
+		card:SetHeight(math.max(hasIcon and 74 or 48, (card.text:GetStringHeight() or 14) + 40))
+	end
 	card.life, card.age, card.hold = opts.life or LIFE[kind], 0, false
 	table.insert(cards, 1, card)
 	while #cards > MAX do remove(cards[#cards]) end

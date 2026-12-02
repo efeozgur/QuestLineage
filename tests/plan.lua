@@ -315,3 +315,27 @@ for _ = 1, 10 do
 	Check(math.abs(len(got) - bestLen) < 1e-6, ("the shortest allowed order (%.1f vs %.1f)"):format(len(got), bestLen))
 end
 print("plan: ok")
+
+-- taking a quest out of a running staged route (the player does not want it): the others keep their
+-- stages in order, nothing of the removed one lingers, and no stage of another quest is lost
+do
+	status[10], status[11], status[12] = "available", "available", "active"
+	ctx.log[10], ctx.log[11] = nil, nil
+	local p2 = QL.BuildGuidePlan(ctx, { available = true })
+	QL.StopRoute()
+	QL.StartRoute(p2.quests, true, nil, QL.GuidePlanSteps(p2))
+	local before = QL.RouteInfo()
+	Check(before and #before.order >= 2, "a staged route with several quests")
+	Check(QL.RemoveRouteQuest(11), "quest 11 is taken out")
+	local after = QL.RouteInfo()
+	for _, id in ipairs(after.order) do Check(id ~= 11, "11 is not in the route any more") end
+	Eq(#after.order, #before.order - 1, "only that quest left")
+	-- quest 10 is still picked up first, then its objective: the stage order holds without 11
+	Eq(after.order[1], 10, "the first pickup stays first")
+	status[10] = "active"; ctx.log[10] = true
+	QL.Fire("STATE_CHANGED")
+	local later = QL.RouteInfo()
+	Check(later and later.order[1] == 10, "10's objective follows its pickup")
+	for _, id in ipairs(later.order) do Check(id ~= 11, "still no 11") end
+	QL.StopRoute()
+end

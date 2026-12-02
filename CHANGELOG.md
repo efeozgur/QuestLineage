@@ -1,5 +1,269 @@
 # Changelog
 
+## 0.2.6 (unreleased)
+
+### New
+- **Nearby quests, a fifth tab beside the quest window.** Under Route planner, Zone progress, Dungeons
+  and All my quests: the quests you have not taken, around you right now, nearest first, in the quest
+  preview window (list on the left, the picked quest's details on the right). Its - and + change how far
+  it looks (250 yd steps, 250-3000; also a slider on the Nearby quests settings page, which the "new
+  quests nearby" card uses too). It follows you every few seconds and does not move the arrow by itself.
+- **New quests nearby: your own level range, and a lighter window.** The card and window only offer
+  quests from N levels below to N above your level: two sliders of their own on the Nearby quests page
+  (default 4 below, 2 above) instead of the Route page's plan limit. The window keeps its list and detail
+  panel but is plainer: a short heading with the range, each quest with a picture of what it is about
+  (the item it collects, else the quest mark), its title, giver, distance and XP.
+- **New skills and upgrades, and your action bars.** When you close the class trainer, a window lists
+  the skills and ranks you learned, shows an upgrade next to the rank it replaces (mana, cooldown, cast
+  time, range, and the numbers in the text: old > new) and checks your bars: an old rank still on a bar
+  gets "Replace" (the new rank goes in its slot), a skill on no bar gets "Place" (the first free slot you
+  can see). Nothing is placed without a click, unless you switch on "Replace an old rank on my bars by
+  itself". `/ql spells` opens it any time (`/ql spells test` says what the client allows); at login it
+  reminds you of skills you learned and never put on a bar. Options page "Level up".
+- **Quests to hand in, as you enter a city.** Walking into a capital opens a small window of the quests
+  in your log that are ready and handed in there, nearest first; "Go" points the arrow at who takes the
+  quest. Once per visit, not on a flight or in combat; it closes by itself when the last one is handed
+  in. `/ql handin` opens it any time in any zone; setting "List the quests to hand in when I enter a
+  city" (Quest window page).
+- **Quest card: how far, and Show on map.** A quest on offer says how far its work is from you (straight
+  line; the nearest spot of its objectives, else of its hand-in), in the NPC's list and on the quest
+  page; "Show on map" opens the world map on that spot and puts the way mark there.
+- **Way mark on the world map.** Ctrl+click or Alt+click anywhere on the map (also on a quest icon,
+  Questie's included) draws a pink line from you to that spot, to find the way. Click the mark again
+  to take it away, click elsewhere to move it; it goes when you get within 25 yd. The arrow turns to
+  it too, and the minimap shows the same line. Not part of any route or plan. The map key (bottom
+  left) lists it, also while Questie draws the quest icons.
+- **Quest icons on the maps, as a quest helper shows them.** Every quest in your log has an icon
+  at every spawn of what it still asks (swords, a bag, a hand, a bubble), a ? where it is handed in
+  and a ! where quests are given on the shown map (on a continent map, those of every zone on it);
+  a repeatable quest's ! and ? are blue. On the world map and the nearest on the minimap; hover for
+  the quests, click to point the arrow. Wandering quest NPCs of every quest walk a red line. The
+  objective circles are off by default now (Maps page: "The current quest's areas as circles too").
+  `/ql isaret <id>` shows whether the database calls a quest repeatable.
+  Route stops show what you do there: the game's own ! and ? at a pick-up or hand-in, swords, a
+  bag, a hand or a bubble at an objective; the stop's number sits in a small corner chip. With Questie installed every
+  quest icon on the maps is Questie's: QuestLineage's own (these, the zone marks, the objective
+  circles, the patrol lines) stay off, so nothing is drawn twice (Maps page: "Leave the
+  quest icons to Questie when it is installed").
+- **Quest marks on the world map, as the game's.** Open a zone's or a city's map (Orgrimmar, say)
+  and its quests are on it: a yellow ! for a quest to take, a yellow ? for one to hand in, and for
+  one in progress what it asks, in blue (swords, a bag, a hand, a bubble; a small grey ! for one
+  still too high, when shown). A dungeon quest shows the dungeon's gateway instead, with its ! or ?
+  small in the corner. A small tab in the map's corner says what each mark means and how many are
+  on the map: hover it, or click it to keep that open (setting on the Maps page). Hover for the quests,
+  click to point the arrow. On a continent map, the zone open on the Zones tab as before.
+
+### Changed
+- **Zone progress: which levels to show.** A slider under the map, "Levels around yours" (±N, the
+  right end means all): quests you have not taken and that fall outside the range leave the map and
+  the REMAINING list; what is in your log always stays.
+- **A click on a map mark opens the quest.** On the world map, a click on QuestLineage's ! and ?
+  (and the objective icons) opens the quest information window, with every quest under the icon
+  listed; Shift-click points the arrow, as a click did before.
+- **A click on a quest opens its information.** In the current window's quest list, a click on any
+  quest (a route stop, a handed-in one or another) opens the quest information window; the
+  objectives still fold with the row's "–/+". Shift-click and right-click work as before.
+- **The quest card says whether a quest is in your route.** While a route runs, an offered quest
+  shows "In your route: stop 3 of 5", "Not in your route yet: after you take it, the guide asks
+  whether to add it" (a follow-up of a quest you handed in), or "Not in your route".
+- **A simpler main window.** The rail on the left has three places instead of eight: My adventure,
+  Quests and Dungeons. Quests holds the quest list, Chains, Class, Zones and Search as small tabs
+  over the list; Dungeons holds the dungeon list and its Loot. Each place opens the page you used
+  last in it.
+- **Pick which icons each map shows.** Maps page, "World map icons" and "Minimap icons": swords,
+  bags, hands and bubbles, the ! and ?, and dungeon quests can each be turned off on either map.
+- **Questie's icons first.** With Questie installed, every quest icon on the maps is Questie's and
+  QuestLineage's own stay off (Maps page: "Leave the quest icons to Questie when it is installed",
+  on; those settings dim while Questie draws). The route, the arrow, the corpse path and the
+  gathering spots stay.
+- **Icons that no longer pile up.** Objective spawns close together on screen share one icon
+  (24-pixel cells; zooming in pulls them apart), each kind in its own colour: red to slay, gold to
+  collect, green to use, white to talk to. The minimap groups the same way.
+
+### Fixed
+- **"Start guide" said nothing once its window closed.** A card now tells how many quests are in
+  the route (or were added to the running one) and which comes first.
+- **Quests taken out of the plan came back on My adventure.** Leaving a dungeon or battleground
+  quest out when starting the guide only changed the route; the plan was made again with it. And
+  the quests you took out with the x were forgotten when the game restarted. Both stay out now,
+  per character, and wait under "Can be added".
+- **Flickering stop tooltips on My adventure.** Hovering a stop on the map enlarged its badge by
+  scale, which also moved it off the cursor; it left, shrank and came back, again and again. The
+  badge now grows inside its own frame and stays put.
+- **Two windows at login.** A new player's first-run tour and the zone progress window opened
+  within seconds of each other; the progress window now waits until the tour is done.
+
+## 0.2.5 (2026-12-01)
+
+### New
+- **Blizzard theme.** A new theme (Appearance > Theme) in the game's own look, kept in
+  QuestLineage's font (the game's fonts lack Turkish letters on this client): black grounds, the
+  game's gold and white text, and the game's own frames on every QuestLineage window (the current
+  quest window and its tabs, the main window and what it opens, zone progress, the quest card, the
+  settings, What's new, the flight card, the Where? bar, notification cards and tooltips): a gold
+  title plaque on each window, the game's close buttons, red buttons, the quest log's +/- buttons,
+  check boxes, radio buttons, sliders and edit boxes. Another theme gives the usual look back at
+  once. "Borders on the quest windows" (Appearance > Window size, off by default) adds their edges.
+- **All my quests.** A fourth tab beside the current quest window (and `/ql quests`) opens every
+  quest in your log in a window of its own, grouped as the game's quest log groups them (your zone
+  first, quests ready to hand in first): level, how far each is, the distance, a search box, how
+  many are ready and how much quest XP they hold, where finishing them all leaves you (an
+  estimate), and the picked quest's details on the right. A right-click opens it in the main window.
+- **A simple look for the quest list.** "Quest list look" on the Quest window page: Simple drops
+  the cards, bars and where-to lines and writes each quest as the game's tracker does: "[12] Title"
+  and "- Boar Ribs: 3/5" lines. Clicks, filters, routes and item buttons work as before.
+- **Icons for what an objective asks.** The current quest's areas on the minimap and the world
+  map carry an icon in the middle: swords to slay, a bag to collect, a hand to use, a bubble to talk
+  (setting on the Maps page). Nameplate badges show the same instead of the quest mark, and a
+  creature that drops what you collect shows that item's own picture (the Nameplates page can
+  show the bag instead, or the old mark).
+- **Where a wandering quest NPC walks.** When the current quest's giver, the one to hand it in to or
+  a creature it asks for walks a route (the quest database's patrol), the route shows dashed on the
+  minimap and the world map, with its name where it starts, and the arrow leads to the nearest part
+  of it. Setting on the Maps page; `/ql devriye` tells what the database knows of the target's patrol.
+- **The game's own icons on the Where? bar.** Hammer and anvil for repair, the Hearthstone for the
+  inn, your faction's mount for flights, your class's emblem, each profession's own icon in the
+  "..." panel, the same on the world map's marks. "The game's own icons" on the Where? page turns
+  them off. In the Blizzard theme the bar and its panel sit in the game's frame.
+- **Current quest window opacity.** A slider under Appearance > Window size (0-100 %; at 0 only
+  the text is left).
+- **Ask before showing the way.** With "Ask before showing the way to a quest I accept" (Quest
+  window page), a quest you accept asks first: Show the way, or leave the arrow and the route.
+- **Fold the quest tools panel.** A "–" button in its header folds it down to the header, which
+  still says how many items and creatures it holds; "+" opens it again. Its key bindings keep working.
+  Also a setting on the Quest window page.
+
+### Changed
+- **New installs start from the author's own settings:** the Blizzard theme, the simple quest list,
+  a see-through current quest window (20 %) without borders, the classic arrow, the route line with
+  arrows, smaller route plans around you (5 quests within 500 yd, up to 2 levels above you), "ask
+  before showing the way", only the current quest's areas on the maps, the Where? bar standing
+  upright, no flight card. Existing settings are kept as they are.
+- **The quest tools panel is off by default.** Turn it on with "Quest tools panel" on the Quest
+  window page (it was turned off once for everyone; quest items still sit beside their quests in the
+  current window's list).
+- **Nameplates show the item a creature drops** instead of the bag (also for existing settings that
+  still had the first default).
+
+### Fixed
+- **My adventure: the plan buttons answered late.** "Not taken yet", "Grey quests", the filters and
+  the steppers waited half a second before anything changed; now they light at once and the plan
+  follows on the next frame, and the region cards are only worked out again for the level band.
+- **Quests taken before QuestLineage were missing.** The game lists only the quests under open
+  headers of its quest log; a zone folded there hid its quests from every list. QuestLineage now
+  opens folded headers while it reads the log and folds them back at once.
+
+## 0.2.4 (2026-12-01)
+
+### Fixed
+- **Quest card: the game's quest window showed beside it.** The game's window no longer opens at
+  all while the card stands in for it (it showed beside the card, WoWTR's parts on it). Should the
+  card not show for a quest, the game's window opens instead. `/ql kart` reports the state.
+- **Quest card: hand-in and progress texts in Turkish.** They came in English although WoWTR has
+  them; now WoWTR's text is used, with your name, race, class and $G forms filled in.
+
+### New
+- **Dungeon loot.** A "Loot" tab under Dungeons lists every dungeon with how many upgrades for you it
+  drops; open one for the gear every boss drops (weapons and
+  armour only, none above your level), in the game's boss order, then the dungeon's other creatures: each item with its slot, item level and required level,
+  the game's tooltip with a comparison, and a ▲ when it beats what you wear. From the database and
+  from what you loot inside yourself (remembered, so the list fills in over time). No drop rates: no
+  source QuestLineage may include has them. Shift-click links an item, Ctrl-click tries it on.
+  `/ql dungeon loot` shows what the list is made of. The right-hand pane lists what in the dungeon is
+  an upgrade for you, the quests that need the picked boss, and the item you click: its stats, what
+  it replaces, who drops it and which other dungeons drop it too.
+  Settings (Dungeons page, Loot): gear above your level, lowest quality, only upgrades, the dungeon's
+  other creatures, remembering what you loot.
+- **Quest items in the quest list.** A quest in the current window's list that has an item to use
+  shows it beside its name, as the quest tools panel does: click to use it. Placed out of combat
+  (the game allows no more); in a fight they stay where they were.
+- **A window while you fly.** On a taxi a large window opens and the game's interface fades out
+  (it comes back when you land, a fight starts or the window closes; also a button for it). Three
+  pages: where you land (the zone on its map, the quests to hand in and to take there; click one for
+  its giver in 3D, objective and story, and "Point the way on landing"), this session (quests, XP,
+  XP per hour, about when your next level comes: an estimate) and tips about QuestLineage. The time
+  left is in its header. Settings: Route page, "In flight". `/ql ucus` shows it without flying.
+- **What's new.** After an update, four short pages on what changed (dungeon quests, your own route
+  through a dungeon, your place inside), each with a "Try it" button. Once per version; again with
+  `/ql news`, the General settings or the "NEW" badge in the header. New features also carry a small
+  "NEW" dot on their own buttons until you click them.
+- **"Where?" bar: arrival.** Reaching the place you picked on the bar (flight master, repair, inn...)
+  shows a "You have reached your destination" card and the arrow goes away; if you left a route for
+  it, the arrow turns back to the route's next stop. Off with "Close the arrow when I reach the place"
+  ("Where?" bar settings, On arrival).
+- **Gear window beside the character window.** Opening the character window (C) opens the gear
+  window on its right; closing it closes both. Dragged away or opened by hand, the gear window stays
+  on its own. Off with "Show the gear window beside the character window (C)" (Gear settings).
+- **Gear window reworked.** A Blizzard look (gold-edged dialog like the character window; the old
+  theme stays a choice in Gear settings), the average item level of what you wear with a bar against
+  your level, filter buttons (All / Weapons / Armour / Jewellery), the game's item comparison on
+  upgrade rows ("Replaces: ..."), and on a quest reward: click points the arrow, right-click opens the
+  quest. Beside the character window it can be shifted left or right (Gear settings). Three tabs
+  instead of one long list: upgrades from quests (first, your log's then the ones nearby, each with
+  how many levels it gains), the auction house scan, and what you wear.
+- **Side tabs: icons only.** The Route planner, Zone progress and Dungeons tabs beside the current
+  quest window show just their icon; hovering slides the tab out with its name. Their tooltips are gone.
+- **Dungeons tab.** A new button on the navigation rail lists every dungeon, raid and battleground
+  (those without quests for your character too, so their maps can be opened): those in your level band first ("For your level"), then
+  dungeons, raids and battlegrounds, each with its level band, done count and quests to take. Open
+  one to see its quests (a quest belongs to a dungeon when it is set there or needs a creature that
+  lives there), sorted and filtered like a zone's. Under them, "Point at the entrance" turns the
+  arrow to the entrance the database gives (when it has one; never guessed) and "Add to route" /
+  "Start a route" puts the quests you have or can take now into your route without asking the
+  dungeon question again. `/ql dungeon [area]` shows what the database gives for a dungeon.
+  `/ql dungeon test` (inside a dungeon) shows what the client and the database give there: your
+  position, the floors, the map pictures and the creatures with spots.
+- **Inside, outside and a plan for a dungeon.** Over a dungeon's quests: All · Inside · Outside ·
+  Plan. Inside are the quests done in the dungeon (marked when they are picked up or handed in
+  outside); outside are their prerequisites (a few steps back), the quests that lead to it and what
+  it opens. Plan lays it out in three parts: before you go in (prerequisites, pick-ups outside),
+  inside the dungeon, and the turn-ins outside after; quests still too high or locked are counted,
+  not planned. "Start a route" / "Add to route" now follows that plan (with a route running you can
+  add to it or start the plan as a new route).
+- **Dungeon maps.** Open a dungeon on the Dungeons tab and its map shows in the middle of the
+  window, one floor at a time with a button per floor. Where the client gives no map art for a
+  dungeon, its classic floor pictures are drawn from the game's own files. Every dungeon is listed,
+  also those without quests for your character.
+- **Your own routes on dungeon maps.** Under a dungeon's map: Edit, then click to put points down
+  (Shift-click puts one between two, drag moves, right-click removes), Undo, Clear, New for another
+  route, ‹ › to switch routes. Routes are saved per dungeon for all your characters. When you go into
+  a dungeon its route is loaded: a small dungeon map window opens with the route and a "ROUTE LOADED"
+  card says which (both can be turned off: Settings > Route > Dungeons). Where the game shows your
+  position inside, your dot is on the map and the next point moves on as you reach it; where it
+  does not, ‹ › move it on. `/ql dungeon map` opens the window.
+- **Bosses on your dungeon route.** While editing, click a point and pick who is there from the
+  dungeon's creatures (elites first). The point then shows the boss's face, larger, with its name
+  and number, on the Dungeons tab's map and in the dungeon map window. (The database has no places
+  inside dungeons, so bosses go where you put them.)
+- **Your place inside dungeons, and bosses from the game.** The game hides your position in
+  dungeons; while the dungeon map window is open and you stand still, QuestLineage works out your
+  place from the game's distances to flight masters (ForeverDungeonRoutes' locator, MIT) and shows
+  it on the map; the next point then moves on as you reach it. Your tracked quest or pin is put back
+  right after each measurement; a game patch may stop this (Settings > Route > Dungeons, "Find my
+  place inside dungeons"). The dungeon floors now come from the game's map tables, with their names,
+  and the boss list from the game's encounters, in its order; a killed boss moves your route past its
+  point even without a position. Your dot also follows you while you walk (measured about once a
+  second, gliding between measurements); "Also while I walk" turns that off if the game stutters.
+- **A tidier settings window.** Descriptions never run over the next setting any more: every page is
+  laid out by measuring its texts (also in Turkish and after a language switch). The window is wider
+  and can be sized from its corner; the menu is grouped under headings (General, Quests, Maps and
+  routes, Dungeons, Tools) with new pages: Appearance (theme with a live sample, font, window sizes,
+  length unit), At the NPC, Nearby quests and Dungeons. The "Where?" bar page shows a sample of the
+  bar; dependent settings have a guide line.
+- **Zoom on dungeon maps.** Mouse wheel zooms at the cursor (up to 6x), dragging moves the map,
+  buttons in the corner zoom in, out and back to the whole floor, and "Follow" keeps your dot in the
+  middle while zoomed (a drag leaves the map where you put it for a few seconds). The dungeon map
+  window also has a Bigger / Smaller button and can be sized up to 1600 x 1100.
+- **Bosses appear on the dungeon map by themselves.** No database has boss places inside dungeons,
+  so QuestLineage learns them: when a boss dies, the place you stand at its corpse (measured by the
+  locator) becomes its spot, saved for all your characters and averaged over later kills. Next time
+  the boss shows on the map with its face and name, ticked once killed on this run; while editing, a
+  click on it puts a route point there with that boss.
+- **Horde and Alliance emblems** before every dungeon quest, and switches to list your own quests,
+  the Horde's, the Alliance's or all of them.
+- **A Dungeons side tab** on the current quest window, under Route planner and Zone progress: it
+  opens the Dungeons page, on the current quest's dungeon when it is a dungeon quest.
+
 ## 0.2.3 (2026-11-30)
 
 ### New

@@ -93,7 +93,7 @@ LibQuestieDB = {
 				uiMapIdToAreaId = "return { [1411] = 14, [1412] = 215 }",
 				uiMapIdToAreaIdOverride = "return { [1414] = 10073 }",
 				subZoneToParentZone = "return { [220] = 215 }",
-				dungeons = { [1581] = { "The Deadmines", { 10029 }, 40, {} }, [2717] = { "Molten Core", nil, 51, {} } },
+				dungeons = { [1581] = { "The Deadmines", { 10029 }, 40, { { 14, 42.6, 71.8 }, { "bad" } } }, [2717] = { "Molten Core", nil, 51, {} } },
 				areaIdToUiMapId = "return { [14] = 1411, [215] = 1412 }",
 			} }
 		end,
@@ -103,11 +103,33 @@ LibQuestieDB = {
 QuestLineageDB = nil
 QTR_QuestData = nil
 
+-- The settings the tests were written against. The shipped defaults are the author's own play
+-- settings (Core.lua) and may change again; the tests check behaviour, so they start from this
+-- fixed baseline instead, written over QL.defaults right after Core.lua loads (before anything
+-- reads QL.DB()). A test about a default itself reads QL.defaults of a key not listed here.
+local TEST_BASELINE = {
+	acceptedAsk = false, arrowColor = { 0.239, 0.839, 0.776 }, arrowScale = 1, arrowStyle = "theme",
+	currentAlpha = 92, currentLogMax = 6, currentLogStyle = "cards", flightCard = true, gatherRadius = 600,
+	lootOnlyUpgrades = false, logObjectives = false, mapPaths = true, nearbyCooldown = 3, planLevelAbove = 3,
+	planQuests = 6, planRadius = 1500, plateColorMode = "status", plateOffsetX = 0, questAreasOthers = true,
+	questCardStory = false, quickBarVertical = false, routeLineStyle = "glow", routeLineWidth = 100,
+	routeTurninWait = 250, theme = "night", plateIcon = "kind", panelBorders = true,
+	questAreas = true, mapQuestIcons = false,
+}
+local function useTestBaseline(ql)
+	for k, v in pairs(TEST_BASELINE) do
+		if type(v) == "table" then ql.defaults[k] = { v[1], v[2], v[3] } else ql.defaults[k] = v end
+	end
+end
+
 local QL = {}
 for _, file in ipairs({ "Core.lua", "Locale.lua", "Data.lua", "Zone.lua", "State.lua", "Chain.lua", "Details.lua", "Nav.lua", "Services.lua" }) do
 	assert(loadfile(file))("QuestLineage", QL)
+	if file == "Core.lua" then useTestBaseline(QL) end
 end
+QL.UseTestBaseline = useTestBaseline
 QL.QUESTS = QUESTS
+QL.NPCS = NPCS
 
 -- A human character's context.
 function QL.TestContext(over)

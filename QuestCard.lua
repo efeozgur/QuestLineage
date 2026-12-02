@@ -89,6 +89,20 @@ function QL.OfferWarnings(id, ctx)
 	if #target > 0 then
 		out[#out + 1] = { text = L("This is a breadcrumb to: ") .. QL.QuestTitle(target[1]) }
 	end
+	-- while a route runs: is this quest part of it? (the guide asks about a follow-up only after it
+	-- is taken; this says so beforehand)
+	if QL.RouteActive and QL.RouteActive() then
+		local stop = QL.RouteStop and QL.RouteStop(id)
+		if stop then
+			local info = QL.RouteInfo and QL.RouteInfo()
+			out[#out + 1] = { good = true, route = true,
+				text = L("In your route: stop %d of %d"):format(stop, info and info.order and #info.order or stop) }
+		elseif QL.PendingRouteChain and QL.PendingRouteChain(id) then
+			out[#out + 1] = { route = true, text = L("Not in your route yet: after you take it, the guide asks whether to add it") }
+		else
+			out[#out + 1] = { route = true, text = L("Not in your route") }
+		end
+	end
 	return out
 end
 
@@ -117,9 +131,40 @@ local function restoreGameFrame()
 	QL.gameQuestFrameHidden = false
 end
 
-local function hideGameFrame()
+-- The game may show or lay out its window again after we hid it (its own event handler, the panel
+-- manager placing windows, another addon). While the card is open, a small watcher checks ten times a
+-- second and hides it again; QL.questFrameReHidden counts how often (for /ql kart).
+local hideGameFrame
+local watch
+local function watchHidden()
+	if not watch and CreateFrame then
+		watch = CreateFrame("Frame")
+		watch.t = 0
+		watch:SetScript("OnUpdate", function(self, elapsed)
+			self.t = self.t + (elapsed or 0)
+			if self.t < 0.1 then return end
+			self.t = 0
+			if not hidden or not (card and card:IsShown()) or not QL.DB().hideGameQuestFrame then self:Hide(); return end
+			local f = hidden.frame
+			local a = f.GetAlpha and f:GetAlpha() or 0
+			-- a window clamped to the screen cannot go off it: then only its alpha tells
+			local clamped = f.IsClampedToScreen and f:IsClampedToScreen() == true
+			local left = not clamped and f.GetLeft and f:GetLeft()
+			if (type(a) == "number" and a > 0.01) or (type(left) == "number" and left > -1000) then
+				QL.questFrameReHidden = (QL.questFrameReHidden or 0) + 1
+				if QL.Trace then QL.Trace("quest card: the game showed " .. tostring(f.GetName and f:GetName()) .. " again") end
+				hideGameFrame()
+			end
+		end)
+		QL.questCardWatch = watch
+	end
+	if watch then watch.t = 0; watch:Show() end
+end
+
+function hideGameFrame()
 	local f = hostFrame()
 	if not f then return end
+	if QL.Trace then QL.Trace("quest card hides " .. tostring(f.GetName and f:GetName())) end
 	if hidden and hidden.frame ~= f then restoreGameFrame() end
 	if not hidden then
 		local points = {}
@@ -133,7 +178,42 @@ local function hideGameFrame()
 	f:ClearAllPoints()
 	f:SetPoint("TOPRIGHT", UIParent, "TOPLEFT", -4000, 0)
 	QL.gameQuestFrameHidden = true
+	watchHidden()
 end
+
+-- The quest window never opening at all (the way Immersion does it): while the card and
+-- hideGameQuestFrame are on, QuestFrame does not get the events that open it, so there is nothing to
+-- hide and nothing the game or another addon (WoWTR adds its parts to it) can bring back. The card
+-- answers with the game's own functions (AcceptQuest, CompleteQuest, GetQuestReward, CloseQuest).
+-- Should the card not show for one of these events, the event goes on to QuestFrame's own handler
+-- (QL.ForwardQuestEvent), so a conversation never stays open unseen. GossipFrame keeps its events:
+-- an NPC without quests still needs the game's gossip window.
+local QUEST_FRAME_EVENTS = { "QUEST_GREETING", "QUEST_DETAIL", "QUEST_PROGRESS", "QUEST_COMPLETE" }
+local tookEvents = false
+
+function QL.QuestFrameEventsTaken() return tookEvents end
+
+function QL.ApplyQuestFrameEvents()
+	local qf = rawget(_G, "QuestFrame")
+	if not (qf and qf.UnregisterEvent and qf.RegisterEvent) then return end
+	local db = QL.DB()
+	local want = db.questCard ~= false and db.hideGameQuestFrame and true or false
+	if want == tookEvents then return end
+	for _, ev in ipairs(QUEST_FRAME_EVENTS) do
+		if want then pcall(qf.UnregisterEvent, qf, ev) else pcall(qf.RegisterEvent, qf, ev) end
+	end
+	tookEvents = want
+	if QL.Trace then QL.Trace("quest card: QuestFrame events " .. (want and "taken" or "given back")) end
+end
+
+function QL.ForwardQuestEvent(event, ...)
+	if not tookEvents then return end
+	local qf = rawget(_G, "QuestFrame")
+	local fn = qf and qf.GetScript and qf:GetScript("OnEvent")
+	if type(fn) == "function" then pcall(fn, qf, event, ...) end
+end
+
+QL.On("LOGIN", function() pcall(QL.ApplyQuestFrameEvents) end)
 
 -- ends the conversation the card stands in for
 local function closeConversation()
@@ -217,6 +297,41 @@ local function rewardTile(i)
 	t:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
 	card.tiles[i] = t
 	return t
+end
+
+-- Where the work of a quest not taken yet is: the nearest spot of its objectives, else of its hand-in.
+-- -> QL.Locate's answer ({ point, dist } or { otherMap }), the stage
+local function workSpot(id)
+	if not (id and QL.QuestStageTarget and QL.Locate) then return nil end
+	for _, stage in ipairs({ "objective", "turnin" }) do
+		local t = QL.QuestStageTarget(id, stage)
+		if t and t.points and #t.points > 0 then
+			local loc = QL.Locate(t)
+			if loc and (loc.point or loc.otherMap) then return loc, stage end
+		end
+	end
+	return nil
+end
+
+-- "640 yd away" (straight line), or "In Mulgore" when it is on another map; nil when unknown
+local function workDistance(id)
+	local loc = workSpot(id)
+	if not loc then return nil end
+	if loc.dist and QL.FormatDistance then return L("%s away"):format(QL.FormatDistance(loc.dist)) end
+	if loc.otherMap and QL.MapName then
+		local name = QL.MapName(loc.otherMap.map)
+		if name then return L("In %s"):format(name) end
+	end
+	return nil
+end
+
+-- "Show on map": the world map on that spot, the way mark on it
+function QL.ShowQuestOnMap(id)
+	local loc = workSpot(id)
+	local spot = loc and (loc.point or loc.otherMap) -- otherMap is the spot itself
+	if not spot or not (QL.ShowSpotOnWorldMap and QL.ShowSpotOnWorldMap(spot)) then
+		QL.Print(L("No location data"), "warn")
+	end
 end
 
 -- A row of the NPC's quest list (also used for its group headings).
@@ -322,6 +437,9 @@ local function build()
 	close:SetPoint("TOPRIGHT", -2, -2)
 	close:SetFrameLevel(hero:GetFrameLevel() + 10)
 	card.close = close
+	-- the Blizzard theme: the game's frame edge, the kicker (QUEST, PROGRESS, CHAIN n/m...) in the
+	-- gold plaque, the game's close button; made before the foot's buttons, so they are red at once
+	QL.Theme.SkinWindow(card, { close = close, titleFs = card.kicker, glow = C.accent })
 
 	-- the voice-over speaker
 	local sp = CreateFrame("Button", "QuestLineageQuestCardSpeaker", card)
@@ -440,6 +558,10 @@ local function build()
 	card.showList:SetPoint("TOPLEFT", 14, -10)
 	card.showList:SetScript("OnClick", function() if card.questId then QL.Open(card.questId) end end)
 	card.chainButton = card.showList -- older name
+	-- the world map on the quest's work, the way mark on it (a quest on offer only)
+	card.mapBtn = T.Button(foot, 110, 30)
+	card.mapBtn:SetPoint("TOPRIGHT", -14, -10)
+	card.mapBtn:SetScript("OnClick", function() if card.questId then QL.ShowQuestOnMap(card.questId) end end)
 
 	-- closing the card while the game's window is hidden ends the conversation (nothing else
 	-- would be left on screen to answer the NPC)
@@ -466,11 +588,13 @@ function QL.CardPrimary()
 	local mode = card.mode
 	if mode == "detail" then
 		card.answered = true
+		if QL.Trace then QL.Trace("quest card AcceptQuest") end
 		call(rawget(_G, "AcceptQuest"))
 		QL.HideQuestCard()
 	elseif mode == "progress" then
 		if not completable() then return end
 		card.answered = true
+		if QL.Trace then QL.Trace("quest card CompleteQuest") end
 		call(rawget(_G, "CompleteQuest")) -- the reward screen follows (QUEST_COMPLETE)
 	elseif mode == "complete" then
 		local n = choiceCount()
@@ -480,6 +604,7 @@ function QL.CardPrimary()
 			return
 		end
 		card.answered = true
+		if QL.Trace then QL.Trace("quest card GetQuestReward") end
 		call(rawget(_G, "GetQuestReward"), pick)
 		QL.HideQuestCard()
 	end
@@ -503,6 +628,10 @@ function QL.RefreshCardFooter()
 	local quest = mode ~= "list"
 	card.showList:SetShown(quest)
 	card.accept:SetShown(quest)
+	-- a quest on offer also gets "Show on map", beside the list button (which then gives it room)
+	local onOffer = mode == "detail"
+	card.mapBtn:SetShown(onOffer)
+	card.showList:SetWidth(onOffer and (W - 28 - 118) or (W - 28))
 	card.foot:SetHeight(quest and FOOT_H or FOOT_SHORT)
 	card.scroll:ClearAllPoints()
 	card.scroll:SetPoint("TOPLEFT", 0, -HERO_H - 12)
@@ -516,7 +645,8 @@ function QL.RefreshCardFooter()
 	card.accept.ready = ready
 	card.decline:SetLabel(mode == "detail" and L("Decline") or L("Close"))
 	card.showList:SetLabel(L("Show the quest in the quest list"))
-	for _, b in ipairs({ card.accept, card.decline, card.showList }) do
+	card.mapBtn:SetLabel(L("Show on map"))
+	for _, b in ipairs({ card.accept, card.decline, card.showList, card.mapBtn }) do
 		T.SetFont(b.label, 12, true)
 		b.label:SetTextColor(unpack(b == card.accept and (ready and C.text or C.dim) or C.muted))
 		b.label:Show()
@@ -525,6 +655,16 @@ function QL.RefreshCardFooter()
 	if ready then
 		T.Color(card.accept.bg, C.accent)
 		card.accept.label:SetTextColor(0.04, 0.06, 0.08, 1)
+	end
+	-- the Blizzard theme: red game buttons, whose ground the dark text above was made for is hidden:
+	-- the main one in white (dim while it cannot be pressed), the others in the game's gold
+	if card.accept.qlSkin then
+		local g = T.SKIN_GOLD
+		local a = ready and { 1, 1, 1, 1 } or C.dim
+		card.accept.label:SetTextColor(a[1], a[2], a[3], 1)
+		card.decline.label:SetTextColor(g[1], g[2], g[3], 1)
+		card.showList.label:SetTextColor(g[1], g[2], g[3], 1)
+		card.mapBtn.label:SetTextColor(g[1], g[2], g[3], 1)
 	end
 end
 
@@ -947,6 +1087,8 @@ local function drawList(entries, ctx)
 			if xp then sub[#sub + 1] = hex(C.accent) .. QL.XPText(xp) .. "|r" end
 			local dungeon = known and QL.DungeonMarkup(e.id, true)
 			if dungeon then sub[#sub + 1] = dungeon end
+			local away = known and workDistance(e.id)
+			if away then sub[#sub + 1] = hex(C.muted) .. away .. "|r" end
 			r.icon:SetTexture(MEDIA .. "quest_mark")
 			local ic = e.trivial and C.dim or C.accent
 			r.icon:SetVertexColor(ic[1], ic[2], ic[3], 1)
@@ -983,6 +1125,13 @@ end
 
 -- /ql kart: what the open card holds, to find why something does not show.
 function QL.CardDebug()
+	-- the game's window: is it kept out of sight, and did the game bring it back
+	local db = QL.DB()
+	local f = hidden and hidden.frame or hostFrame()
+	QL.Chat(("settings: questCard %s · hideGameQuestFrame %s · quest window events taken %s · game window %s · hidden %s · alpha %s · left %s · shown again %d times")
+		:format(tostring(db.questCard ~= false), tostring(db.hideGameQuestFrame and true or false), tostring(tookEvents),
+		tostring(f and f.GetName and f:GetName()), tostring(QL.gameQuestFrameHidden == true),
+		tostring(f and f.GetAlpha and f:GetAlpha()), tostring(f and f.GetLeft and f:GetLeft()), QL.questFrameReHidden or 0))
 	if not card or not card:IsShown() then QL.Chat(L("The quest card is not open: talk to an NPC offering a quest first.")); return end
 	local id = card.questId
 	QL.Chat(("card: %s · quest %s · known %s · host %s · %dx%d"):format(tostring(card.mode), tostring(id), tostring(QL.QuestExists(id or 0)),
@@ -1056,6 +1205,7 @@ function QL.ShowQuestCardMode(mode, id)
 	card.kicker:SetText(L(MODES[mode].kicker) .. (summary and ("  " .. hex(C.accent2) .. "·  " .. L("CHAIN %d/%d"):format(summary.index, summary.total) .. "|r") or ""))
 	local kc = mode == "complete" and T.STATUS.done or C.accent
 	card.kicker:SetTextColor(kc[1], kc[2], kc[3], 1)
+	T.RefreshWindowSkin(card)
 	local title = known and QL.QuestTitle(id) or (call(GetTitleText) or "?")
 	card.title:SetText(title)
 	card.title:SetTextColor(unpack(known and (QL.TitleColor(id, ctx) or C.text) or C.text))
@@ -1067,6 +1217,9 @@ function QL.ShowQuestCardMode(mode, id)
 	end
 	local npc = UnitName and call(UnitName, "npc")
 	if npc then meta[#meta + 1] = hex(C.muted) .. npc .. "|r" end
+	-- a quest on offer: how far its work is from you (straight line)
+	local away = mode == "detail" and known and workDistance(id)
+	if away then meta[#meta + 1] = hex(C.accent) .. away .. "|r" end
 	card.meta:SetText(table.concat(meta, "  ·  "))
 	local xp = (mode == "complete" and tonumber(call(rawget(_G, "GetRewardXP")))) or (known and QL.QuestXPAt(id, ctx.level))
 	if xp and xp <= 0 then xp = nil end
@@ -1127,10 +1280,11 @@ function QL.ShowQuestCardMode(mode, id)
 		s.tasks.head:SetText(L("OBJECTIVES"))
 		place(s.tasks, liveTasks(id, ctx))
 		items("TO HAND IN")
-		talk(call(rawget(_G, "GetProgressText")))
+		-- WoWTR's Turkish first (the game's window shows it; the client's function gives English)
+		talk((known and QL.QuestText(id, "Progress")) or call(rawget(_G, "GetProgressText")))
 	else
 		items("REWARDS")
-		talk(call(rawget(_G, "GetRewardText")))
+		talk((known and QL.QuestText(id, "Completion")) or call(rawget(_G, "GetRewardText")))
 	end
 
 	QL.RefreshCardFooter()
@@ -1167,6 +1321,7 @@ function QL.ShowNpcQuestList(host)
 	local npc = UnitName and call(UnitName, "npc")
 	card.kicker:SetText(L("QUESTS"))
 	card.kicker:SetTextColor(C.accent[1], C.accent[2], C.accent[3], 1)
+	QL.Theme.RefreshWindowSkin(card)
 	card.title:SetText(npc or L("Quests"))
 	card.title:SetTextColor(C.text[1], C.text[2], C.text[3], 1)
 	local meta = {}
@@ -1207,12 +1362,12 @@ local function again(check, fn)
 end
 
 local function questPage(mode)
-	return function()
+	return function(event, ...)
 		if QL.DB().questCard == false then return end
 		local id = call(GetQuestID)
-		if type(id) ~= "number" or id <= 0 then return end
+		if type(id) ~= "number" or id <= 0 then QL.ForwardQuestEvent(event, ...); return end
 		local ok, err = pcall(QL.ShowQuestCardMode, mode, id)
-		if not ok then QL.Debug("quest card: " .. tostring(err)); restoreGameFrame(); return end
+		if not ok then QL.Debug("quest card: " .. tostring(err)); restoreGameFrame(); QL.ForwardQuestEvent(event, ...); return end
 		again(function() return card.questId == id and card.mode == mode end, function() QL.ShowQuestCardMode(mode, id) end)
 	end
 end
@@ -1221,12 +1376,18 @@ QL.Event("QUEST_PROGRESS", questPage("progress"))
 QL.Event("QUEST_COMPLETE", questPage("complete"))
 
 local function listPage(host)
-	return function()
+	return function(event, ...)
 		if QL.DB().questCard == false then return end
 		local ok, shown = pcall(QL.ShowNpcQuestList, host)
-		if not ok then QL.Debug("quest card: " .. tostring(shown)); restoreGameFrame(); return end
+		-- the quest window's greeting goes on to the game's window when the card does not show it
+		if not ok then
+			QL.Debug("quest card: " .. tostring(shown)); restoreGameFrame()
+			if host == "quest" then QL.ForwardQuestEvent(event, ...) end
+			return
+		end
 		if not shown then
 			if card and card.mode == "list" then QL.HideQuestCard() end
+			if host == "quest" then QL.ForwardQuestEvent(event, ...) end
 			return
 		end
 		again(function() return card.mode == "list" and card.host == host end, function() QL.ShowNpcQuestList(host) end)
@@ -1271,6 +1432,7 @@ QL.On("SETTING_CHANGED", function(key)
 		pcall(QL.ShowQuestCardMode, card.mode, card.questId)
 	end
 	if key == "questCard" and QL.DB().questCard == false then pcall(QL.HideQuestCard) end
+	if key == "questCard" or key == "hideGameQuestFrame" then pcall(QL.ApplyQuestFrameEvents) end
 	if key == "hideGameQuestFrame" and card and card:IsShown() then
 		if QL.DB().hideGameQuestFrame then hideGameFrame() else restoreGameFrame() end
 		placeCard()

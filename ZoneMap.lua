@@ -48,11 +48,12 @@ function QL.ZoneMapPins(area, ctx, opts)
 	ctx = ctx or QL.Context()
 	local merge = opts and opts.merge or MERGE
 	local hidden = opts and opts.hidden or {}
+	local keep = opts and opts.keep -- function(row) -> false drops a quest from the pins and the counts
 	local uiMap = QL.AreaUiMap(area)
 	local pins, counts = {}, { ready = 0, active = 0, available = 0, toolow = 0 }
 	if not uiMap then return pins, nil, counts end
 	for _, row in ipairs(QL.ZoneQuestRows(area, ctx)) do
-		if PIN_ORDER[row.status] then
+		if PIN_ORDER[row.status] and (not keep or keep(row)) then
 			local ok, target = pcall(QL.QuestTarget, row.id, ctx)
 			local p = ok and spotOn(target, uiMap) or nil
 			if p then counts[row.status] = counts[row.status] + 1 end
@@ -157,8 +158,13 @@ function QL.ZoneMap.New(parent, opts)
 	call(box, "SetClipsChildren", true)
 	self.box = box
 	T.Glow(box, C.accent)
-	self.art = CreateFrame("Frame", nil, box)
-	self.art:SetAllPoints(box)
+	-- the canvas the art lies on: the box's own size, or larger and moved while a dungeon map is
+	-- zoomed (Map:ApplyZoom); the box clips it
+	self.canvas = CreateFrame("Frame", nil, box)
+	self.canvas:SetPoint("TOPLEFT", box, "TOPLEFT", 0, 0)
+	self.canvas:SetSize(400, 266)
+	self.art = CreateFrame("Frame", nil, self.canvas)
+	self.art:SetAllPoints(self.canvas)
 	self.grid = {}
 	for i = 1, 14 do
 		local g = box:CreateTexture(nil, "BACKGROUND", nil, 2)
@@ -328,6 +334,14 @@ function QL.ZoneMapArt(uiMap)
 	local layer = artLayer(uiMap)
 	local files = api(C_Map, "GetMapArtLayerTextures", uiMap, 1)
 	if type(files) == "table" and #files > 0 then return layer or CLASSIC_LAYER, files, "client" end
+	-- a dungeon floor without client art: its classic picture files (DungeonMap.lua)
+	local tiles = QL.DungeonFloorTiles and QL.DungeonFloorTiles(uiMap)
+	if type(tiles) == "table" then return CLASSIC_LAYER, tiles, "dungeon" end -- file ids from the game's tables
+	if tiles then
+		files = {}
+		for i = 1, 12 do files[i] = tiles .. i end
+		return CLASSIC_LAYER, files, "dungeon"
+	end
 	local name = MAP_FILES[uiMap]
 	if not name then return layer or CLASSIC_LAYER, nil, nil end
 	files = {}
@@ -572,7 +586,7 @@ function Map:Fit(uiMap)
 	if fw <= 0 then fw = 620 end
 	if fh <= 0 then fh = 680 end
 	local top = self.compact and 0 or (76 + 20)
-	local availW, availH = fw - (self.compact and 0 or 48), fh - (self.compact and 0 or (76 + 34 + 40))
+	local availW, availH = fw - (self.compact and 0 or 48), fh - (self.compact and 0 or (76 + (self.footH or 34) + 40))
 	local w = math.max(120, availW)
 	local h = w / aspect
 	if h > availH then h = math.max(80, availH); w = h * aspect end
@@ -580,7 +594,8 @@ function Map:Fit(uiMap)
 	self.box:ClearAllPoints()
 	self.box:SetPoint("TOP", f, "TOP", 0, -top - math.max(0, (availH - h) / 2))
 	self.w, self.h = w, h
-	local hasArt = uiMap and self:DrawArt(uiMap, w, h) or false
+	self:ApplyZoom()
+	local hasArt = uiMap and self:DrawArt(uiMap, self.cw, self.ch) or false
 	self:Grid(not hasArt, w, h)
 	self.noArt:SetText(hasArt and "" or L("No map picture for this zone on this client"))
 	self.uiMap = uiMap
@@ -614,12 +629,13 @@ function Map:Show(area, ctx, focusId, animate)
 	end
 
 	self:SpotMode(false)
+	self:LeaveDungeon()
 	local uiMap = QL.AreaUiMap(area)
 	local w, h = self:Fit(uiMap)
 
 	-- pins: quests closer than about 14 pixels on this box share one
 	local hidden = QL.ZoneMapHidden()
-	local pins, _, counts = QL.ZoneMapPins(area, ctx, { merge = 14 / w, hidden = hidden })
+	local pins, _, counts = QL.ZoneMapPins(area, ctx, { merge = 14 / w, hidden = hidden, keep = self.keep })
 	local n = 0
 	for i, pin in ipairs(pins) do
 		n = i
@@ -677,6 +693,32 @@ end
 
 function Map:PlacePlayer()
 	local me = self.me
+	-- on a dungeon's map: the spot on its floors (the game's position, or the locator's), faint when
+	-- it is from before moving or fighting
+	if self.dungeonView then
+		local view = self.dungeonView
+		local floor, x, y, held = nil, nil, nil, nil
+		if QL.DungeonPlayerSpot then floor, x, y, held = QL.DungeonPlayerSpot(view.area, view.floor) end
+		if floor == view.floor and x and self.w then
+			-- a new measured place: the dot glides there (Map:Animate) instead of jumping; a far jump
+			-- (another floor, the first fix) is taken at once
+			local cur = self.meCur
+			if not cur or not me:IsShown() or math.abs(cur[1] - x) + math.abs(cur[2] - y) > 0.15 then
+				self.meCur = { x, y }
+				me:ClearAllPoints()
+				me:SetPoint("CENTER", self.canvas, "TOPLEFT", x * self.cw, -y * self.ch)
+			end
+			self.meGoal = { x, y }
+			me:SetAlpha(held and 0.45 or 1)
+			me:Show()
+		else
+			self.meCur, self.meGoal = nil, nil
+			me:Hide()
+		end
+		self.playerSpot = floor and { floor = floor, x = x, y = y, held = held } or nil
+		return
+	end
+	me:SetAlpha(1)
 	local map, px, py = QL.PlayerPosition()
 	local x, y
 	if map and px and self.uiMap then x, y = QL.ProjectToMap(map, px, py, self.uiMap) end
@@ -692,6 +734,19 @@ end
 local function ease(t) t = math.max(0, math.min(1, t)); return 1 - (1 - t) ^ 3 end
 
 function Map:Animate(clock)
+	-- the player's dot on a dungeon map glides to its last measured place
+	local dt = math.max(0, math.min(0.1, clock - (self.lastClock or clock)))
+	self.lastClock = clock
+	local cur, goal = self.meCur, self.meGoal
+	if cur and goal and self.w and (cur[1] ~= goal[1] or cur[2] ~= goal[2]) then
+		local k = math.min(1, dt * 5)
+		cur[1], cur[2] = cur[1] + (goal[1] - cur[1]) * k, cur[2] + (goal[2] - cur[2]) * k
+		if math.abs(goal[1] - cur[1]) + math.abs(goal[2] - cur[2]) < 0.0005 then cur[1], cur[2] = goal[1], goal[2] end
+		self.me:ClearAllPoints()
+		self.me:SetPoint("CENTER", self.canvas, "TOPLEFT", cur[1] * self.cw, -cur[2] * self.ch)
+	end
+	-- a zoomed dungeon map: dragged by hand, or kept on the player while following
+	if self.dungeonView then self:ZoomStep() end
 	-- the map fades in, then the pins pop up one after the other with a small overshoot
 	if self.animating then
 		self.box:SetAlpha(ease(clock / 0.35))
@@ -739,9 +794,12 @@ function Map:Hide()
 end
 
 -- On the world map ---------------------------------------------------------------------------------
--- The zone picked on the Zones tab also shows its pins on the game's world map (setting
--- worldMapPins): on that zone's map, and on a continent map the zone lies on (points projected
--- with QL.ProjectToMap). Same look and switches as the window's map; pins keep their screen size
+-- The game's world map shows quest marks (setting worldMapPins): on a zone or city map its own
+-- quests (QL.WorldMapArea: Orgrimmar opened = Orgrimmar's quests); on a continent map the zone
+-- picked on the Zones tab (or with "Open on the world map"), projected with QL.ProjectToMap. The
+-- marks look like the game's: yellow "!" to take, yellow "?" to hand in, grey "?" in progress, a
+-- small grey "!" too high (QL.WorldMarkLook, Media/mark_*.tga); the window's state switches
+-- apply. Marks keep their screen size
 -- while the map zooms (scaled by 1 / canvas scale) and quests closer than 14 screen pixels share
 -- one. An overlay on WorldMapFrame:GetCanvas() just under the route's (MapRoute.lua).
 --   QL.WorldPinSpots(mapID, area) -> { { x, y, ids, status }, ... } (0-1 on mapID, before merging)
@@ -764,8 +822,19 @@ local function pickedZone()
 end
 QL.WorldPinZone = pickedZone
 
+-- The zone a world map shows (a zone or a city such as Orgrimmar, not a continent): its own quest
+-- marks go on it, whatever is picked in the window. nil on continent and world maps.
+function QL.WorldMapArea(mapID)
+	-- Questie marks every zone itself: only the zone picked in the window is ours then
+	if QL.DB().worldMapPins == false or type(mapID) ~= "number" or QL.LeaveMapsToQuestie() then return nil end
+	local info = C_Map and C_Map.GetMapInfo and select(2, pcall(C_Map.GetMapInfo, mapID))
+	local mapType = type(info) == "table" and tonumber(info.mapType) or nil
+	if mapType and mapType < 3 then return nil end -- cosmic, world, continent
+	return QL.AreaForMap and QL.AreaForMap(mapID) or nil
+end
+
 function QL.WorldPinSpots(mapID, area)
-	area = area or pickedZone()
+	area = area or QL.WorldMapArea(mapID) or pickedZone()
 	if not area or not mapID then return {} end
 	local pins, uiMap = QL.ZoneMapPins(area, QL.Context(), { merge = 0.002, hidden = QL.ZoneMapHidden() })
 	if not uiMap then return {} end
@@ -788,14 +857,60 @@ local function canvasScale()
 	return 1
 end
 
+-- The marks: as the game draws its own, a yellow "!" for a quest to take and a yellow "?" for one
+-- to hand in, a small grey "!" for one still too high (Media/mark_*.tga over their dark
+-- mark_*_edge.tga outline); a quest in progress shows what it asks instead, in blue: swords to
+-- slay, a bag to collect, a hand to use, a bubble to talk (Media/obj_*.tga, QL.ObjectiveKind of its
+-- first open objective; a dark copy of the same picture, a little larger, is its outline). A soft
+-- glow while hovered. A dungeon quest (QL.QuestDungeon) shows the dungeon's gateway (Media/nav_dungeons)
+-- in the state's colour with the "!" or "?" small in its corner.
+-- QL.WorldMarkLook(status, id, ctx) -> glyph ("excl" | "query" | "obj_<kind>" | "dungeon"), colour, texture,
+-- edge texture, corner ("excl" | "query" | nil, dungeon quests)
+local MARK_LOOK = {
+	available = { "excl", { 1, 0.82, 0 } },
+	ready = { "query", { 1, 0.82, 0 } },
+	active = { "obj", { 0.35, 0.72, 1 } },
+	toolow = { "excl", { 0.55, 0.55, 0.55 } },
+}
+local function openKind(id, ctx)
+	if not id or not QL.ObjectiveRows or not QL.ObjectiveKind then return nil end
+	local ok, rows = pcall(QL.ObjectiveRows, id, ctx or QL.Context())
+	for _, row in ipairs(ok and rows or {}) do
+		if not row.done and row.task then
+			local kind = QL.ObjectiveKind(row.task, row.text, row.need)
+			if kind then return kind end
+		end
+	end
+	return nil
+end
+function QL.WorldMarkLook(status, id, ctx)
+	local m = MARK_LOOK[status] or MARK_LOOK.available
+	-- a dungeon quest: the dungeon's gateway in the state's colour (blue in progress), the "!" or "?"
+	-- small in its corner (the fifth return)
+	if id and QL.QuestDungeon and QL.QuestDungeon(id) then
+		local c = m[2]
+		local tex = MEDIA .. "nav_dungeons"
+		local corner = (m[1] == "excl" or m[1] == "query") and m[1] or nil
+		return "dungeon", c, tex, tex, corner
+	end
+	if m[1] == "obj" then
+		local kind = openKind(id, ctx) or "talk" -- nothing to count: someone to see
+		local tex = MEDIA .. "obj_" .. kind
+		return "obj_" .. kind, m[2], tex, tex
+	end
+	return m[1], m[2], MEDIA .. "mark_" .. m[1], MEDIA .. "mark_" .. m[1] .. "_edge"
+end
+
 function world.Size(p)
-	local base = (p.status == "toolow") and 5 or 7
-	local k = p.hover and 1.4 or 1
+	local base = (p.status == "toolow") and 15 or 20
+	local k = p.hover and 1.25 or 1
+	local obj = p.glyph and (p.glyph:sub(1, 4) == "obj_" or p.glyph == "dungeon")
+	if obj then base = 18 end
 	p.core:SetSize(base * k, base * k)
-	p.edge:SetSize((base + 3) * k, (base + 3) * k)
-	p.ring:SetSize((base + 7) * k, (base + 7) * k)
-	p.ring:SetShown(p.hover and true or false)
-	p.halo:SetSize((base + 16) * k, (base + 16) * k)
+	-- the "!"/"?" outline is its own wider glyph; a picture's outline is its dark copy, larger
+	p.edge:SetSize((base + (obj and 5 or 0)) * k, (base + (obj and 5 or 0)) * k)
+	p.ring:Hide()
+	p.halo:SetSize((base + 14) * k, (base + 14) * k)
 	p.halo:SetShown(p.hover and true or false)
 end
 
@@ -804,16 +919,16 @@ local function worldPin(i)
 	if p then return p end
 	local T, C = QL.Theme, QL.Theme.C
 	p = CreateFrame("Button", nil, world.overlay)
-	p:SetSize(18, 18)
+	p:SetSize(22, 22)
 	p.halo = p:CreateTexture(nil, "BACKGROUND")
 	p.halo:SetTexture(MEDIA .. "disc")
 	p.halo:SetPoint("CENTER")
 	p.edge = p:CreateTexture(nil, "BORDER")
-	p.edge:SetTexture(MEDIA .. "disc")
+	p.edge:SetTexture(MEDIA .. "mark_excl_edge")
 	p.edge:SetPoint("CENTER")
-	p.edge:SetVertexColor(0.04, 0.05, 0.07, 0.9)
+	p.edge:SetVertexColor(0, 0, 0, 0.9)
 	p.core = p:CreateTexture(nil, "ARTWORK")
-	p.core:SetTexture(MEDIA .. "disc")
+	p.core:SetTexture(MEDIA .. "mark_excl")
 	p.core:SetPoint("CENTER")
 	p.ring = p:CreateTexture(nil, "OVERLAY")
 	p.ring:SetTexture(MEDIA .. "ring")
@@ -830,15 +945,27 @@ local function worldPin(i)
 	badge.text:SetPoint("CENTER", 0, 0)
 	badge.text:SetJustifyH("CENTER")
 	p.badge = badge
+	-- a dungeon quest's small "!" / "?" at the bottom right of its gateway
+	p.corner = p:CreateTexture(nil, "OVERLAY", nil, 2)
+	p.corner:SetSize(11, 11)
+	p.corner:SetPoint("CENTER", p, "CENTER", 8, -7)
+	p.cornerEdge = p:CreateTexture(nil, "OVERLAY", nil, 1)
+	p.cornerEdge:SetSize(11, 11)
+	p.cornerEdge:SetPoint("CENTER", p.corner, "CENTER")
+	p.cornerEdge:SetVertexColor(0, 0, 0, 0.95)
+	p.corner:Hide(); p.cornerEdge:Hide()
 	p:SetScript("OnEnter", function(btn) btn.hover = true; world.Size(btn); pinTip(btn) end)
 	p:SetScript("OnLeave", function(btn) btn.hover = false; world.Size(btn); QL.Tip():Hide() end)
+	-- on the game's world map: a click opens the quest information window (the quests of a shared
+	-- pin, the first one picked); Shift-click points the arrow, which would take a route off its way
 	p:SetScript("OnClick", function(btn)
 		local id = btn.ids and btn.ids[1]
 		if not id then return end
-		if btn.status ~= "toolow" and QL.SetArrowTarget then
-			pcall(QL.SetArrowTarget, id)
+		if IsShiftKeyDown and IsShiftKeyDown() then
+			if btn.status ~= "toolow" and QL.SetArrowTarget then pcall(QL.SetArrowTarget, id) end
+			return
 		end
-		QL.Open(id, { keepMap = true })
+		if QL.ShowQuestPreview then pcall(QL.ShowQuestPreview, btn.ids, id) else QL.Open(id, { keepMap = true }) end
 	end)
 	world.pins[i] = p
 	return p
@@ -880,9 +1007,20 @@ local function placeWorldPins()
 	for i, g in ipairs(groups) do
 		local p = worldPin(i)
 		p.ids, p.status = g.ids, g.status
-		local c = pinColor(g.status)
-		p.core:SetVertexColor(c[1], c[2], c[3], g.status == "toolow" and 0.8 or 1)
+		local glyph, c, tex, edge, corner = QL.WorldMarkLook(g.status, g.ids[1])
+		p.core:SetTexture(tex)
+		p.edge:SetTexture(edge)
+		if corner then
+			p.corner:SetTexture(MEDIA .. "mark_" .. corner)
+			p.cornerEdge:SetTexture(MEDIA .. "mark_" .. corner .. "_edge")
+			p.corner:SetVertexColor(c[1], c[2], c[3], 1)
+		end
+		p.corner:SetShown(corner ~= nil)
+		p.cornerEdge:SetShown(corner ~= nil)
+		p.cornerGlyph = corner
+		p.core:SetVertexColor(c[1], c[2], c[3], 1)
 		p.halo:SetVertexColor(c[1], c[2], c[3], 0.3)
+		p.glyph = glyph
 		p.badge:SetShown(#g.ids > 1)
 		p.badge.text:SetText(#g.ids > 1 and tostring(#g.ids) or "")
 		-- scaled by 1 / zoom so it keeps its size; offsets are then in the pin's own units
@@ -898,18 +1036,240 @@ local function placeWorldPins()
 end
 
 -- Recompute the spots (map changes, quest-log changes, a new zone picked) and lay them out.
+-- What the marks mean: a small key in the world map's bottom-left corner while QuestLineage's marks
+-- are on it (setting worldMapLegend, on). No mouse: the map still drags and clicks under it. In the
+-- Blizzard theme it sits in the game's frame. Rows: ! to take, ? to hand in, what it asks (in
+-- progress), the dungeon gateway, and the grey ! only while "level too low" is shown.
+local LEGEND_ROWS = {
+	{ key = "available", status = "available", title = "To take", text = "A quest giver is waiting" },
+	{ key = "repeatable", status = "available", repeatable = true, title = "Repeatable", text = "Can be taken again and again" },
+	{ key = "ready", status = "ready", title = "Ready to hand in", text = "Done: take it back" },
+	{ key = "active", status = "active", kind = "slay", title = "In progress", text = "Swords, bag, hand, bubble: what to do there" },
+	{ key = "dungeon", dungeon = true, title = "Dungeon quest", text = "Inside a dungeon, or at its door" },
+	{ key = "patrol", patrol = true, title = "Patrol route", text = "Where a wandering quest NPC walks" },
+	{ key = "toolow", status = "toolow", title = "Not yet", text = "A few levels more" },
+	-- Waypoint.lua: always listed, also while another addon draws the quest icons (then it is the only row)
+	{ key = "way", way = true, title = "Way mark", text = "Ctrl/Alt + click: line and arrow" },
+}
+local LEGEND_W, LEGEND_ROW = 236, 34
+local function wayColor() return QL.WAY_COLOR or { 1, 0.4, 0.78 } end
+local function legendIcon(row)
+	if row.way then return MEDIA .. "disc", MEDIA .. "disc", wayColor(), false end
+	if row.patrol then return QL.Theme.WHITE, QL.Theme.WHITE, { 0.85, 0.12, 0.1 }, false end
+	if row.repeatable then return MEDIA .. "mark_excl", MEDIA .. "mark_excl_edge", { 0.32, 0.66, 1 }, false end
+	if row.dungeon then return MEDIA .. "nav_dungeons", MEDIA .. "nav_dungeons", { 1, 0.82, 0 }, true end
+	if row.kind then return MEDIA .. "obj_" .. row.kind, MEDIA .. "obj_" .. row.kind, { 0.35, 0.72, 1 }, true end
+	local _, c, tex, edge = QL.WorldMarkLook(row.status)
+	return tex, edge, c, false
+end
+
+-- how many quests of each kind the map shows (before marks merge)
+local function legendCounts()
+	local n = { available = 0, ready = 0, active = 0, toolow = 0, dungeon = 0 }
+	for _, sp in ipairs(world.spots or {}) do
+		for _, id in ipairs(sp.ids or {}) do
+			if n[sp.status] then n[sp.status] = n[sp.status] + 1 end
+			if QL.QuestDungeon and QL.QuestDungeon(id) then n.dungeon = n.dungeon + 1 end
+		end
+	end
+	return n
+end
+
+local refreshLegend -- below: the tab's scripts call it
+
+-- The tab in the corner (all that shows until asked): three small marks and "Map marks". Hovering
+-- opens the card above it, leaving closes it; a click keeps it open (setting worldMapLegendOpen),
+-- another click closes it. Only the tab takes the mouse, so the map stays free around it.
+local function ensureLegendTab(host)
+	if world.legendTab then return world.legendTab end
+	local T, C = QL.Theme, QL.Theme.HUD
+	local b = CreateFrame("Button", "QuestLineageWorldMapLegendTab", host)
+	b:SetHeight(26)
+	b:SetPoint("BOTTOMLEFT", host, "BOTTOMLEFT", 12, 12)
+	b:SetFrameLevel((world.overlay and world.overlay:GetFrameLevel() or 1) + 41)
+	b.fill = T.Fill(b, { T.PanelA(0.9) })
+	T.Border(b, C.line)
+	T.SkinPanel(b, "panel", { b.fill }, function() return 0.9 end)
+	b.marks = {}
+	for i, look in ipairs({ "available", "ready", "active" }) do
+		local e = b:CreateTexture(nil, "ARTWORK", nil, 1)
+		local m = b:CreateTexture(nil, "ARTWORK", nil, 2)
+		b.marks[i] = { edge = e, icon = m, status = look }
+		m:SetPoint("CENTER", b, "LEFT", 14 + (i - 1) * 14, 0)
+		e:SetPoint("CENTER", m, "CENTER")
+	end
+	b.text = T.Text(b, 11, C.text, nil, true)
+	b.text:SetPoint("LEFT", b, "LEFT", 54, 0)
+	b.pin = T.Text(b, 11, C.muted, nil, true)
+	b.pin:SetPoint("RIGHT", b, "RIGHT", -10, 0)
+	b:SetScript("OnEnter", function(self) self.hover = true; pcall(refreshLegend) end)
+	b:SetScript("OnLeave", function(self) self.hover = nil; pcall(refreshLegend) end)
+	b:SetScript("OnClick", function() QL.Set("worldMapLegendOpen", not QL.DB().worldMapLegendOpen) end)
+	b:Hide()
+	world.legendTab = b
+	return b
+end
+
+-- ours: QuestLineage's own marks are on the map; else (Questie draws them) the tab shows the way mark's dot alone
+local function paintLegendTab(b, ours)
+	for i, m in ipairs(b.marks) do
+		m.icon:SetShown(ours or i == 1); m.edge:SetShown(ours or i == 1)
+		local tex, edge, c, picture
+		if not ours then
+			tex, edge, c, picture = MEDIA .. "disc", MEDIA .. "disc", wayColor(), false
+		elseif m.status == "active" then
+			tex, edge, c, picture = MEDIA .. "obj_slay", MEDIA .. "obj_slay", { 0.35, 0.72, 1 }, true
+		else
+			local _, cc, t, e = QL.WorldMarkLook(m.status)
+			tex, edge, c, picture = t, e, cc, false
+		end
+		m.icon:SetTexture(tex); m.edge:SetTexture(edge)
+		local s = ours and 13 or 8
+		m.icon:SetSize(s, s); m.edge:SetSize(picture and 16 or (ours and 13 or 11), picture and 16 or (ours and 13 or 11))
+		m.icon:SetVertexColor(c[1], c[2], c[3], 1); m.edge:SetVertexColor(0, 0, 0, 0.95)
+	end
+	local left = ours and 54 or 28
+	b.text:ClearAllPoints(); b.text:SetPoint("LEFT", b, "LEFT", left, 0)
+	b.text:SetText(L("Map marks"))
+	b.pin:SetText(QL.DB().worldMapLegendOpen and "–" or "+")
+	b:SetWidth(left + (b.text:GetStringWidth() or 70) + 26)
+end
+
+local function ensureLegend()
+	if world.legend or not WorldMapFrame then return world.legend end
+	local T, C = QL.Theme, QL.Theme.HUD
+	local host = WorldMapFrame.ScrollContainer or WorldMapFrame
+	local tab = ensureLegendTab(host)
+	local f = CreateFrame("Frame", "QuestLineageWorldMapLegend", host)
+	f:SetPoint("BOTTOMLEFT", tab, "TOPLEFT", 0, 6)
+	f:SetFrameLevel((world.overlay and world.overlay:GetFrameLevel() or 1) + 40)
+	if f.EnableMouse then f:EnableMouse(false) end
+	f.fill = T.Fill(f, { T.PanelA(0.9) })
+	T.Border(f, C.line)
+	-- a soft wash of the accent behind the heading, a hairline under it
+	f.wash = f:CreateTexture(nil, "BACKGROUND", nil, 1)
+	f.wash:SetTexture(T.WHITE)
+	f.wash:SetPoint("TOPLEFT", 1, -1); f.wash:SetPoint("TOPRIGHT", -1, -1)
+	f.wash:SetHeight(30)
+	T.Gradient(f.wash, "VERTICAL", { C.accent[1], C.accent[2], C.accent[3], 0 }, { C.accent[1], C.accent[2], C.accent[3], 0.12 })
+	T.SkinPanel(f, "panel", { f.fill, f.wash }, function() return 0.9 end)
+	f.head = T.Text(f, 10, C.accent, nil, true)
+	f.head:SetPoint("TOPLEFT", 14, -11)
+	f.line = f:CreateTexture(nil, "ARTWORK")
+	f.line:SetTexture(T.WHITE)
+	f.line:SetPoint("TOPLEFT", 14, -27); f.line:SetPoint("TOPRIGHT", -14, -27)
+	f.line:SetHeight(1)
+	T.Gradient(f.line, "HORIZONTAL", { C.accent[1], C.accent[2], C.accent[3], 0.8 }, { C.accent2[1], C.accent2[2], C.accent2[3], 0 })
+	f.rows = {}
+	for i, row in ipairs(LEGEND_ROWS) do
+		local r = { def = row }
+		-- the mark on a dark round badge with a thin ring in its colour, as on the map
+		r.disc = f:CreateTexture(nil, "ARTWORK", nil, 0)
+		r.disc:SetTexture(MEDIA .. "disc")
+		r.disc:SetSize(26, 26)
+		r.disc:SetVertexColor(0.03, 0.03, 0.04, 0.85)
+		r.ring = f:CreateTexture(nil, "ARTWORK", nil, 1)
+		r.ring:SetTexture(MEDIA .. "ring")
+		r.ring:SetSize(28, 28)
+		r.ring:SetPoint("CENTER", r.disc, "CENTER")
+		r.edge = f:CreateTexture(nil, "ARTWORK", nil, 2)
+		r.edge:SetPoint("CENTER", r.disc, "CENTER")
+		r.icon = f:CreateTexture(nil, "ARTWORK", nil, 3)
+		r.icon:SetPoint("CENTER", r.disc, "CENTER")
+		r.title = T.Text(f, 12, C.text, nil, true)
+		r.title:SetJustifyH("LEFT")
+		r.sub = T.Text(f, 10, C.muted)
+		r.sub:SetJustifyH("LEFT")
+		r.count = T.Text(f, 13, C.text, nil, true)
+		r.count:SetJustifyH("RIGHT")
+		f.rows[i] = r
+	end
+	f:Hide()
+	world.legend = f
+	return f
+end
+
+function refreshLegend()
+	local f = world.legend
+	local ours = (world.shown or 0) > 0 or (QL.questIconsShown or 0) > 0
+	-- the key also stands without our marks (Questie draws them): then it only tells about the way mark
+	local on = QL.DB().worldMapLegend ~= false and (ours or (WorldMapFrame and WorldMapFrame.IsShown and WorldMapFrame:IsShown()))
+	if not on then
+		if f then f:Hide() end
+		if world.legendTab then world.legendTab:Hide() end
+		return
+	end
+	f = ensureLegend()
+	if not f then return end
+	local tab = world.legendTab
+	paintLegendTab(tab, ours)
+	tab:Show()
+	-- the card: while the tab is hovered, or kept open by a click
+	if not (tab.hover or QL.DB().worldMapLegendOpen) then f:Hide(); return end
+	local skinned = QL.Theme.Skinned and QL.Theme.Skinned()
+	f.line:SetShown(not skinned)
+	f.head:SetText(L("MAP MARKS"))
+	local hidden = QL.ZoneMapHidden()
+	-- the quest icons layer (QuestIcons.lua) when it is on, else this file's pins
+	local iconsOn = QL.DB().mapQuestIcons ~= false and QL.QuestIconCounts
+	local counts = iconsOn and QL.QuestIconCounts() or legendCounts()
+	counts.patrol = (QL.patrolsOnWorld or 0) > 0 and 1 or 0
+	local y = -36
+	for _, r in ipairs(f.rows) do
+		local row = r.def
+		local show = (row.way or ours) and not (row.status == "toolow" and hidden.toolow)
+		for _, part in ipairs({ r.disc, r.ring, r.edge, r.icon, r.title, r.sub, r.count }) do part:SetShown(show) end
+		if show then
+			local tex, edge, c, picture = legendIcon(row)
+			local size = row.status == "toolow" and 13 or 16
+			r.icon:SetTexture(tex); r.edge:SetTexture(edge)
+			r.icon:SetSize(size, size)
+			r.edge:SetSize(size + (picture and 4 or 0), size + (picture and 4 or 0))
+			if row.patrol then r.icon:SetSize(18, 3); r.edge:SetSize(20, 5) end -- a short red line
+			if row.way then r.icon:SetSize(8, 8); r.edge:SetSize(11, 11) end -- a pink dot
+			r.icon:SetVertexColor(c[1], c[2], c[3], 1)
+			r.edge:SetVertexColor(0, 0, 0, 0.95)
+			r.ring:SetVertexColor(c[1], c[2], c[3], 0.55)
+			r.disc:ClearAllPoints(); r.disc:SetPoint("CENTER", f, "TOPLEFT", 28, y - LEGEND_ROW / 2)
+			r.title:SetText(L(row.title))
+			r.title:ClearAllPoints(); r.title:SetPoint("TOPLEFT", f, "TOPLEFT", 50, y - 4)
+			r.sub:SetText(L(row.text))
+			r.sub:ClearAllPoints(); r.sub:SetPoint("TOPLEFT", r.title, "BOTTOMLEFT", 0, -2)
+			local n = counts[row.key] or 0
+			if row.way then n = 1 end -- a tip, not a count: always plain
+			r.count:SetText(row.way and ((QL.Waypoint and QL.Waypoint()) and L("on") or "") or (n > 0 and tostring(n) or "–"))
+			r.count:SetTextColor(c[1], c[2], c[3], 1)
+			r.count:ClearAllPoints(); r.count:SetPoint("RIGHT", f, "TOPRIGHT", -14, y - LEGEND_ROW / 2)
+			-- none of that kind on this map: the row stays, faint, so the key still reads
+			local a = n > 0 and 1 or 0.45
+			for _, part in ipairs({ r.disc, r.ring, r.edge, r.icon, r.title, r.sub, r.count }) do part:SetAlpha(a) end
+			y = y - LEGEND_ROW
+		end
+	end
+	f:SetSize(LEGEND_W, -y + 10)
+	f:Show()
+end
+QL.RefreshWorldMapLegend = refreshLegend
+QL.On("WAYPOINT_CHANGED", function() if world.legend and world.legend:IsShown() then pcall(refreshLegend) end end)
+
 function QL.RefreshWorldPins()
 	local o = world.overlay
 	if not o then return end
 	local mapID = WorldMapFrame and WorldMapFrame.GetMapID and WorldMapFrame:GetMapID()
 	local shown = WorldMapFrame and WorldMapFrame.IsShown and WorldMapFrame:IsShown()
-	if not shown or type(mapID) ~= "number" or not pickedZone() or not (QL.IndexReady and QL.IndexReady()) then
+	-- the quest icons layer (QuestIcons.lua) takes the world map while it is on: one pin per quest
+	-- would only repeat it
+	-- with Questie drawing the quest icons, none of ours at all (not even the zone picked here)
+	local yield = QL.LeaveMapsToQuestie() or (QL.DB().mapQuestIcons ~= false and QL.RefreshQuestIcons ~= nil)
+	if yield or not shown or type(mapID) ~= "number" or not (QL.WorldMapArea(mapID) or pickedZone()) or not (QL.IndexReady and QL.IndexReady()) then
 		world.spots = nil
 		hideWorldPins(1)
+		pcall(refreshLegend)
 		return
 	end
 	world.spots = QL.WorldPinSpots(mapID)
 	placeWorldPins()
+	pcall(refreshLegend)
 end
 
 local function ensureWorldOverlay()
@@ -947,7 +1307,7 @@ local function hookWorld()
 		if not ok then QL.Debug("world pins: " .. tostring(err)) end
 		pcall(QL.RefreshWorldPins)
 	end)
-	WorldMapFrame:HookScript("OnHide", function() hideWorldPins(1) end)
+	WorldMapFrame:HookScript("OnHide", function() hideWorldPins(1); pcall(refreshLegend) end)
 	if WorldMapFrame:IsShown() then pcall(ensureWorldOverlay); pcall(QL.RefreshWorldPins) end
 end
 
@@ -1085,7 +1445,7 @@ local function spotTip(dot)
 	tip:AddLine(dot.sourceName or "?", c[1], c[2], c[3])
 	if dot.what then tip:AddLine(dot.what, 0.8, 0.8, 0.8) end
 	tip:AddLine(("%.1f, %.1f"):format(dot.x * 100, dot.y * 100), 0.6, 0.6, 0.6)
-	tip:AddLine(L("Click: point the arrow here"), 0.24, 0.84, 0.78)
+	tip:AddLine(L("Click: quest information · Shift-click: point the arrow here"), 0.24, 0.84, 0.78)
 	tip:Show()
 end
 
@@ -1129,7 +1489,10 @@ function Map:MapButton(i)
 	local T = QL.Theme
 	b = T.Button(self.footFrame, 110, 22)
 	b:SetScript("OnClick", function(btn)
-		if self.view then
+		if self.dungeonView then
+			self.dungeonView.floor = btn.floor
+			if QL.RenderWindow then QL.RenderWindow(false) end
+		elseif self.view then
 			self.view.map = btn.map
 			if QL.RenderWindow then QL.RenderWindow(false) end
 		end
@@ -1151,6 +1514,252 @@ function Map:SpotMode(on)
 		for _, b in ipairs(self.mapButtons or {}) do b:Hide() end
 		if self.srcLegend then self.srcLegend:SetText("") end
 		self.view = nil
+		self.dungeonView = nil
+	end
+end
+
+-- A dungeon's map (the Dungeons tab): one floor at a time, a button per other floor under it.
+-- view = { area, floor } (floor nil: the player's floor when inside, else the first).
+-- back from a dungeon to a zone or a task's places: the route and its bar go, the foot is one row
+-- Zoom (dungeon maps) -------------------------------------------------------------------------------
+-- The dungeon view keeps zoom (1-6) and pan (pixels of the zoomed canvas past the box's top left) on its
+-- view table. The mouse wheel zooms at the cursor, a drag moves the map (right button always, left when
+-- not editing), +/-/reset buttons sit in the box's top right, and "follow" (on by default) keeps your
+-- dot in the middle while zoomed, until you drag (then for 6 s it leaves the map where you put it).
+local ZOOM_MAX, FOLLOW_PAUSE = 6, 6
+
+function Map:ApplyZoom()
+	local v = self.dungeonView
+	local z = v and (v.zoom or 1) or 1
+	local w, h = self.w or 0, self.h or 0
+	local cw, ch = w * z, h * z
+	local px, py = v and (v.panX or 0) or 0, v and (v.panY or 0) or 0
+	px = math.max(0, math.min(math.max(0, cw - w), px))
+	py = math.max(0, math.min(math.max(0, ch - h), py))
+	if v then v.panX, v.panY = px, py end
+	self.cw, self.ch, self.zoom = cw, ch, z
+	self.canvas:SetSize(math.max(1, cw), math.max(1, ch))
+	self.canvas:ClearAllPoints()
+	self.canvas:SetPoint("TOPLEFT", self.box, "TOPLEFT", -px, py)
+end
+
+-- zoom to z, keeping the map spot at box pixel (bx, by) where it is (default: the middle)
+function Map:SetZoom(z, bx, by)
+	local v = self.dungeonView
+	if not (v and self.w and self.w > 0) then return end
+	z = math.max(1, math.min(ZOOM_MAX, z))
+	bx, by = bx or self.w / 2, by or self.h / 2
+	local u = ((v.panX or 0) + bx) / (self.cw or self.w)
+	local t = ((v.panY or 0) + by) / (self.ch or self.h)
+	v.zoom = z
+	v.panX, v.panY = u * self.w * z - bx, t * self.h * z - by
+	self:ApplyZoom()
+	if self.uiMap then self:DrawArt(self.uiMap, self.cw, self.ch) end
+	if QL.DrawDungeonRoute then QL.DrawDungeonRoute(self, v) end
+	self.meCur = nil
+	self:PlacePlayer()
+	self:RefreshZoomBar()
+end
+
+-- the cursor on the box, in box pixels from its top left (nil off the box)
+function Map:CursorInBox()
+	if not (GetCursorPosition and self.box) then return nil end
+	local cx, cy = GetCursorPosition()
+	local s = self.box:GetEffectiveScale() or 1
+	local left, top = self.box:GetLeft(), self.box:GetTop()
+	if not (cx and left and top) then return nil end
+	return cx / s - left, top - cy / s
+end
+
+-- every frame while a dungeon is shown: drag the map, or follow the player while zoomed
+function Map:ZoomStep()
+	local v = self.dungeonView
+	local d = self.drag
+	if d then
+		local bx, by = self:CursorInBox()
+		if bx then
+			local dx, dy = bx - d.bx, by - d.by
+			if not d.moved and math.abs(dx) + math.abs(dy) > 4 then d.moved = true end
+			if d.moved then
+				v.panX, v.panY = d.px - dx, d.py - dy
+				v.draggedAt = GetTime and GetTime() or 0
+				self:ApplyZoom()
+			end
+		end
+		return
+	end
+	local cur = self.meCur
+	if v.follow ~= false and (v.zoom or 1) > 1 and cur and self.me:IsShown() then
+		local now = GetTime and GetTime() or 0
+		if not v.draggedAt or now - v.draggedAt > FOLLOW_PAUSE then
+			v.panX, v.panY = cur[1] * self.cw - self.w / 2, cur[2] * self.ch - self.h / 2
+			self:ApplyZoom()
+		end
+	end
+end
+
+-- the wheel, the drag and the click (passed to self.onMapClick when it was not a drag)
+function Map:EnableZoom()
+	if self.zoomHooked then return end
+	self.zoomHooked = true
+	local box = self.box
+	box:EnableMouse(true)
+	if box.EnableMouseWheel then box:EnableMouseWheel(true) end
+	box:SetScript("OnMouseWheel", function(_, delta)
+		if not self.dungeonView then return end
+		local bx, by = self:CursorInBox()
+		self:SetZoom((self.dungeonView.zoom or 1) * (delta > 0 and 1.25 or 0.8), bx, by)
+	end)
+	box:SetScript("OnMouseDown", function(_, button)
+		local v = self.dungeonView
+		if not v then return end
+		if button == "RightButton" or (button == "LeftButton" and not v.edit) then
+			local bx, by = self:CursorInBox()
+			if bx then self.drag = { button = button, bx = bx, by = by, px = v.panX or 0, py = v.panY or 0 } end
+		end
+	end)
+	box:SetScript("OnMouseUp", function(_, button)
+		local d = self.drag
+		self.drag = nil
+		if d and d.moved then return end
+		if self.onMapClick then self.onMapClick(button) end
+	end)
+end
+
+-- +, -, the whole floor and follow, over the box's top right (dungeon maps only)
+function Map:RefreshZoomBar()
+	local T = QL.Theme
+	local v = self.dungeonView
+	if not self.zoomBar then
+		local bar = CreateFrame("Frame", nil, self.box)
+		bar:SetSize(4 * 30, 24)
+		bar:SetPoint("TOPRIGHT", self.box, "TOPRIGHT", -6, -6)
+		bar:SetFrameLevel(self.box:GetFrameLevel() + 60)
+		local function button(i, w, label, tip, fn)
+			local b = T.Button(bar, w, 22)
+			b.label:SetText(label)
+			b.tipKey = tip
+			b:SetScript("OnClick", fn)
+			local enter, leave = b:GetScript("OnEnter"), b:GetScript("OnLeave")
+			b:SetScript("OnEnter", function(btn)
+				if enter then enter(btn) end
+				local tt = QL.Tip()
+				tt:SetOwner(btn, "ANCHOR_BOTTOM")
+				tt:AddLine(L(btn.tipKey), 1, 1, 1)
+				tt:AddLine(L("Mouse wheel: zoom at the cursor. Drag: move the map (the right button always)."), 0.7, 0.7, 0.7, true)
+				tt:Show()
+			end)
+			b:SetScript("OnLeave", function(btn) if leave then leave(btn) end; QL.Tip():Hide() end)
+			return b
+		end
+		bar.zin = button(1, 26, "+", "Zoom in", function() self:SetZoom((self.dungeonView and self.dungeonView.zoom or 1) * 1.5) end)
+		bar.zout = button(2, 26, "-", "Zoom out", function() self:SetZoom((self.dungeonView and self.dungeonView.zoom or 1) / 1.5) end)
+		bar.reset = button(3, 34, "1:1", "The whole floor", function() self:SetZoom(1) end)
+		bar.follow = button(4, 54, "", "Follow me", function()
+			local vv = self.dungeonView
+			if not vv then return end
+			vv.follow = vv.follow == false
+			vv.draggedAt = nil
+			self:RefreshZoomBar()
+		end)
+		bar.follow:SetPoint("TOPRIGHT", bar, "TOPRIGHT", 0, 0)
+		bar.reset:SetPoint("RIGHT", bar.follow, "LEFT", -4, 0)
+		bar.zout:SetPoint("RIGHT", bar.reset, "LEFT", -4, 0)
+		bar.zin:SetPoint("RIGHT", bar.zout, "LEFT", -4, 0)
+		self.zoomBar = bar
+	end
+	local bar = self.zoomBar
+	bar:SetShown(v ~= nil)
+	if not v then return end
+	bar.follow.label:SetText(L("Follow"))
+	bar.follow:SetActive(v.follow ~= false)
+	bar.zout:SetAlpha((v.zoom or 1) > 1 and 1 or 0.4)
+	bar.reset:SetAlpha((v.zoom or 1) > 1 and 1 or 0.4)
+	bar.zin:SetAlpha((v.zoom or 1) < ZOOM_MAX and 1 or 0.4)
+end
+
+function Map:LeaveDungeon()
+	if self.droute and QL.HideDungeonRoute then QL.HideDungeonRoute(self) end
+	if self.routeBar then self.routeBar:Hide() end
+	if self.zoomBar then self.zoomBar:Hide() end
+	self.drag, self.meCur, self.meGoal = nil, nil, nil
+	if self.playBtn then self.playBtn:Hide() end
+	self.footH = nil
+	self.footFrame:SetHeight(34)
+end
+
+function Map:ShowDungeon(view, animate)
+	local T, C = QL.Theme, QL.Theme.C
+	self.frame:Show()
+	-- two rows under the map (not in a compact map): your route's bar, then the floors
+	if not self.compact then
+		self.footH = 66
+		self.footFrame:SetHeight(66)
+	end
+	self:SpotMode(true)
+	self.view = nil
+	self.dungeonView = view
+	for _, d in ipairs(self.spots or {}) do d:Hide() end
+	if self.srcLegend then self.srcLegend:SetText("") end
+	local floors = QL.DungeonFloors and QL.DungeonFloors(view.area) or {}
+	if not view.floor then
+		view.floor = QL.DungeonFloorOf and QL.DungeonFloorOf(view.area, (QL.PlayerPosition())) or 1
+	end
+	view.floor = math.max(1, math.min(view.floor, math.max(1, #floors)))
+	local floor = floors[view.floor]
+	local info = QL.DungeonInfo and QL.DungeonInfo(view.area)
+	self.kicker:SetText(L("Dungeon map"))
+	self.title:SetText(info and info.name or ("#" .. tostring(view.area)))
+	if #floors == 0 then
+		self.sub:SetText(L("No map of this dungeon on this client."))
+	else
+		self.sub:SetText(L("Floor %d of %d"):format(view.floor, #floors) .. (floor and floor.name and ("  ·  " .. floor.name) or ""))
+	end
+	self:Fit(floor and floor.map or nil)
+	if floor and not floor.art then self.noArt:SetText(L("No map picture for this floor on this client")) end
+	-- the other floors
+	local bi, prev = 0, nil
+	if #floors > 1 then
+		for n = 1, #floors do
+			bi = bi + 1
+			local b = self:MapButton(bi)
+			b.floor = n
+			b:SetLabel(L("Floor %d"):format(n))
+			b:SetWidth(70)
+			b:SetActive(n == view.floor)
+			b:ClearAllPoints()
+			if prev then b:SetPoint("LEFT", prev, "RIGHT", 6, 0) else b:SetPoint("BOTTOMLEFT", self.footFrame, "BOTTOMLEFT", 12, 6) end
+			b:Show()
+			prev = b
+		end
+	end
+	for i = bi + 1, #(self.mapButtons or {}) do self.mapButtons[i]:Hide() end
+	self.foot:SetText("")
+	-- your route on it, its bar, and the map window for playing
+	if QL.DrawDungeonRoute then QL.DrawDungeonRoute(self, view) end
+	if not self.compact and QL.RefreshDungeonRouteBar then
+		QL.RefreshDungeonRouteBar(self)
+		if not self.playBtn then
+			self.playBtn = T.Button(self.footFrame, 150, 24)
+			self.playBtn:SetPoint("BOTTOMRIGHT", self.footFrame, "BOTTOMRIGHT", -12, 6)
+			self.playBtn:SetScript("OnClick", function()
+				if self.dungeonView and QL.ShowDungeonMapWindow then QL.ShowDungeonMapWindow(self.dungeonView.area) end
+			end)
+			if QL.NewDot then QL.NewDot(self.playBtn, "dungeonPlay") end
+		end
+		self.playBtn:SetLabel(L("Open while playing"))
+		self.playBtn:Show()
+	end
+	-- zoom: the wheel, dragging, the buttons in the corner
+	self:EnableZoom()
+	self:RefreshZoomBar()
+	self:PlacePlayer()
+	if animate then
+		self.clockReset()
+		self.box:SetAlpha(0)
+		self.animating = true
+	else
+		self.box:SetAlpha(1)
 	end
 end
 
@@ -1159,6 +1768,8 @@ function Map:ShowSpots(view, ctx, animate)
 	local f = self.frame
 	f:Show()
 	self:SpotMode(true)
+	self:LeaveDungeon()
+	self.dungeonView = nil
 	self.view = view
 	view.data = view.data or QL.TaskSources(view.kind, view.id)
 	local data = view.data
@@ -1234,6 +1845,7 @@ function Map:ShowSpots(view, ctx, animate)
 			bi = bi + 1
 			local b = self:MapButton(bi)
 			b.map = m.map
+			b:SetActive(false)
 			b:SetLabel(((QL.MapName and QL.MapName(m.map)) or ("#" .. m.map)) .. " (" .. m.count .. ")")
 			b:SetWidth(math.max(70, (b.label and b.label.GetStringWidth and b.label:GetStringWidth() or 90) + 20))
 			b:ClearAllPoints()

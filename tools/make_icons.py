@@ -6,8 +6,11 @@ Needs Pillow. White on transparent, 64x64; the game tints them (muted, or the ac
   nav_class.tga    a shield
   nav_zones.tga    a map pin over a folded map
   nav_search.tga   a magnifying glass
+  nav_dungeons.tga a stone gateway with a portcullis
   corpse.tga       a tombstone (the corpse marker on the maps)
   speaker.tga      a speaker with sound waves (the quest card's voice button)
+  obj_*.tga        what an objective asks: slay (swords), loot (bag), use (hand), talk (bubble)
+  mark_*.tga       the world map's quest marks: "!" and "?" (white, tinted) and their outlines (*_edge)
   area_*.tga       the map's objective areas: soft fill, thin ring, dotted ring
   lock.tga         a closed padlock (the current quest window pinned in place)
   lock_open.tga    an open padlock (the window can be dragged)
@@ -81,6 +84,21 @@ def search():
     d.line((s(36), s(36), s(55), s(55)), fill=W, width=s(8))
     d.ellipse((s(51), s(51), s(59), s(59)), fill=W)
     save(img, "nav_search.tga")
+
+
+def dungeons():
+    img, d = canvas()
+    # a stone arch: the outer gateway, its dark opening, and the portcullis bars inside
+    d.rectangle((s(8), s(26), s(56), s(58)), fill=W)
+    d.ellipse((s(8), s(4), s(56), s(48)), fill=W)
+    clear = (255, 255, 255, 0)
+    d.rectangle((s(18), s(28), s(46), s(58)), fill=clear)
+    d.ellipse((s(18), s(14), s(46), s(42)), fill=clear)
+    for x in (25, 32, 39):
+        d.rectangle((s(x - 1.5), s(18 if x == 32 else 20), s(x + 1.5), s(52)), fill=(255, 255, 255, 190))
+    d.rectangle((s(18), s(34), s(46), s(37)), fill=(255, 255, 255, 190))
+    d.rectangle((s(4), s(56), s(60), s(61)), fill=W)
+    save(img, "nav_dungeons.tga")
 
 
 def disc():
@@ -231,6 +249,68 @@ def quest_mark():
     d.rounded_rectangle((s(27), s(12), s(37), s(40)), radius=s(4), fill=clear)
     d.ellipse((s(27), s(44), s(37), s(54)), fill=clear)
     save(img, "quest_mark.tga")
+
+
+def objective_icons():
+    """What an objective asks for (map areas and nameplates; white, tinted in game):
+    obj_slay crossed swords, obj_loot a bag, obj_use a hand, obj_talk a speech bubble."""
+    clear = (0, 0, 0, 0)
+    # crossed swords: a wide blade with a point, a guard across it, grip and pommel
+    img, d = canvas()
+    for flip in (False, True):
+        def P(x, y):
+            return (64 - x if flip else x, y)
+        def L(a, b, w):
+            d.line([tuple(s(v) for v in P(*a)), tuple(s(v) for v in P(*b))], fill=W, width=s(w))
+        poly(d, [P(4, 4), P(16, 7), P(43, 34), P(34, 43), P(7, 16)])  # blade with its point
+        L((31, 49), (49, 31), 7)  # guard
+        L((44, 44), (54, 54), 7)  # grip
+        x, y = P(57, 57)
+        d.ellipse((s(x - 5.5), s(y - 5.5), s(x + 5.5), s(y + 5.5)), fill=W)  # pommel
+    save(img, "obj_slay.tga")
+    # a round bag, its neck tied with a cord, the top flaring out
+    img, d = canvas()
+    d.ellipse((s(8), s(24), s(56), s(62)), fill=W)
+    poly(d, [(22, 28), (42, 28), (38, 18), (26, 18)])
+    poly(d, [(16, 6), (48, 6), (40, 16), (24, 16)])
+    d.rectangle((s(18), s(16), s(46), s(20)), fill=clear)  # the cord
+    save(img, "obj_loot.tga")
+    # an open hand (use, interact)
+    img, d = canvas()
+    d.rounded_rectangle((s(14), s(30), s(50), s(62)), radius=s(10), fill=W)  # palm
+    for x, top in ((15, 14), (24, 6), (33, 4), (42, 9)):
+        d.rounded_rectangle((s(x), s(top), s(x + 7), s(38)), radius=s(3.5), fill=W)  # fingers
+    d.line((s(14), s(44), s(4), s(30)), fill=W, width=s(8))  # thumb
+    d.ellipse((s(0), s(25), s(9), s(34)), fill=W)
+    save(img, "obj_use.tga")
+    # a speech bubble with three dots
+    img, d = canvas()
+    d.rounded_rectangle((s(4), s(8), s(60), s(46)), radius=s(14), fill=W)
+    poly(d, [(14, 42), (28, 44), (10, 58)])
+    for x in (18, 32, 46):
+        d.ellipse((s(x - 4), s(23), s(x + 4), s(31)), fill=clear)
+    save(img, "obj_talk.tga")
+
+
+def quest_marks():
+    """The world map's quest marks, as the game draws its own: "!" (a quest to take) and "?" (to
+    hand in, or in progress), in Inter SemiBold (SIL OFL, shipped). mark_<k>.tga is the white glyph
+    (tinted in game: yellow, grey), mark_<k>_edge.tga the same glyph with a thick stroke, drawn dark
+    under it as the outline."""
+    from PIL import ImageFont
+    font_path = os.path.join(OUT, "Fonts", "Inter-SemiBold.ttf")
+    big = SIZE * SS
+    for key, ch in (("excl", "!"), ("query", "?")):
+        for edge in (False, True):
+            img = Image.new("RGBA", (big, big), (255, 255, 255, 0))
+            d = ImageDraw.Draw(img)
+            font = ImageFont.truetype(font_path, int(big * 0.78))
+            stroke = int(big * 0.07) if edge else 0
+            box = d.textbbox((0, 0), ch, font=font, stroke_width=stroke)
+            w, h = box[2] - box[0], box[3] - box[1]
+            d.text(((big - w) / 2 - box[0], (big - h) / 2 - box[1]), ch, font=font, fill=W,
+                   stroke_width=stroke, stroke_fill=W)
+            save(img, "mark_%s%s.tga" % (key, "_edge" if edge else ""))
 
 
 def corpse():
@@ -449,6 +529,8 @@ if __name__ == "__main__":
     logo()
     ozgurx()
     quest_mark()
+    objective_icons()
+    quest_marks()
     corpse()
     area_textures()
     speaker()
@@ -459,6 +541,7 @@ if __name__ == "__main__":
     shield()
     zones()
     search()
+    dungeons()
     disc()
     ring()
     for name, draw in SERVICES.items():

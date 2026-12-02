@@ -108,9 +108,9 @@ function QL.ItemFacts(item)
 		local id = tonumber(item:match("item:(%d+)"))
 		local getInfo = rawget(_G, "GetItemInfo")
 		if type(getInfo) ~= "function" then return id and QL.ItemFacts(id) or nil end
-		local ok, name, _, q, ilvl, req, _, _, _, loc, icon, _, cls, sub = pcall(getInfo, item)
+		local ok, name, _, q, ilvl, req, _, subName, _, loc, icon, _, cls, sub = pcall(getInfo, item)
 		if not ok or type(name) ~= "string" then return id and QL.ItemFacts(id) or nil end
-		return { name = name, quality = tonumber(q), ilvl = num(ilvl), req = tonumber(req), icon = icon,
+		return { name = name, quality = tonumber(q), ilvl = num(ilvl), req = tonumber(req), icon = icon, subName = subName,
 			loc = (type(loc) == "string" and loc ~= "") and loc or nil, cls = tonumber(cls), sub = tonumber(sub), client = true }
 	end
 	if type(item) ~= "number" then return nil end
@@ -118,9 +118,10 @@ function QL.ItemFacts(item)
 	local f = {}
 	local getInfo = rawget(_G, "GetItemInfo")
 	if type(getInfo) == "function" then
-		local ok, name, _, q, ilvl, req, _, _, _, loc, icon, _, cls, sub = pcall(getInfo, item)
+		local ok, name, _, q, ilvl, req, _, subName, _, loc, icon, _, cls, sub = pcall(getInfo, item)
 		if ok and type(name) == "string" then
 			f.name, f.quality, f.ilvl, f.req, f.icon = name, tonumber(q), num(ilvl), tonumber(req), icon
+			f.subName = type(subName) == "string" and subName ~= "" and subName or nil
 			f.loc = (type(loc) == "string" and loc ~= "") and loc or nil
 			f.cls, f.sub = tonumber(cls), tonumber(sub)
 			f.client = true
@@ -149,6 +150,31 @@ function QL.ItemFacts(item)
 	if not f.name and not f.ilvl then return nil end
 	return f
 end
+
+-- An item's stats (GetItemStats' table, ITEM_MOD_*_SHORT keys), read once per item id: they never change,
+-- and the client makes a new table on every call (the Loot tab asks for every item of every dungeon).
+-- An item the client has not cached yet gives nothing and is asked again next time.
+local statsCache = {}
+function QL.ItemStats(item)
+	if type(item) ~= "number" then return nil end
+	local st = statsCache[item]
+	if st ~= nil then return st end
+	local getStats = rawget(_G, "GetItemStats")
+	if type(getStats) ~= "function" then return nil end
+	local ok, res = pcall(getStats, ("item:%d"):format(item))
+	if ok and type(res) == "table" then statsCache[item] = res; return res end
+	return nil
+end
+
+-- Gear: an item you can wear in a slot (a weapon or armour, rings, necks, trinkets, cloaks), not bags,
+-- ammo, shirts or tabards. Unknown items (not cached yet) are not gear until the client knows them.
+local NOT_GEAR = { INVTYPE_BAG = true, INVTYPE_QUIVER = true, INVTYPE_AMMO = true, INVTYPE_NON_EQUIP = true,
+	INVTYPE_BODY = true, INVTYPE_TABARD = true }
+function QL.IsGearFacts(f)
+	if type(f) ~= "table" or not f.loc or NOT_GEAR[f.loc] then return false end
+	return f.cls == nil or f.cls == 2 or f.cls == 4
+end
+function QL.IsGearItem(item) return QL.IsGearFacts(QL.ItemFacts(item)) end
 
 -- Pure rules ------------------------------------------------------------------------------------------
 
@@ -308,13 +334,7 @@ function QL.QuestGearUpgrades(id, ctx)
 	local items = {}
 	for _, item in ipairs(QL.RewardItems and QL.RewardItems(id) or {}) do
 		-- the reward's main stats, for the class check (the client knows them once the item is cached)
-		local stats
-		local getStats = rawget(_G, "GetItemStats")
-		if type(getStats) == "function" then
-			local ok, st = pcall(getStats, ("item:%d"):format(item))
-			if ok and type(st) == "table" then stats = st end
-		end
-		items[#items + 1] = { item = item, facts = QL.ItemFacts(item), stats = stats }
+		items[#items + 1] = { item = item, facts = QL.ItemFacts(item), stats = QL.ItemStats(item) }
 	end
 	local out = #items > 0 and QL.GearUpgradesFor(items, QL.EquippedGear(), classFile(), level) or {}
 	upgradeCache[key] = out
@@ -396,18 +416,91 @@ local function ageColor(C, age)
 	return C[key] or C.dim
 end
 
+-- Look (setting gearStyle): "blizzard" (default: a gold-edged dialog like the game's own windows,
+-- gold headings) or "theme" (QuestLineage's dark theme). Texts stay in QuestLineage's font either way
+-- (the game's fonts lack Turkish letters on this client).
+function QL.GearBlizzard() return QL.DB().gearStyle ~= "theme" end
+
+local GOLD = { 1, 0.82, 0, 1 }
+local function palette()
+	local C = QL.Theme.C
+	if QL.GearBlizzard() then
+		return { blizzard = true, kicker = GOLD, title = { 1, 1, 1, 1 }, sub = { 0.78, 0.78, 0.78, 1 },
+			head = GOLD, line = { 0.6, 0.48, 0.18, 0.7 }, tileBg = { 0, 0, 0, 0.45 }, tileEdge = { 0.6, 0.48, 0.18, 0.8 },
+			hover = { 1, 0.82, 0, 0.10 }, row = { 0, 0, 0, 0 }, track = { 0, 0, 0, 0.55 }, value = { 1, 1, 1, 1 } }
+	end
+	return { kicker = C.muted, title = C.text, sub = C.dim, head = C.accent, line = C.lineSoft, tileBg = C.card,
+		tileEdge = C.lineSoft, hover = C.rowHover, row = C.row, track = C.track, value = C.text }
+end
+
+local function textColor(fs, c) if fs and c then fs:SetTextColor(c[1], c[2], c[3], 1) end end
+
+-- which group a slot is in (the filter over the list): weapon | jewel | armor
+local SLOT_GROUP = { [16] = "weapon", [17] = "weapon", [18] = "weapon", [2] = "jewel", [11] = "jewel", [12] = "jewel", [13] = "jewel", [14] = "jewel" }
+function QL.GearSlotGroup(slot) return SLOT_GROUP[slot] or "armor" end
+QL.GEAR_FILTERS = { { "all", "All" }, { "weapon", "Weapons" }, { "armor", "Armour" }, { "jewel", "Jewellery" } }
+function QL.GearFilter()
+	local f = QL.DB().gearFilter
+	for _, e in ipairs(QL.GEAR_FILTERS) do if e[1] == f then return f end end
+	return "all"
+end
+function QL.GearSlotShown(slot, filter)
+	filter = filter or QL.GearFilter()
+	return filter == "all" or slot == nil or QL.GearSlotGroup(slot) == filter
+end
+
+-- Pure: the average item level of what you wear and the average level it was made for. A two-hander
+-- counts for the empty off hand too, as the game counts it; empty slots are left out.
+--   -> avg item level, avg made-for level (or nil), items counted | nil when nothing is worn
+function QL.GearAverage(gear)
+	local sum, n, made, mn = 0, 0, 0, 0
+	local function add(f)
+		if f and f.ilvl then sum = sum + f.ilvl; n = n + 1 end
+		local m = f and QL.GearMadeFor(f)
+		if m then made = made + m; mn = mn + 1 end
+	end
+	for _, s in ipairs(QL.GEAR_SLOTS) do add(gear[s[1]]) end
+	local main = gear[16]
+	if main and main.loc == "INVTYPE_2HWEAPON" and not gear[17] then add(main) end
+	if n == 0 then return nil end
+	return sum / n, mn > 0 and made / mn or nil, n
+end
+
+-- The window's tabs (setting gearTab): upgrades from quests (the default: what the player opens it
+-- for), the last auction house scan, and what is worn. Each tab is a tile with its count.
+QL.GEAR_TABS = { { "upgrades", "Upgrades from quests" }, { "auction", "Auction house" }, { "equipped", "Equipped" } }
+function QL.GearTab()
+	local t = QL.DB().gearTab
+	for _, e in ipairs(QL.GEAR_TABS) do if e[1] == t then return t end end
+	return "upgrades"
+end
+
 local function tile(parent)
 	local T, C = QL.Theme, QL.Theme.C
-	local t = CreateFrame("Frame", nil, parent)
+	local t = CreateFrame("Button", nil, parent)
 	t:SetHeight(48)
-	T.Fill(t, C.card)
+	t.bgTex = T.Fill(t, C.card)
 	T.Border(t, C.lineSoft)
-	t.value = T.Text(t, 15, C.text, nil, true)
-	t.value:SetPoint("TOPLEFT", 10, -8)
+	t.value = T.Text(t, 16, C.text, nil, true)
+	t.value:SetPoint("TOPLEFT", 12, -8)
 	t.value:SetPoint("TOPRIGHT", -8, -8)
-	t.caption = T.Text(t, 10, C.dim)
-	t.caption:SetPoint("BOTTOMLEFT", 10, 8)
+	t.caption = T.Text(t, 10, C.dim, nil, true)
+	t.caption:SetPoint("BOTTOMLEFT", 12, 8)
 	t.caption:SetPoint("BOTTOMRIGHT", -8, 8)
+	-- the active tab: a bar along its bottom edge
+	t.under = t:CreateTexture(nil, "OVERLAY", nil, 7)
+	t.under:SetTexture(T.WHITE)
+	t.under:SetPoint("BOTTOMLEFT", 1, 1); t.under:SetPoint("BOTTOMRIGHT", -1, 1)
+	t.under:SetHeight(3)
+	t.under:Hide()
+	t:SetScript("OnClick", function(self)
+		if not self.key then return end
+		QL.Set("gearTab", self.key)
+		if win and win.scroll and win.scroll.SetVerticalScroll then pcall(win.scroll.SetVerticalScroll, win.scroll, 0) end
+		pcall(QL.RefreshGearWindow)
+	end)
+	t:SetScript("OnEnter", function(self) self.hover = true; if self.paintTab then self:paintTab() end end)
+	t:SetScript("OnLeave", function(self) self.hover = nil; if self.paintTab then self:paintTab() end end)
 	return t
 end
 
@@ -441,19 +534,28 @@ local function newRow(parent)
 	r.badge.bg = T.Fill(r.badge, C.track)
 	r.badge.text = T.Text(r.badge, 10, C.muted, nil, true)
 	r.badge.text:SetPoint("CENTER")
+	if r.RegisterForClicks then r:RegisterForClicks("LeftButtonUp", "RightButtonUp") end
 	r:SetScript("OnEnter", function(self)
-		T.Color(self.bg, C.rowHover)
+		T.Color(self.bg, (win and win.palette or {}).hover or C.rowHover)
 		if self.itemId then
 			-- item tiles are drawn by the game (the one GameTooltip exception)
 			local gt = rawget(_G, "GameTooltip")
 			if gt and gt.SetOwner and gt.SetItemByID then
 				gt:SetOwner(self, "ANCHOR_RIGHT")
 				pcall(gt.SetItemByID, gt, self.itemId)
-				if self.questId then
+				local u = self.upgrade
+				if u then
 					gt:AddLine(" ")
-					gt:AddLine(L("Click: open the quest and point the arrow"), 0.24, 0.84, 0.78)
+					gt:AddLine(QL.UpgradeText(u), 0.3, 0.85, 0.45)
+					if u.from and u.from.name then gt:AddLine(L("Replaces: %s"):format(u.from.name), 0.75, 0.75, 0.75) end
+				end
+				if self.questId then
+					gt:AddLine(L("Click: point the arrow · Right-click: open the quest"), 0.24, 0.84, 0.78)
 				end
 				gt:Show()
+				-- the game's side-by-side comparison with what you wear in that slot
+				local cmp = rawget(_G, "GameTooltip_ShowCompareItem")
+				if u and type(cmp) == "function" then pcall(cmp, gt) end
 			end
 		elseif self.tip then
 			local tip = QL.Tip()
@@ -463,15 +565,23 @@ local function newRow(parent)
 		end
 	end)
 	r:SetScript("OnLeave", function(self)
-		T.Color(self.bg, C.row)
+		T.Color(self.bg, (win and win.palette or {}).row or C.row)
 		local gt = rawget(_G, "GameTooltip")
 		if gt and gt.Hide then gt:Hide() end
+		for _, n in ipairs({ "ShoppingTooltip1", "ShoppingTooltip2" }) do
+			local st = rawget(_G, n)
+			if st and st.Hide then st:Hide() end
+		end
 		QL.Tip():Hide()
 	end)
-	r:SetScript("OnClick", function(self)
+	-- a quest's reward: click points the arrow at the quest, right-click opens it in QuestLineage
+	r:SetScript("OnClick", function(self, button)
 		if not self.questId then return end
-		if QL.SetArrowTarget then QL.SetArrowTarget(self.questId) end
-		if QL.Open then QL.Open(self.questId) end
+		if button == "RightButton" then
+			if QL.Open then QL.Open(self.questId) end
+		elseif QL.SetArrowTarget then
+			QL.SetArrowTarget(self.questId)
+		end
 	end)
 	return r
 end
@@ -494,7 +604,9 @@ end
 local function buildWindow()
 	local T = QL.Theme
 	local C = T.C
-	local f = CreateFrame("Frame", "QuestLineageGear", UIParent)
+	-- BackdropTemplate where the client has it: the Blizzard look draws its gold-edged dialog with it
+	local template = rawget(_G, "BackdropTemplateMixin") and "BackdropTemplate" or nil
+	local f = CreateFrame("Frame", "QuestLineageGear", UIParent, template)
 	f:SetSize(W, H)
 	f:SetPoint("CENTER", 0, 30)
 	f:SetFrameStrata("DIALOG")
@@ -504,8 +616,8 @@ local function buildWindow()
 	if f.SetClampedToScreen then f:SetClampedToScreen(true) end
 	f:RegisterForDrag("LeftButton")
 	f:SetScript("OnDragStart", function(self) self:StartMoving() end)
-	f:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
-	T.Fill(f, C.bg)
+	f:SetScript("OnDragStop", function(self) self:StopMovingOrSizing(); self.docked = nil end)
+	f.fill = T.Fill(f, C.bg)
 	T.Border(f, C.line)
 	f.wash = f:CreateTexture(nil, "BACKGROUND", nil, 1)
 	f.wash:SetTexture(T.WHITE)
@@ -526,16 +638,65 @@ local function buildWindow()
 	f.sub:SetPoint("TOPRIGHT", f, "TOPRIGHT", -40, -62)
 	f.close = T.CloseButton(f)
 	f.close:SetPoint("TOPRIGHT", -6, -8)
+	-- the game's own close button for the Blizzard look (guarded: the template may be missing)
+	local okC, bz = pcall(CreateFrame, "Button", nil, f, "UIPanelCloseButton")
+	if okC and bz then
+		f.bzClose = bz
+		bz:SetPoint("TOPRIGHT", -4, -4)
+		bz:SetScript("OnClick", function() f:Hide() end)
+		bz:Hide()
+	end
+	-- the average item level, top right: the number, what it is, a bar of how it sits against your level
+	f.avg = T.Text(f, 20, C.text, nil, true)
+	f.avg:SetPoint("TOPRIGHT", f, "TOPRIGHT", -44, -14)
+	f.avg:SetJustifyH("RIGHT")
+	f.avgCap = T.Text(f, 10, C.dim)
+	f.avgCap:SetPoint("TOPRIGHT", f.avg, "BOTTOMRIGHT", 0, -2)
+	f.avgCap:SetJustifyH("RIGHT")
+	f.avgTrack = f:CreateTexture(nil, "ARTWORK")
+	f.avgTrack:SetTexture(T.WHITE)
+	f.avgTrack:SetSize(120, 4)
+	f.avgTrack:SetPoint("TOPRIGHT", f.avgCap, "BOTTOMRIGHT", 0, -4)
+	f.avgFill = f:CreateTexture(nil, "ARTWORK", nil, 2)
+	f.avgFill:SetTexture(T.WHITE)
+	f.avgFill:SetHeight(4)
+	f.avgFill:SetPoint("LEFT", f.avgTrack, "LEFT", 0, 0)
+	f.avgHit = CreateFrame("Frame", nil, f)
+	f.avgHit:SetPoint("TOPRIGHT", f.avg, "TOPRIGHT", 0, 0)
+	f.avgHit:SetSize(130, 44)
+	f.avgHit:EnableMouse(true)
+	f.avgHit:SetScript("OnEnter", function(self)
+		local tip = QL.Tip()
+		tip:SetOwner(self, "ANCHOR_BOTTOM")
+		tip:AddLine(L("Average item level"), 1, 1, 1)
+		tip:AddLine(L("Of what you wear (empty slots left out; a two-hander counts twice, as the game counts it). The bar: the level your gear was made for against yours. An estimate."), 0.75, 0.75, 0.75, true)
+		tip:Show()
+	end)
+	f.avgHit:SetScript("OnLeave", function() QL.Tip():Hide() end)
 	f.tiles = {}
 	local tw = math.floor((W - 32 - 16) / 3)
 	for i = 1, 3 do
 		local t = tile(f)
 		t:SetWidth(tw)
 		t:SetPoint("TOPLEFT", 16 + (i - 1) * (tw + 8), -82)
+		t.key = QL.GEAR_TABS[i][1]
 		f.tiles[i] = t
 	end
+	-- the filter over the list: all, weapons, armour, jewellery (setting gearFilter)
+	f.filters = {}
+	local fw = math.floor((W - 32 - 18) / #QL.GEAR_FILTERS)
+	for i, e in ipairs(QL.GEAR_FILTERS) do
+		local b = T.Button(f, fw, 22)
+		b:SetPoint("TOPLEFT", 16 + (i - 1) * (fw + 6), -138)
+		b.key = e[1]
+		b:SetScript("OnClick", function(self)
+			QL.Set("gearFilter", self.key)
+			pcall(QL.RefreshGearWindow)
+		end)
+		f.filters[i] = b
+	end
 	f.scroll = T.Scroll(f)
-	f.scroll:SetPoint("TOPLEFT", 16, -142)
+	f.scroll:SetPoint("TOPLEFT", 16, -168)
 	f.scroll:SetPoint("BOTTOMRIGHT", -16, 62)
 	f.rows, f.heads = {}, {}
 	local foot = f:CreateTexture(nil, "BORDER")
@@ -557,6 +718,59 @@ local function buildWindow()
 	if T.RewriteOnFirstShow then T.RewriteOnFirstShow(f) end
 	if UISpecialFrames then table.insert(UISpecialFrames, "QuestLineageGear") end
 	return f
+end
+
+-- The look (QL.GearBlizzard): the window's frame, close button and colours. Run on every refresh.
+local BACKDROP = {
+	bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background-Dark",
+	edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Gold-Border",
+	tile = true, tileSize = 32, edgeSize = 32,
+	insets = { left = 11, right = 12, top = 12, bottom = 11 },
+}
+local function applyStyle(f)
+	local T, C = QL.Theme, QL.Theme.C
+	local P = palette()
+	f.palette = P
+	local bz = P.blizzard == true
+	if f.SetBackdrop then pcall(f.SetBackdrop, f, bz and BACKDROP or nil) end
+	f.styled = bz and "blizzard" or "theme"
+	f.fill:SetShown(not bz)
+	for _, e in ipairs(f.qlEdges or {}) do e:SetShown(not bz) end
+	f.wash:SetShown(not bz)
+	f.stripe:SetShown(not bz)
+	f.close:SetShown(not (bz and f.bzClose))
+	if f.bzClose then f.bzClose:SetShown(bz) end
+	textColor(f.kicker, P.kicker)
+	textColor(f.title, P.title)
+	textColor(f.sub, P.sub)
+	textColor(f.note, P.sub)
+	textColor(f.avgCap, P.sub)
+	T.Color(f.avgTrack, P.track)
+	local tab = QL.GearTab()
+	for _, t in ipairs(f.tiles) do
+		t.active = t.key == tab
+		-- the active tab stands out: brighter, edged in the accent (gold in the Blizzard look), a bar under it
+		t.paintTab = function(self)
+			local edge = self.active and (P.blizzard and GOLD or C.accent) or P.tileEdge
+			local bg = P.tileBg
+			if self.active then
+				bg = { bg[1] + 0.05, bg[2] + 0.05, bg[3] + 0.06, math.min(1, (bg[4] or 1) + 0.15) }
+			elseif self.hover then
+				bg = { bg[1] + 0.03, bg[2] + 0.03, bg[3] + 0.04, bg[4] or 1 }
+			end
+			T.Color(self.bgTex, bg)
+			T.Border(self, edge)
+			T.Color(self.under, edge)
+			self.under:SetShown(self.active)
+			textColor(self.caption, self.active and P.title or P.sub)
+		end
+		t:paintTab()
+	end
+	for _, h in ipairs(f.heads) do
+		textColor(h.text, P.head)
+		T.Color(h.line, P.line)
+	end
+	return P
 end
 
 -- Pure-ish: the quests worth showing in the window: logged ones and your zone's available ones,
@@ -590,13 +804,36 @@ function QL.RefreshGearWindow()
 	local level = playerLevel(ctx) or 0
 	local oldAt = tonumber(QL.DB().gearOld) or 10
 	local gear = QL.EquippedGear()
+	local P = applyStyle(win)
+	local filter = QL.GearFilter()
+	for i, b in ipairs(win.filters) do
+		b:SetLabel(L(QL.GEAR_FILTERS[i][2]))
+		b:SetActive(b.key == filter)
+	end
+	-- the average item level and how the gear sits against your level
+	local avg, made = QL.GearAverage(gear)
+	if avg then
+		local age = made and QL.GearAge({ req = math.floor(made + 0.5) }, level, oldAt) or "unknown"
+		local col = ageColor(C, age)
+		win.avg:SetText(T.Hex(col) .. ("%d"):format(math.floor(avg + 0.5)) .. "|r")
+		win.avgCap:SetText(made and L("Avg. item level · made for Lv %d"):format(math.floor(made + 0.5)) or L("Avg. item level"))
+		local frac = (made and level > 0) and math.max(0.03, math.min(1, made / level)) or 0
+		win.avgFill:SetWidth(math.max(1, 120 * frac))
+		T.Color(win.avgFill, col)
+		win.avgFill:SetShown(frac > 0)
+	else
+		win.avg:SetText(T.Hex(C.dim) .. "—|r")
+		win.avgCap:SetText(L("Avg. item level"))
+		win.avgFill:Hide()
+	end
+	win.gearAverage = avg
 	win.kicker:SetText(L("EQUIPMENT") .. "  ·  " .. L("LEVEL %d"):format(level))
 	win.title:SetText(L("Your gear"))
 	win.settings:SetLabel(L("Settings"))
 	win.note:SetText(L("An estimate: it compares the level and quality of items, not their stats. \"Old\" = made for %d or more levels below yours."):format(oldAt))
 	for _, r in ipairs(win.rows) do r:Hide() end
 	for _, h in ipairs(win.heads) do h:Hide() end
-	local counts = { ok = 0, aging = 0, old = 0, empty = 0 }
+	local tab = QL.GearTab()
 	local y, ri, hi = 0, 0, 0
 	local width = W - 32 - 8
 	local function heading(text)
@@ -605,6 +842,8 @@ function QL.RefreshGearWindow()
 		if not h then h = newHeading(win.scroll.child); win.heads[hi] = h end
 		h:ClearAllPoints(); h:SetPoint("TOPLEFT", 0, -y); h:SetWidth(width)
 		h.text:SetText(text)
+		textColor(h.text, P.head)
+		T.Color(h.line, P.line)
 		h:Show()
 		y = y + 26
 	end
@@ -613,7 +852,9 @@ function QL.RefreshGearWindow()
 		local r = win.rows[ri]
 		if not r then r = newRow(win.scroll.child); win.rows[ri] = r end
 		r:ClearAllPoints(); r:SetPoint("TOPLEFT", 0, -y); r:SetWidth(width)
-		r.itemId, r.questId, r.tip = nil, nil, nil
+		r.itemId, r.questId, r.tip, r.upgrade = nil, nil, nil, nil
+		T.Color(r.bg, P.row)
+		r:SetAlpha(1)
 		r:Show()
 		y = y + ROW_H + 2
 		return r
@@ -625,106 +866,151 @@ function QL.RefreshGearWindow()
 		r.badge.text:SetText(badge)
 		r.badge.text:SetTextColor(col[1], col[2], col[3], 1)
 	end
-	heading(L("EQUIPPED"))
-	local twoHand = gear[16] and gear[16].loc == "INVTYPE_2HWEAPON"
-	for _, s in ipairs(QL.GEAR_SLOTS) do
-		local slot = s[1]
-		local f = gear[slot]
-		if f or not (slot == 17 and twoHand) then
-			local r = row()
-			if f then
-				local age, behind = QL.GearAge(f, level, oldAt)
-				counts[age] = (counts[age] or 0) + 1
-				r.itemId = f.item
-				r.icon:SetTexture(f.icon or QUESTION)
-				local qc = QL.GEAR_QUALITY_COLORS[f.quality or 1] or C.text
-				r.name:SetText(T.Hex(qc) .. (f.name or "?") .. "|r")
-				local made = QL.GearMadeFor(f)
-				r.sub:SetText(QL.GearSlotLabel(slot) .. "  ·  " .. (made and (L("Lv") .. " " .. made) or "?")
-					.. ((behind and behind > 0) and ("  ·  " .. L("%d levels behind"):format(behind)) or ""))
-				local badge = age == "old" and L("Old") or age == "aging" and L("Getting old") or age == "ok" and L("Fine") or "?"
-				paint(r, ageColor(C, age), badge)
-				r:SetAlpha(1)
-			else
-				counts.empty = counts.empty + 1
-				r.icon:SetTexture(QUESTION)
-				r.name:SetText(T.Hex(C.muted) .. L("Empty") .. "|r")
-				r.sub:SetText(QL.GearSlotLabel(slot))
-				paint(r, C.dim, L("Empty"))
-				r.tip = L("Nothing worn here. A quest reward below may fill it.")
-				r:SetAlpha(0.7)
-			end
-		end
-	end
-	y = y + 8
-	local ups = QL.GearQuestUpgrades(ctx)
-	heading(L("UPGRADES FROM QUESTS") .. "  ·  " .. #ups)
-	if #ups == 0 then
+	-- an empty list: what it means and what to do
+	local function nothing(text, sub)
 		local r = row()
 		r.icon:SetTexture(QUESTION)
-		r.name:SetText(T.Hex(C.muted) .. L("None found nearby") .. "|r")
-		r.sub:SetText(L("Quests in your log and your zone's quests were checked."))
+		r.name:SetText(T.Hex(C.muted) .. text .. "|r")
+		r.sub:SetText(sub or "")
 		paint(r, C.dim, "—")
-	else
-		for i, e in ipairs(ups) do
-			if i > 12 then break end
-			local r = row()
-			local u = e.u
-			r.itemId, r.questId = u.item, e.quest
-			r.icon:SetTexture(u.to.icon or QUESTION)
-			local qc = QL.GEAR_QUALITY_COLORS[u.to.quality or 1] or C.text
-			r.name:SetText(T.Hex(qc) .. (u.to.name or "?") .. "|r")
-			r.sub:SetText(QL.UpgradeText(u) .. "  ·  " .. QL.QuestTitle(e.quest))
-			paint(r, ageColor(C, "ok"), e.inLog and L("In your log") or L("Not taken"))
-			r:SetAlpha(1)
+		r:SetAlpha(0.8)
+	end
+	-- how many levels an upgrade is ahead of what it replaces ("▲ +8 Lv"), or that it fills an empty slot
+	local function gainBadge(u)
+		if not u.from then return "▲ " .. L("Empty slot") end
+		local a, b = QL.GearMadeFor(u.from), QL.GearMadeFor(u.to)
+		if a and b and b > a then return ("▲ +%d %s"):format(b - a, L("Lv")) end
+		return "▲"
+	end
+	local green, yellow = ageColor(C, "ok"), ageColor(C, "aging")
+
+	-- the worn gear, counted for every tab (the third tab and the line under the title)
+	local counts = { ok = 0, aging = 0, old = 0, empty = 0 }
+	local twoHand = gear[16] and gear[16].loc == "INVTYPE_2HWEAPON"
+	for _, sl in ipairs(QL.GEAR_SLOTS) do
+		local f = gear[sl[1]]
+		if f then
+			local age = QL.GearAge(f, level, oldAt)
+			counts[age] = (counts[age] or 0) + 1
+		elseif not (sl[1] == 17 and twoHand) then
+			counts.empty = counts.empty + 1
 		end
 	end
-	-- the last auction house scan (Auction.lua), against the gear you wear now
+	local allUps = QL.GearQuestUpgrades(ctx)
 	local ahRows, ahData = nil, nil
 	if QL.AuctionResults then ahRows, ahData = QL.AuctionResults() end
-	y = y + 8
-	if ahData then
-		local ago = QL.AgoText((time and time() or 0) - (ahData.time or 0))
-		heading(L("AUCTION HOUSE") .. "  ·  " .. #ahRows .. "  ·  " .. L("scanned %s"):format(ago))
-		if #ahRows == 0 then
-			local r = row()
-			r.icon:SetTexture(QUESTION)
-			r.name:SetText(T.Hex(C.muted) .. L("No upgrades in the last scan") .. "|r")
-			r.sub:SetText(L("Prices and auctions change: scan again at the auction house."))
-			paint(r, C.dim, "—")
+	ahRows = ahRows or {}
+
+	if tab == "upgrades" then
+		-- your log's quests first, then the ones still to take; most gained first within each
+		local inLog, toTake = {}, {}
+		for _, e in ipairs(allUps) do
+			if QL.GearSlotShown(e.u.slot, filter) then
+				if e.inLog then inLog[#inLog + 1] = e else toTake[#toTake + 1] = e end
+			end
 		end
-		for i, a in ipairs(ahRows) do
-			if i > 6 then break end
-			local r = row()
-			r.itemId = a.itemId
-			r.icon:SetTexture(a.icon or QUESTION)
-			local qc = QL.GEAR_QUALITY_COLORS[a.quality or 1] or C.text
-			r.name:SetText(T.Hex(qc) .. (a.name or "?") .. "|r")
-			r.sub:SetText(QL.UpgradeText(a) .. "  ·  " .. (a.afford and "" or (T.Hex(C.danger) .. L("Not enough money") .. "|r  ·  ")) .. L("price %s ago"):format(ago))
-			paint(r, a.afford and (a.inBudget and ageColor(C, "ok") or C.dim) or C.danger, QL.MoneyText and QL.MoneyText(a.price) or tostring(a.price))
-			r:SetAlpha((a.afford and a.inBudget) and 1 or 0.75)
+		local function list(rows)
+			for i, e in ipairs(rows) do
+				if i > 25 then break end
+				local r = row()
+				local u = e.u
+				r.itemId, r.questId, r.upgrade = u.item, e.quest, u
+				r.icon:SetTexture(u.to.icon or QUESTION)
+				local qc = QL.GEAR_QUALITY_COLORS[u.to.quality or 1] or C.text
+				r.name:SetText(T.Hex(qc) .. (u.to.name or "?") .. "|r")
+				r.sub:SetText(QL.UpgradeText(u) .. "  ·  " .. QL.QuestTitle(e.quest))
+				paint(r, e.inLog and green or (C.accent2 or C.accent), gainBadge(u))
+			end
+		end
+		if #inLog + #toTake == 0 then
+			if #allUps == 0 then
+				nothing(L("No better rewards nearby"), L("Quests in your log and your zone's quests were checked."))
+			else
+				nothing(L("Nothing in this group"), L("Other slots have upgrades: pick All."))
+			end
+		else
+			if #inLog > 0 then heading(L("IN YOUR LOG") .. "  ·  " .. #inLog); list(inLog); y = y + 6 end
+			if #toTake > 0 then heading(L("TO TAKE NEARBY") .. "  ·  " .. #toTake); list(toTake) end
+		end
+	elseif tab == "auction" then
+		if not ahData then
+			nothing(L("Not scanned yet"), L("At the auction house, \"Scan for upgrades\" lists what beats your gear."))
+		else
+			local ago = QL.AgoText((time and time() or 0) - (ahData.time or 0))
+			heading(L("LAST SCAN") .. "  ·  " .. L("scanned %s"):format(ago))
+			local shown = 0
+			for _, a in ipairs(ahRows) do
+				if shown >= 30 then break end
+				if QL.GearSlotShown(a.slot, filter) then
+					shown = shown + 1
+					local r = row()
+					r.itemId, r.upgrade = a.itemId, a
+					r.icon:SetTexture(a.icon or QUESTION)
+					local qc = QL.GEAR_QUALITY_COLORS[a.quality or 1] or C.text
+					r.name:SetText(T.Hex(qc) .. (a.name or "?") .. "|r")
+					r.sub:SetText(QL.UpgradeText(a) .. "  ·  " .. (a.afford and "" or (T.Hex(C.danger) .. L("Not enough money") .. "|r  ·  ")) .. gainBadge(a))
+					paint(r, a.afford and (a.inBudget and green or C.dim) or C.danger, QL.MoneyText and QL.MoneyText(a.price) or tostring(a.price))
+					r:SetAlpha((a.afford and a.inBudget) and 1 or 0.75)
+				end
+			end
+			if shown == 0 then
+				if #ahRows == 0 then
+					nothing(L("No upgrades in the last scan"), L("Prices and auctions change: scan again at the auction house."))
+				else
+					nothing(L("Nothing in this group"), L("Other slots have upgrades: pick All."))
+				end
+			end
 		end
 	else
-		heading(L("AUCTION HOUSE"))
-		local r = row()
-		r.icon:SetTexture(QUESTION)
-		r.name:SetText(T.Hex(C.muted) .. L("Not scanned yet") .. "|r")
-		r.sub:SetText(L("At the auction house, \"Scan for upgrades\" lists what beats your gear."))
-		paint(r, C.dim, "—")
+		local listed = 0
+		for _, sl in ipairs(QL.GEAR_SLOTS) do
+			local slot = sl[1]
+			local f = gear[slot]
+			if (f or not (slot == 17 and twoHand)) and QL.GearSlotShown(slot, filter) then
+				listed = listed + 1
+				local r = row()
+				if f then
+					local age, behind = QL.GearAge(f, level, oldAt)
+					r.itemId = f.item
+					r.icon:SetTexture(f.icon or QUESTION)
+					local qc = QL.GEAR_QUALITY_COLORS[f.quality or 1] or C.text
+					r.name:SetText(T.Hex(qc) .. (f.name or "?") .. "|r")
+					local made = QL.GearMadeFor(f)
+					r.sub:SetText(QL.GearSlotLabel(slot) .. "  ·  " .. (made and (L("Lv") .. " " .. made) or "?")
+						.. ((behind and behind > 0) and ("  ·  " .. L("%d levels behind"):format(behind)) or ""))
+					local badge = age == "old" and L("Old") or age == "aging" and L("Getting old") or age == "ok" and L("Fine") or "?"
+					paint(r, ageColor(C, age), badge)
+				else
+					r.icon:SetTexture(QUESTION)
+					r.name:SetText(T.Hex(C.muted) .. L("Empty") .. "|r")
+					r.sub:SetText(QL.GearSlotLabel(slot))
+					paint(r, C.dim, L("Empty"))
+					r.tip = L("Nothing worn here. A quest reward may fill it: see the first tab.")
+					r:SetAlpha(0.7)
+				end
+			end
+		end
+		if listed == 0 then nothing(L("Nothing in this group")) end
 	end
 	win.scroll:SetContentHeight(y + 8)
-	local green, yellow = ageColor(C, "ok"), ageColor(C, "aging")
-	win.tiles[1].value:SetText(T.Hex(green) .. counts.ok .. "|r")
-	win.tiles[1].caption:SetText(L("Fine"))
-	win.tiles[2].value:SetText(T.Hex(yellow) .. counts.aging .. "|r  /  " .. T.Hex(C.danger) .. counts.old .. "|r")
-	win.tiles[2].caption:SetText(L("Getting old / old"))
-	win.tiles[3].value:SetText(T.Hex(#ups > 0 and green or C.text) .. #ups .. "|r")
-	win.tiles[3].caption:SetText(L("Upgrades from quests"))
+
+	-- the tabs: their counts
+	local worn = counts.ok + counts.aging + counts.old
+	win.tiles[1].value:SetText(T.Hex(#allUps > 0 and green or P.value) .. (#allUps > 0 and ("▲ " .. #allUps) or "0") .. "|r")
+	win.tiles[1].caption:SetText(L("Upgrades from quests"))
+	win.tiles[2].value:SetText(ahData and (T.Hex(#ahRows > 0 and green or P.value) .. #ahRows .. "|r") or (T.Hex(C.dim) .. "—|r"))
+	win.tiles[2].caption:SetText(L("Auction house"))
+	local replace = counts.old + counts.aging
+	local bad = counts.old > 0 and C.danger or yellow
+	win.tiles[3].value:SetText(T.Hex(P.value) .. worn .. "|r"
+		.. (replace > 0 and ("  " .. T.Hex(bad) .. L("%d to replace"):format(replace) .. "|r") or ""))
+	win.tiles[3].caption:SetText(L("Equipped"))
 	local worst = counts.old > 0 and L("%d items are well behind your level"):format(counts.old)
 		or counts.aging > 0 and L("%d items are getting old"):format(counts.aging)
 		or L("Your gear fits your level")
 	win.sub:SetText(worst)
 	QL.gearWindowCounts = counts
+	QL.gearWindowTab = tab
 end
 
 function QL.ShowGearWindow()
@@ -766,6 +1052,62 @@ end
 function QL.ToggleGearWindow()
 	if win and win:IsShown() then win:Hide() else QL.ShowGearWindow() end
 end
+
+-- Beside the character window (C): the gear window opens on its right and closes with it (setting
+-- gearWithCharacter). Opened that way it is "docked"; dragging it or opening it by hand before keeps
+-- it on its own, so the character window leaves it alone. Back in the middle after a docked showing.
+-- gearDockX: pixels right of the character window's edge (below 0 it goes over the character window)
+local function placeDocked(cf)
+	win:ClearAllPoints()
+	win:SetPoint("TOPLEFT", cf, "TOPRIGHT", tonumber(QL.DB().gearDockX) or 4, 0)
+end
+
+local function undock()
+	if not (win and win.docked) then return end
+	win.docked = nil
+	win:ClearAllPoints()
+	win:SetPoint("CENTER", 0, 30)
+end
+
+function QL.GearCharacterShown()
+	if QL.DB().gearWithCharacter == false then return end
+	local cf = rawget(_G, "CharacterFrame")
+	if not cf then return end
+	if win and win:IsShown() and not win.docked then return end -- opened by hand: left where it is
+	if not QL.ShowGearWindow() then return end
+	win.docked = true
+	placeDocked(cf)
+end
+
+function QL.GearCharacterHidden()
+	if win and win.docked then
+		win:Hide()
+		undock()
+	end
+end
+
+local hookedCharacter -- the frame hooked (once per frame)
+function QL.HookCharacterGear()
+	local cf = rawget(_G, "CharacterFrame")
+	if not (cf and cf.HookScript) then return false end
+	if hookedCharacter == cf then return true end
+	hookedCharacter = cf
+	cf:HookScript("OnShow", function() pcall(QL.GearCharacterShown) end)
+	cf:HookScript("OnHide", function() pcall(QL.GearCharacterHidden) end)
+	return true
+end
+
+QL.On("LOGIN", function() pcall(QL.HookCharacterGear) end)
+-- a drag takes it off the character window; turning the setting off closes a docked one
+QL.On("SETTING_CHANGED", function(key)
+	if key == "gearWithCharacter" and QL.DB().gearWithCharacter == false then pcall(QL.GearCharacterHidden) end
+	-- the shift moves a docked window at once (the slider shows where it lands)
+	if key == "gearDockX" and win and win.docked then
+		local cf = rawget(_G, "CharacterFrame")
+		if cf then placeDocked(cf) end
+	end
+	if (key == "gearStyle" or key == "gearFilter") and QL.RefreshGearWindow then pcall(QL.RefreshGearWindow) end
+end)
 
 -- the language changed: the open gear window in it
 QL.On("SETTING_CHANGED", function(key) if key == "lang" and QL.RefreshGearWindow then pcall(QL.RefreshGearWindow) end end)

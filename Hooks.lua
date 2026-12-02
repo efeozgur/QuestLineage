@@ -66,7 +66,10 @@ local function showLogButton(parent, questId)
 	if not logButton then
 		logButton = makeButton(parent, "QuestLineageLogButton")
 	end
-	if logButton:GetParent() ~= parent then logButton:SetParent(parent) end
+	if logButton:GetParent() ~= parent then
+		if QL.Trace then QL.Trace("quest log button moved") end
+		logButton:SetParent(parent)
+	end
 	logButton:ClearAllPoints()
 	logButton:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -6, -6)
 	logButton:SetFrameLevel((parent:GetFrameLevel() or 1) + 10)

@@ -474,6 +474,282 @@ function QL.ZoneQuestRows(area, ctx)
 	return out
 end
 
+-- Dungeons ------------------------------------------------------------------------------------
+-- The Dungeons tab (Window.lua): every dungeon, raid and battleground with quests for the
+-- character, and one dungeon's quests. A dungeon's quests are index.byDungeon (Data.lua: the
+-- quest's zone is the dungeon, or a creature it needs lives there; QL.QuestDungeonArea).
+--   QL.DungeonQuests(area) -> quest ids
+--   QL.DungeonOverview(ctx) -> { {area, name, kind, entrances, minLevel, maxLevel, total, done,
+--                                active, available, later}, ... } by level band (cached per context);
+--                                every dungeon of the database, total = 0 when none of its quests
+--                                is for you (band then from all its quests)
+--   QL.DungeonQuestRows(area, ctx) -> { {id, status, level}, ... } as QL.ZoneQuestRows
+
+function QL.DungeonQuests(area)
+	local index = QL.index
+	return index and index.byDungeon and index.byDungeon[area] or {}
+end
+
+local dungeonOverviewCache
+QL.On("INDEX_READY", function() dungeonOverviewCache = nil end)
+QL.On("SETTING_CHANGED", function(key) if key == "hideOther" then dungeonOverviewCache = nil end end)
+
+function QL.DungeonOverview(ctx)
+	if not QL.IndexReady or not QL.IndexReady() or not QL.index or not QL.DungeonInfo then return {} end
+	ctx = ctx or QL.Context()
+	if dungeonOverviewCache and dungeonOverviewCache.ctx == ctx then return dungeonOverviewCache.list end
+	local hide = QL.DB().hideOther
+	local list = {}
+	-- every dungeon the database knows, with quests for you or not (its map and routes are for
+	-- everyone: a Horde character still runs The Deadmines)
+	for _, info in ipairs(QL.DungeonList and QL.DungeonList() or {}) do
+		local area = info.area
+		local ids = QL.index.byDungeon and QL.index.byDungeon[area] or {}
+		do
+			local d = { area = area, name = info.name, kind = info.kind, entrances = info.entrances,
+				total = 0, done = 0, active = 0, available = 0, later = 0 }
+			local levels = {}
+			for _, id in ipairs(ids) do
+				local s = QL.NodeStatus(id, ctx)
+				if s ~= "other" and s ~= "closed" then
+					d.total = d.total + 1
+					if s == "done" then d.done = d.done + 1
+					elseif s == "active" or s == "ready" then d.active = d.active + 1
+					elseif s == "available" then d.available = d.available + 1
+					else d.later = d.later + 1 end
+				end
+				local lvl = QL.QuestLevel(id)
+				if lvl and (not hide or QL.Eligible(id, ctx)) then levels[#levels + 1] = lvl end
+			end
+			-- none of its quests is for you: its band from all of them, so it still sorts by level
+			if #levels == 0 then
+				for _, id in ipairs(ids) do
+					local lvl = QL.QuestLevel(id)
+					if lvl then levels[#levels + 1] = lvl end
+				end
+			end
+			table.sort(levels)
+			local n = #levels
+			if n > 0 then
+				d.minLevel = levels[math.max(1, math.ceil(n * 0.1))]
+				d.maxLevel = levels[math.min(n, math.ceil(n * 0.9))]
+			end
+			list[#list + 1] = d
+		end
+	end
+	table.sort(list, function(a, b)
+		local la, lb = a.minLevel or 999, b.minLevel or 999
+		if la ~= lb then return la < lb end
+		return a.name < b.name
+	end)
+	dungeonOverviewCache = { ctx = ctx, list = list }
+	return list
+end
+
+function QL.DungeonQuestRows(area, ctx)
+	ctx = ctx or QL.Context()
+	local hide = QL.DB().hideOther
+	local out, seen = {}, {}
+	for _, id in ipairs(QL.DungeonQuests(area)) do
+		if not seen[id] then
+			seen[id] = true
+			local s = QL.NodeStatus(id, ctx)
+			if not (hide and s == "other") then
+				out[#out + 1] = { id = id, status = s, level = QL.QuestLevel(id) }
+			end
+		end
+	end
+	table.sort(out, function(a, b)
+		local oa, ob = ROW_ORDER[a.status] or 9, ROW_ORDER[b.status] or 9
+		if oa ~= ob then return oa < ob end
+		local la, lb = a.level or 0, b.level or 0
+		if la ~= lb then return la < lb end
+		return a.id < b.id
+	end)
+	return out
+end
+
+-- Inside and outside a dungeon, and a plan for it ---------------------------------------------
+--   QL.StageInDungeon(id, stage, area) -> true (inside) | false (outside) | nil (unknown)
+--     pickup / turnin: where the quest's givers / enders stand (every known one inside = inside);
+--     objective: inside for the dungeon's own quests, outside for others.
+--   QL.DungeonRelated(area, ctx) -> rows { id, status, level, rel, place, depth, pickupOut, turninOut }
+--     rel "dungeon" (its own quests, place "inside"), "before" (prerequisites done outside, up to 6
+--     steps back), "breadcrumb" (quests that lead to one), "after" (a dungeon quest opens it); the
+--     others have place "outside". Each row also has faction (QL.QuestFaction) and mine (false for
+--     another faction's or class's quest: shown only when the list asks for them). Cached per context.
+--   QL.DungeonPlan(area, ctx) -> { before, inside, after (steps {id, stage}), steps (all three in
+--     turn), ids, tooHigh, locked }: outside work first (prerequisites, breadcrumbs, pick-ups
+--     outside), then what is done inside, then the turn-ins outside. A quest goes in when it can be
+--     taken now, is in the log, or every missing prerequisite is done or in the plan.
+
+local function enderAreas(list)
+	local areas = {}
+	if type(list) ~= "table" then return areas end
+	for _, npc in ipairs(QL.Ids(list[1])) do areas[#areas + 1] = QL.N(npc, "zoneID") or false end
+	for _, obj in ipairs(QL.Ids(list[2])) do areas[#areas + 1] = QL.O(obj, "zoneID") or false end
+	return areas
+end
+
+function QL.StageInDungeon(id, stage, area)
+	if stage == "objective" then
+		return (QL.QuestDungeonArea and QL.QuestDungeonArea(id)) == area
+	end
+	local areas = enderAreas(QL.Q(id, stage == "pickup" and "startedBy" or "finishedBy"))
+	if #areas == 0 then return nil end
+	for _, a in ipairs(areas) do
+		if not (a and QL.DungeonAreaOf and QL.DungeonAreaOf(a) == area) then return false end
+	end
+	return true
+end
+
+local relatedCache = setmetatable({}, { __mode = "k" })
+QL.On("INDEX_READY", function() relatedCache = setmetatable({}, { __mode = "k" }) end)
+
+local function prerequisites(id)
+	local out = {}
+	for _, p in ipairs(QL.Ids(QL.Q(id, "preQuestGroup"))) do out[#out + 1] = p end
+	for _, p in ipairs(QL.Ids(QL.Q(id, "preQuestSingle"))) do out[#out + 1] = p end
+	return out
+end
+
+function QL.DungeonRelated(area, ctx)
+	ctx = ctx or QL.Context()
+	local byCtx = relatedCache[ctx]
+	if not byCtx then byCtx = {}; relatedCache[ctx] = byCtx end
+	if byCtx[area] then return byCtx[area] end
+	local own, rows, seen = {}, {}, {}
+	for _, id in ipairs(QL.DungeonQuests(area)) do own[id] = true end
+	local function add(id, rel, depth)
+		local had = seen[id]
+		if had then
+			if had.rel == "before" and (depth or 0) > had.depth then had.depth = depth end
+			return
+		end
+		local s = QL.NodeStatus(id, ctx)
+		-- another faction's (or class's) quests are kept, marked: the list can show them on request
+		local row = { id = id, status = s, level = QL.QuestLevel(id), rel = rel, depth = depth or 0,
+			place = rel == "dungeon" and "inside" or "outside", mine = s ~= "other",
+			faction = QL.QuestFaction and QL.QuestFaction(id) or "both" }
+		if rel == "dungeon" then
+			row.pickupOut = QL.StageInDungeon(id, "pickup", area) == false
+			row.turninOut = QL.StageInDungeon(id, "turnin", area) == false
+		end
+		seen[id] = row
+		rows[#rows + 1] = row
+	end
+	local ownIds = {}
+	for id in pairs(own) do ownIds[#ownIds + 1] = id end
+	table.sort(ownIds)
+	for _, id in ipairs(ownIds) do add(id, "dungeon") end
+	-- prerequisites outside, a few steps back (a long attunement chain stays bounded)
+	local function walk(id, depth)
+		if depth > 6 or #rows > 80 then return end
+		for _, p in ipairs(prerequisites(id)) do
+			if not own[p] then add(p, "before", depth) end
+			walk(p, depth + 1)
+		end
+		for _, b in ipairs(QL.Ids(QL.Q(id, "breadcrumbs"))) do
+			if not own[b] then add(b, "breadcrumb", depth) end
+		end
+	end
+	for _, id in ipairs(ownIds) do walk(id, 1) end
+	-- what the dungeon's quests open, one step on
+	for _, id in ipairs(ownIds) do
+		for _, d in ipairs(QL.Dependents(id)) do
+			local did = type(d) == "table" and d[1] or d
+			if type(did) == "number" and not own[did] and not (type(d) == "table" and d[2] == "parent") then add(did, "after") end
+		end
+		local nxt = QL.Q(id, "nextQuestInChain")
+		if type(nxt) == "number" and nxt > 0 and not own[nxt] then add(nxt, "after") end
+	end
+	local REL = { before = 1, breadcrumb = 2, dungeon = 3, after = 4 }
+	table.sort(rows, function(a, b)
+		local oa, ob = ROW_ORDER[a.status] or 9, ROW_ORDER[b.status] or 9
+		if oa ~= ob then return oa < ob end
+		if a.rel ~= b.rel then return REL[a.rel] < REL[b.rel] end
+		if a.rel == "before" and a.depth ~= b.depth then return a.depth > b.depth end
+		local la, lb = a.level or 0, b.level or 0
+		if la ~= lb then return la < lb end
+		return a.id < b.id
+	end)
+	byCtx[area] = rows
+	return rows
+end
+
+local OPEN = { available = true, active = true, ready = true }
+
+function QL.DungeonPlan(area, ctx)
+	ctx = ctx or QL.Context()
+	local rows = QL.DungeonRelated(area, ctx)
+	local plan = { before = {}, inside = {}, after = {}, steps = {}, ids = {}, tooHigh = 0, locked = 0 }
+	-- who goes in: open quests, then (again and again) locked ones whose missing prerequisites are in
+	local inPlan, candidates = {}, {}
+	for _, r in ipairs(rows) do
+		if r.rel ~= "after" then
+			if OPEN[r.status] then inPlan[r.id] = true
+			elseif r.status == "locked" then candidates[#candidates + 1] = r
+			elseif r.status == "toolow" then plan.tooHigh = plan.tooHigh + 1 end
+		end
+	end
+	local done = ctx.done or {}
+	local function covered(id)
+		for _, p in ipairs(QL.Ids(QL.Q(id, "preQuestGroup"))) do
+			if not (done[p] or inPlan[p]) then return false end
+		end
+		local single = QL.Ids(QL.Q(id, "preQuestSingle"))
+		if #single > 0 then
+			for _, p in ipairs(single) do if done[p] or inPlan[p] then return true end end
+			return false
+		end
+		return true
+	end
+	local grew = true
+	while grew do
+		grew = false
+		for _, r in ipairs(candidates) do
+			if not inPlan[r.id] and covered(r.id) then inPlan[r.id] = true; grew = true end
+		end
+	end
+	for _, r in ipairs(candidates) do if not inPlan[r.id] then plan.locked = plan.locked + 1 end end
+	-- outside quests in chain order (the oldest prerequisite first), then the dungeon's own
+	local order = {}
+	for _, r in ipairs(rows) do if inPlan[r.id] then order[#order + 1] = r end end
+	local REL = { before = 1, breadcrumb = 2, dungeon = 3 }
+	table.sort(order, function(a, b)
+		if a.rel ~= b.rel then return REL[a.rel] < REL[b.rel] end
+		if a.rel == "before" and a.depth ~= b.depth then return a.depth > b.depth end
+		local la, lb = a.level or 0, b.level or 0
+		if la ~= lb then return la < lb end
+		return a.id < b.id
+	end)
+	local stages = QL.PLAN_STAGES or { "pickup", "objective", "turnin" }
+	for _, r in ipairs(order) do
+		local now = QL.QuestStage and QL.QuestStage(r.id, ctx) or "pickup"
+		if now then
+			plan.ids[#plan.ids + 1] = r.id
+			local on = false
+			for _, st in ipairs(stages) do
+				if st == now then on = true end
+				-- an outside quest with nothing to do in the database: pick up and hand in only
+				if on and not (st == "objective" and r.rel ~= "dungeon" and #QL.QuestTasks(r.id) == 0) then
+					local step = { id = r.id, stage = st }
+					local part
+					if r.rel ~= "dungeon" then part = plan.before
+					elseif st == "objective" then part = plan.inside
+					elseif QL.StageInDungeon(r.id, st, area) == true then part = plan.inside
+					else part = st == "pickup" and plan.before or plan.after end
+					part[#part + 1] = step
+				end
+			end
+		end
+	end
+	for _, part in ipairs({ plan.before, plan.inside, plan.after }) do
+		for _, s in ipairs(part) do plan.steps[#plan.steps + 1] = s end
+	end
+	return plan
+end
+
 -- How a zone's level band sits against your level: teal inside it, the quests' difficulty colour
 -- when you are below it (orange/red) or above it (green/grey).
 function QL.ZoneBand(lo, hi, level)

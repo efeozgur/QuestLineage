@@ -93,4 +93,22 @@ QL.DB().gearQuests = false
 assert(QL.GearMark(3, { level = 20 }) == '' and #QL.GearUpgradeLines(3, { level = 20 }) == 0, 'the setting turns it off')
 QL.DB().gearQuests = nil
 
+-- the average item level: worn items only, a two-hander counts for the empty off hand too
+do
+	assert(QL.GearAverage({}) == nil, 'nothing worn: no average')
+	local avg, made, n = QL.GearAverage({ [1] = { ilvl = 20, req = 15 }, [5] = { ilvl = 30, req = 25 } })
+	assert(avg == 25 and made == 20 and n == 2, 'two items: ' .. tostring(avg) .. ' ' .. tostring(made))
+	avg, made, n = QL.GearAverage({ [16] = { ilvl = 30, req = 25, loc = 'INVTYPE_2HWEAPON' }, [1] = { ilvl = 15 } })
+	assert(n == 3 and math.abs(avg - 25) < 0.01, 'a two-hander counts twice: ' .. tostring(avg))
+	assert(math.abs(made - (25 + 25 + 10) / 3) < 0.01, 'made-for averaged too (ilvl - 5 without a required level)')
+end
+-- the slot groups behind the window's filter
+assert(QL.GearSlotGroup(16) == 'weapon' and QL.GearSlotGroup(18) == 'weapon', 'weapons')
+assert(QL.GearSlotGroup(11) == 'jewel' and QL.GearSlotGroup(2) == 'jewel', 'rings and neck are jewellery')
+assert(QL.GearSlotGroup(5) == 'armor', 'the chest is armour')
+assert(QL.GearSlotShown(5, 'all') and QL.GearSlotShown(5, 'armor') and not QL.GearSlotShown(5, 'weapon'), 'the filter')
+QL.DB().gearFilter = 'bogus'
+assert(QL.GearFilter() == 'all', 'an unknown filter falls back to all')
+QL.DB().gearFilter = nil
+
 print('gear: ok')

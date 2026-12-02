@@ -29,30 +29,44 @@ QL.defaults = {
 	minimapButton = true, -- the button on the minimap's rim
 	minimapAngle = 215,   -- where on the rim, in degrees
 	arrowColorMode = "direction", -- "direction" (by facing), "accent" (the theme's), "custom"
-	arrowColor = { 0.239, 0.839, 0.776 }, -- the custom colour
-	arrowStyle = "theme", -- "theme" (round plate and ring, like the windows) | "classic" (the bare arrow)
-	arrowScale = 1,       -- the arrow's size
+	arrowColor = { 0, 1, 0.149 }, -- the custom colour
+	arrowStyle = "classic", -- "theme" (round plate and ring, like the windows) | "classic" (the bare arrow)
+	arrowScale = 0.65,       -- the arrow's size
 	arrowGlow = true,     -- the soft glow behind it
-	mapPaths = true,      -- your own routes: the "My route" panel on the world map
+	dungeonMapAuto = true,    -- the dungeon map window opens when you go into a dungeon (DungeonRoute.lua)
+	dungeonRouteToast = true, -- and a card says which route was loaded
+	dungeonLocate = true,     -- inside dungeons, work out your place from distances to flight masters (DungeonLocator.lua)
+	dungeonLocateMoving = true, -- and also while walking (about once a second)
+	mapPaths = false,      -- your own routes: the "My route" panel on the world map
 	routeShow = "both",
-	routeLineStyle = "glow", -- the line's look: glow | thin | dashed | dotted | arrows
+	routeLineStyle = "arrows", -- the line's look: glow | thin | dashed | dotted | arrows
 	routeLineColorMode = "theme", -- theme | custom (routeLineColor, always a new table)
-	routeLineWidth = 100, -- per cent: lines, dots and arrows (50-200)   -- the way on the maps: both | minimap | world | icons | none (lines or only icons)
+	routeLineWidth = 90, -- per cent: lines, dots and arrows (50-200)   -- the way on the maps: both | minimap | world | icons | none (lines or only icons)
 	worldMapPins = true,  -- the Zones tab's picked zone: its quest pins on the world map too
 	quickBarLocked = false, -- the "Where?" bar pinned where it stands
-	quickBarVertical = false, -- the "Where?" bar laid out as a column
+	quickBarVertical = true, -- the "Where?" bar laid out as a column
 	quickBarScale = 100,  -- the "Where?" bar's size in percent (60-160)
+	quickBarGameIcons = true, -- the bar's icons: the game's own (on) or QuestLineage's white ones
 	quickBarAlpha = 88,   -- its background opacity in percent (20-100)
 	quickBarTips = true,
 	quickBarMap = true,
 	nearbyOffers = true,
+	zoneProgressRange = 30, -- zone progress window: your level +-N on its map and list (30 = every level)
 	zoneProgressAuto = true,
+	turnInsAuto = true,
+	nearbyAbove = 2, -- new quests nearby: up to this many levels above yours (0-10)
+	nearbyBelow = 4, -- ... and this many below (0-10)
+	nearbyRadius = 1000, -- ... and within this many yards (250-3000): the card and the Nearby quests window
+	spellsCheck = true, -- after the trainer: list new skills and upgrades, check the action bars (Spells.lua)
+	spellsRemind = true, -- at login: what you learned and never put on a bar
+	spellsAutoReplace = false, -- put an upgrade in the old rank's slot without asking
 	currentPlannerButton = true, -- a "Route planner" button beside the current quest window -- the zone progress window opens on a first visit, and once a quest there is done since -- a card when quests for your level (the route's planning rules) are near and not taken yet   -- a "Where?" click marks the place (and the others nearby) on the world map  -- the tip with the nearest places while hovering an icon
 	quickBarTipCount = 3, -- how many places the tip lists (1-5)
+	serviceArriveClose = true, -- a "Where?" place reached: say so and take the arrow away (or back to the route)
 	quickBarCycle = 10,   -- seconds in which a repeated click moves to the next nearest (3-30)
 	quickBar = true,      -- the "Where?" quick bar under the arrow
 	toasts = true,        -- results and errors as notification cards (off: in the chat)
-	theme = "night",      -- the window palette (Theme.lua THEMES); a change takes a reload
+	theme = "blizzard",   -- the window palette (Theme.lua THEMES); Blizzard (the game's own frames) by default
 	fontFace = "inter",   -- the text font: "inter" | "arial" | "friz" | "skurri" (Theme.FONT_FACES)
 	distanceUnit = "yd",  -- length unit for distances: "yd" | "m" | "km"
 	currentScale = 100,  -- the current quest window's size in percent (60-160)
@@ -61,7 +75,7 @@ QL.defaults = {
 	gatherMap = true, -- nearby ore veins and herbs (database spots) on the world map
 	gatherMinimap = true, -- ... and on the minimap
 	gatherSize = 100, -- the marks' size in percent (50-250)
-	gatherRadius = 600, -- "nearby": yards from you (200-2000)
+	gatherRadius = 300, -- "nearby": yards from you (200-2000)
 	gatherMining = true, -- ore veins (with Mining)
 	gatherHerbs = true, -- herbs (with Herbalism)
 	gatherGrey = true, -- also those that no longer raise the skill
@@ -70,6 +84,23 @@ QL.defaults = {
 	gearQuests = true, -- quests whose rewards beat your gear get a mark and a line (an estimate)
 	ahPanel = true, -- a "For you" panel beside the auction house: scan for gear upgrades
 	ahBudget = 50, -- per cent of your money an auction may cost before it is marked over budget
+	whatsNewAuto = true,  -- the What's new window opens once after an update (WhatsNew.lua)
+	gearWithCharacter = true, -- the gear window opens beside the character window (C) and closes with it
+	gearDockX = 4,        -- how far right of the character window it sits, in pixels (-150 to 300)
+	gearStyle = "blizzard", -- the gear window's look: "blizzard" (gold-edged dialog) | "theme"
+	lootShowAbove = false,  -- the Loot tab: gear above your level shown too (faded)
+	lootMinQuality = "2",   -- the Loot tab: lowest quality shown ("0" all, "2" uncommon, "3" rare, "4" epic)
+	lootOnlyUpgrades = true, -- the Loot tab: only what beats your gear
+	lootOthers = true,      -- the Loot tab: the dungeon's other creatures too
+	lootWorld = false,      -- the Loot tab: world drops (items dozens of creatures drop) under their own heading
+	flightCard = false,      -- a card under the flight timer while on a taxi (FlightCard.lua)
+	flightCardArrival = true, -- its page: quests of the zone you land in
+	flightCardSession = true, -- its page: this play session in numbers
+	flightCardTips = true,  -- its page: tips about QuestLineage
+	flightCardHideUI = true, -- the game's interface fades out while the card is up
+	lootLearn = true,       -- remember the gear you loot inside dungeons
+	gearTab = "upgrades", -- the gear window's tab: upgrades | auction | equipped
+	gearFilter = "all",   -- the gear window's list: all | weapon | armor | jewel
 	gearOld = 10, -- the gear window calls an item old this many levels below yours (half: getting old)
 	routeForecast = true, -- the level and XP a route / My adventure plan leaves you at (an estimate)
 	trainerAlert = true, -- a card after a level up naming the skills the class trainer now has
@@ -88,44 +119,59 @@ QL.defaults = {
 	currentMinimized = false, -- the whole window folded down to its title and progress line
 	currentCollapsed = false, -- its objectives folded
 	currentLogCollapsed = false, -- the "Quests" list under it folded
-	currentLogMax = 6,    -- approximate visible quest rows before scrolling (1-8)
+	currentLogMax = 8,    -- approximate visible quest rows before scrolling (1-8)
 	currentLogFilter = "all", -- which: "all" | "zone" | "class" | "chain" | "route"
 	nearbyTarget = true,  -- a card when the creature you target counts for another quest
 	nearbyPlates = true,  -- ... when such a creature's nameplate comes into view
 	nearbyAreas = true,   -- ... when you walk into another quest's objective area
 	nearbyCurrent = true, -- ... and a reminder when you walk into the current quest's own area
-	nearbyCooldown = 3,   -- minutes before the same quest's card can come again (1-15)
-	logObjectives = false, -- other quests start folded; each row can be expanded
+	nearbyCooldown = 9,   -- minutes before the same quest's card can come again (1-15)
+	logObjectives = true, -- other quests start folded; each row can be expanded
 	questsHideChains = true, -- the main window's Quests tab leaves chain quests to the Chains tab
 	adventureAvailable = true, -- My adventure also plans quests of your zone not taken yet
-	planLevelAbove = 3,  -- route planning: quests at most this many levels above yours (plan and regions)
+	planLevelAbove = 2,  -- route planning: quests at most this many levels above yours (plan and regions)
 	planFilter = false, -- My adventure: quests not taken yet only when they are class quests ("class") or part of a chain ("chain"); false = all
 	turninWaitArrow = true, -- the arrow alone (no route) also leaves a turn-in for nearer work
-	routeTurninWait = 250, -- a turn-in's way counts this many per cent when ordering a route (100 = by distance alone)
+	routeTurninWait = 200, -- a turn-in's way counts this many per cent when ordering a route (100 = by distance alone)
 	levelWarning = true, -- the quest offer window warns when the quest is above planLevelAbove
 	planGrey = false,    -- route planning: also suggest grey (low-level) quests not taken yet
-	planQuests = 6,      -- route planning: quests in one My adventure plan
-	planRadius = 1500,   -- route planning: look for quests within this many yards
+	planQuests = 5,      -- route planning: quests in one My adventure plan
+	planRadius = 500,   -- route planning: look for quests within this many yards
 	currentLocked = false, -- the current quest window pinned in place (its lock button)
 	creatureSearch = true, -- creatures by name on the Search tab and /ql find (a name list in the index)
 	hideGameTracker = true, -- hide the game's own quest tracker (QuestLineage's window replaces it)
-	questAreas = true,    -- the current quest's objective areas on the minimap and world map
-	questAreasOthers = true, -- the other logged quests' areas too (soft, one colour per quest)
+	questAreas = false,   -- the current quest's objective areas as circles (off: the quest icons show the spawns)
+	yieldToQuestie = true, -- with Questie loaded, its map icons are used and QuestLineage's own stay off (Details.lua)
+	mapQuestIcons = true, -- quest icons on the world map: objectives at every spawn, ! and ? (QuestIcons.lua)
+	minimapQuestIcons = true, -- the same on the minimap, the nearest
+	mapQuestGivers = true, -- the ! of quests to take on the shown map
+	mapObjectiveSpawns = true, -- an icon at every spawn of what your quests ask
+	questAreasOthers = false, -- the other logged quests' areas too (soft, one colour per quest)
 	hideGameAreas = false, -- hide the game's own (blue) quest area on the minimap
-	questActions = true,  -- the current quest's item buttons and creatures to target
+	questActions = false, -- the quest tools panel: the current quest's item buttons and creatures to target (off by default since 0.2.4)
+	questActionsCollapsed = false, -- that panel folded down to its header
+	currentLogStyle = "simple", -- the quest list's look: cards | simple (titles and objective lines, as the game's tracker)
+	panelBorders = false, -- borders on the quest window, its tabs and the quest tools (Theme.lua T.SkinPanel)
+	currentAlpha = 20,    -- the current quest window's background opacity in percent (0-100)
 	questCard = true,     -- QuestLineage's quest card when an NPC offers a quest
-	questCardStory = false, -- its story section open
+	questCardStory = true, -- its story section open
 	hideGameQuestFrame = true, -- the game's quest window kept out of sight while the card shows (QuestLineage's windows by default)
 	acceptShow = "card", -- on a quest you accept: "card" (a card about it) | "window" (the main window) | "none"
 	acceptedCurrent = true, -- a quest you accept becomes the current quest (the arrow turns to it)
+	worldMapLegendOpen = false, -- the key's card kept open (a click on its tab); else it opens on hover
+	worldMapLegend = true, -- a key on the world map: what each QuestLineage mark means (ZoneMap.lua)
+	patrolPaths = true,   -- the way a wandering quest NPC walks, dashed on both maps (QuestAreas.lua)
+	areaIcons = true,    -- an icon in the middle of each objective area (what it asks: slay, loot, use, talk)
+	plateIcon = "item",  -- the nameplate badge: item (a dropper shows the item it drops, else what it is for) | kind | mark (!)
+	acceptedAsk = true,  -- ask first ("Show the way to this quest?")
 	voiceAutoplay = false, -- the quest card starts WoWTR Voices' Turkish reading by itself
 	corpseRoute = true,   -- while dead: a path to the corpse on the minimap and world map, and the arrow
 	nameplates = true,    -- quest badges and counters on objective creatures' nameplates
 	plateSide = "left",   -- where the badge sits: "left" | "right" | "top"
-	plateColorMode = "status", -- "status" (current quest green, others amber) | "accent" | "difficulty" | "custom"
+	plateColorMode = "difficulty", -- "status" (current quest green, others amber) | "accent" | "difficulty" | "custom"
 	plateColor = { 0.984, 0.749, 0.141 }, -- the custom colour
 	plateScale = 1,
-	plateOffsetX = 0,     -- the badge nudged left (-) or right (+), in pixels
+	plateOffsetX = -5,     -- the badge nudged left (-) or right (+), in pixels
 	plateCount = true,    -- the "3/8" counter beside the badge
 	plateDroppers = true, -- also creatures that drop an item an objective collects
 }
@@ -218,6 +264,42 @@ function QL.Debug(msg)
 	if #e < 50 then e[#e + 1] = tostring(msg) end
 end
 
+-- The game blocked an action QuestLineage may not take ("blocked from an action only available to the
+-- Blizzard UI"): ADDON_ACTION_BLOCKED / ADDON_ACTION_FORBIDDEN name the function. It is kept with what
+-- was going on then (combat, a dungeon, the dungeon locator measuring), so /ql errors says which it was.
+QL.blocked = {}
+-- the last things QuestLineage did to the game's own frames or protected calls, for that report
+local traces = {}
+function QL.Trace(what)
+	traces[#traces + 1] = { t = GetTime and GetTime() or 0, what = what }
+	if #traces > 12 then table.remove(traces, 1) end
+end
+function QL.TraceText(n)
+	local now = GetTime and GetTime() or 0
+	local out = {}
+	for i = #traces, math.max(1, #traces - (n or 6) + 1), -1 do
+		out[#out + 1] = ("%s %.1fs ago"):format(traces[i].what, now - traces[i].t)
+	end
+	return #out > 0 and table.concat(out, "; ") or "nothing traced"
+end
+for _, ev in ipairs({ "ADDON_ACTION_BLOCKED", "ADDON_ACTION_FORBIDDEN" }) do
+	QL.Event(ev, function(event, addon, fn)
+		if addon ~= "QuestLineage" then return end
+		local when = {}
+		if InCombatLockdown and InCombatLockdown() then when[#when + 1] = "in combat" end
+		if QL.PlayerDungeon and QL.PlayerDungeon() then when[#when + 1] = "in a dungeon" end
+		if QL.Locator and QL.Locator.Busy and QL.Locator:Busy() then when[#when + 1] = "dungeon locator measuring" end
+		if QL.DungeonLocatorWanted and QL.DungeonLocatorWanted() then when[#when + 1] = "dungeon map open" end
+		-- the quest card standing in for the game's quest window (QuestCard.lua), which it moves out of sight
+		local qc = rawget(_G, "QuestLineageQuestCard")
+		if qc and qc.IsShown and qc:IsShown() then when[#when + 1] = "quest card " .. tostring(qc.mode) end
+		if QL.gameQuestFrameHidden then when[#when + 1] = "game quest window moved out of sight" end
+		local msg = ("%s: %s (%s) | last: %s"):format(event, tostring(fn), #when > 0 and table.concat(when, ", ") or "nothing special", QL.TraceText(6))
+		QL.blocked[#QL.blocked + 1] = msg
+		QL.Debug(msg)
+	end)
+end
+
 -- Slash commands ------------------------------------------------------------
 
 local function trim(s) return (tostring(s or ""):gsub("^%s+", ""):gsub("%s+$", "")) end
@@ -260,6 +342,8 @@ function QL.Command(msg)
 		if QL.CardDebug then QL.CardDebug() else QL.Chat(L("The arrow is not loaded: quit the game fully and start it again (new files need a restart).")) end
 	elseif cmd == "map" or cmd == "harita" then
 		if QL.ZoneMapDebug then QL.ZoneMapDebug(rest) else QL.Chat(L("The arrow is not loaded: quit the game fully and start it again (new files need a restart).")) end
+	elseif cmd == "dungeon" or cmd == "zindan" then
+		if QL.DungeonDebug then QL.DungeonDebug(rest) end
 	elseif cmd == "bul" or cmd == "find" then
 		if QL.FindCreatures then QL.FindCreatures(rest) end
 	elseif cmd == "plate" or cmd == "plaka" then
@@ -269,11 +353,12 @@ function QL.Command(msg)
 	elseif cmd == "reroute" or cmd == "yenidenhesapla" then
 		if QL.RecalculateRoute then QL.RecalculateRoute() end
 	elseif cmd == "nearby" or cmd == "yakin" or cmd == "yakın" then
-		-- look around now, as if told about nothing yet this session: the card, and its window
+		-- look around now, as if told about nothing yet this session: the card, as when you walk (a
+		-- click on it opens the window; with toasts off the card is only a chat line, so the window opens)
 		if QL.ResetNearbyOffers then QL.ResetNearbyOffers() end
 		local list = QL.CheckNearbyOffers and QL.CheckNearbyOffers(true)
 		if list and #list > 0 then
-			if QL.ShowQuestPreview then QL.ShowQuestPreview(list) end
+			if QL.DB().toasts == false and QL.ShowQuestPreview then QL.ShowQuestPreview(list) end
 		else
 			QL.Chat(L("No quests to take around you right now (your level limit and the plan's search radius apply; not in combat or on a taxi)."))
 		end
@@ -296,8 +381,36 @@ function QL.Command(msg)
 		else QL.ShowAuctionPanel(); QL.AuctionDebug() end
 	elseif cmd == "zone" or cmd == "bolge" or cmd == "bölge" then
 		if QL.ToggleZoneProgress then QL.ToggleZoneProgress() else QL.Chat(L("The arrow is not loaded: quit the game fully and start it again (new files need a restart).")) end
+	elseif cmd == "yenilikler" or cmd == "news" or cmd == "whatsnew" then
+		if QL.ShowWhatsNew then QL.ShowWhatsNew() else QL.Chat(L("The arrow is not loaded: quit the game fully and start it again (new files need a restart).")) end
+	elseif cmd == "ucus" or cmd == "uçuş" or cmd == "flight" then
+		if QL.FlightCardTest then QL.FlightCardTest(rest) else QL.Chat(L("The arrow is not loaded: quit the game fully and start it again (new files need a restart).")) end
 	elseif cmd == "tour" or cmd == "tur" then
 		if QL.StartTour then QL.StartTour() else QL.Chat(L("The arrow is not loaded: quit the game fully and start it again (new files need a restart).")) end
+	elseif cmd == "isaret" or cmd == "işaret" or cmd == "mark" then
+		local id = tonumber(rest)
+		if not id then
+			local f = (C_AddOns and C_AddOns.IsAddOnLoaded) or rawget(_G, "IsAddOnLoaded")
+			local ok, v = false, nil
+			if type(f) == "function" then ok, v = pcall(f, "Questie") end
+			QL.Chat(("QuestLineage: Questie table %s · addon list %s · map icons left to Questie: %s"):format(
+				type(rawget(_G, "Questie")), tostring(ok and v), tostring(QL.LeaveMapsToQuestie and QL.LeaveMapsToQuestie())))
+			QL.Chat("QuestLineage: /ql isaret <quest id>")
+		else
+			QL.Chat(("QuestLineage: %s (%d) · specialFlags %s · repeatable %s"):format(tostring(QL.QuestTitle(id)), id,
+				tostring(QL.Q(id, "specialFlags")), tostring(QL.QuestRepeatable and QL.QuestRepeatable(id))))
+		end
+	elseif cmd == "devriye" or cmd == "patrol" then
+		if QL.PatrolDebug then QL.PatrolDebug(rest) end
+	elseif cmd == "quests" or cmd == "gorevler" or cmd == "görevler" then
+		if QL.ToggleMyQuests then QL.ToggleMyQuests() else QL.Chat(L("The arrow is not loaded: quit the game fully and start it again (new files need a restart).")) end
+	elseif cmd == "spells" or cmd == "yetenek" or cmd == "yetenekler" then
+		if not QL.ToggleSpells then QL.Chat(L("The arrow is not loaded: quit the game fully and start it again (new files need a restart)."))
+		elseif rest == "test" then QL.SpellsTest()
+		elseif rest == "demo" then QL.SpellsDemo()
+		else QL.ToggleSpells() end
+	elseif cmd == "handin" or cmd == "teslim" then
+		if QL.ToggleTurnIns then QL.ToggleTurnIns() else QL.Chat(L("The arrow is not loaded: quit the game fully and start it again (new files need a restart).")) end
 	elseif cmd == "routes" or cmd == "rotalar" then
 		if QL.ShowRoutesWindow then QL.ShowRoutesWindow() end
 	elseif cmd == "gear" or cmd == "ekipman" then
@@ -323,6 +436,10 @@ function QL.Command(msg)
 		QL.Chat("/ql hedef [id]  " .. L("where a quest's objectives come from"))
 		QL.Chat("/ql skill [id]  " .. L("what profession a quest needs, and what you have"))
 		QL.Chat("/ql map [area]  " .. L("what the client gives for a zone's map picture"))
+		QL.Chat("/ql dungeon [area]  " .. L("what the database gives for a dungeon: entrances and quests"))
+		QL.Chat("/ql dungeon test  " .. L("inside a dungeon: position, floors, map art and the database's creatures"))
+		QL.Chat("/ql dungeon map  " .. L("the dungeon map window with your route"))
+		QL.Chat("/ql dungeon map test  " .. L("what the Dungeons tab's map and the map window each drew"))
 		QL.Chat("/ql travel [id]  " .. L("how to get to a quest in another zone or on another continent"))
 		QL.Chat("/ql here  " .. L("where you stand: map id and coordinates"))
 		QL.Chat("/ql actions  " .. L("why the quest item and target panel shows what it shows"))
@@ -333,6 +450,11 @@ function QL.Command(msg)
 		QL.Chat("/ql line  " .. L("why the route line shows on the maps, or not"))
 		QL.Chat("/ql zone  " .. L("how much of your zone you have done"))
 		QL.Chat("/ql tour  " .. L("a short tour of QuestLineage"))
+		QL.Chat("/ql ucus [area]  " .. L("the flight card without flying (again: as if you landed)"))
+		QL.Chat("/ql news  " .. L("what is new in this version (also /ql yenilikler)"))
+		QL.Chat("/ql quests  " .. L("all the quests in your log, in a window of their own"))
+		QL.Chat("/ql devriye [npc]  " .. L("what the quest database knows of a creature's patrol (the target's)"))
+		QL.Chat("/ql isaret <id>  " .. L("whether the quest database calls a quest repeatable (its ! and ? blue)"))
 		QL.Chat("/ql routes  " .. L("your routes: the running one and up to 9 waiting"))
 		QL.Chat("/ql gear  " .. L("your gear against your level, and quest rewards that replace it"))
 		QL.Chat("/ql ah [scan|test]  " .. L("gear upgrades at the auction house (open it first)"))
