@@ -956,6 +956,48 @@ function QL.QuestRepeatable(id)
 	return f ~= nil and f % 2 == 1
 end
 
+-- Rescue and escort quests: the person to free or to walk with is often not there yet when you
+-- arrive (it appears after a moment, or after an event) and you have to wait for it. The game's quest
+-- tag (84 = escort) where the client gives one, else the quest's English name and objective text.
+local WAIT_WORDS = { "^rescue", "^free ", "^save ", "escort", "accompany", "^release ", "^liberate" }
+local waitCache = {}
+function QL.QuestWaitNpc(id)
+	if type(id) ~= "number" then return false end
+	local hit = waitCache[id]
+	if hit ~= nil then return hit end
+	hit = false
+	if C_QuestLog and C_QuestLog.GetQuestTagInfo then
+		local ok, info = pcall(C_QuestLog.GetQuestTagInfo, id)
+		if ok and type(info) == "table" and info.tagID == 84 then hit = true end
+	end
+	if not hit then
+		local texts = { QL.Q(id, "name") }
+		local obj = QL.Q(id, "objectivesText")
+		if type(obj) == "table" then for _, t in ipairs(obj) do texts[#texts + 1] = t end
+		elseif type(obj) == "string" then texts[#texts + 1] = obj end
+		for _, t in ipairs(texts) do
+			if type(t) == "string" then
+				local low = t:lower()
+				for _, w in ipairs(WAIT_WORDS) do
+					if low:find(w) then hit = true; break end
+				end
+			end
+			if hit then break end
+		end
+	end
+	waitCache[id] = hit
+	return hit
+end
+QL.On("INDEX_READY", function() waitCache = {} end)
+
+-- The line that says so, or nil
+function QL.QuestWaitNote(id, ctx)
+	if not QL.QuestWaitNpc(id) then return nil end
+	ctx = ctx or QL.Context()
+	if QL.NodeStatus(id, ctx) == "done" then return nil end
+	return QL.L("Rescue or escort quest: wait at the spot, the person may only appear after a while.")
+end
+
 QL.OBJECTIVE_ICON_PATH ="Interface\\AddOns\\QuestLineage\\Media\\obj_"
 
 -- A logged quest's objectives from the client. Two sources, the longer list wins: C_QuestLog's

@@ -2136,7 +2136,7 @@ local function build()
 		end
 		local nb = navButton(i, def, ny)
 		-- "NEW" on pages with new settings (WhatsNew.lua)
-		local spot = def.id == "dungeons" and "optionsDungeons" or def.id == "gear" and "optionsGear" or def.id == "route" and "optionsFlightCard" or def.id == "appearance" and "optionsAppearance" or nil
+		local spot = def.id == "dungeons" and "optionsDungeons" or def.id == "gear" and "optionsGear" or def.id == "route" and "optionsQuestie" or def.id == "appearance" and "optionsAppearance" or nil
 		if spot and nb and QL.NewDot then QL.NewDot(nb, spot, nb, "RIGHT", -12, 0) end
 		ny = ny - 28
 	end

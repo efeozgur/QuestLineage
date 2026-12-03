@@ -301,9 +301,9 @@ end
 
 -- Where the work of a quest not taken yet is: the nearest spot of its objectives, else of its hand-in.
 -- -> QL.Locate's answer ({ point, dist } or { otherMap }), the stage
-local function workSpot(id)
+local function workSpot(id, only)
 	if not (id and QL.QuestStageTarget and QL.Locate) then return nil end
-	for _, stage in ipairs({ "objective", "turnin" }) do
+	for _, stage in ipairs(only and { only } or { "objective", "turnin" }) do
 		local t = QL.QuestStageTarget(id, stage)
 		if t and t.points and #t.points > 0 then
 			local loc = QL.Locate(t)
@@ -326,8 +326,8 @@ local function workDistance(id)
 end
 
 -- "Show on map": the world map on that spot, the way mark on it
-function QL.ShowQuestOnMap(id)
-	local loc = workSpot(id)
+function QL.ShowQuestOnMap(id, stage)
+	local loc = workSpot(id, stage)
 	local spot = loc and (loc.point or loc.otherMap) -- otherMap is the spot itself
 	if not spot or not (QL.ShowSpotOnWorldMap and QL.ShowSpotOnWorldMap(spot)) then
 		QL.Print(L("No location data"), "warn")

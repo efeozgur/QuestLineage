@@ -67,6 +67,8 @@ function QL.FillQuestTooltip(tip, id, ctx)
 	end
 	local obj = QL.QuestObjectives(id)
 	if obj then tip:AddLine(obj, 1, 1, 1, true) end
+	local waitNote = QL.QuestWaitNote and QL.QuestWaitNote(id, ctx)
+	if waitNote then tip:AddLine(waitNote, 0.96, 0.62, 0.04, true) end
 	local giver, ender = QL.QuestGiver(id), QL.QuestEnder(id)
 	if giver then tip:AddLine(L("Starts: ") .. giver, 0.75, 0.75, 0.75) end
 	if ender then tip:AddLine(L("Ends: ") .. ender, 0.75, 0.75, 0.75) end

@@ -145,6 +145,22 @@ do
 	QL.BuildIndexNow()
 end
 
+-- rescue and escort quests: the person may only appear after a while
+do
+	QL.QUESTS[91] = { name = "Rescue Knot", questLevel = 5, requiredLevel = 1 }
+	QL.QUESTS[92] = { name = "A Plain Errand", questLevel = 5, requiredLevel = 1, objectivesText = { "Escort Bob to the camp." } }
+	QL.ResetData()
+	QL.BuildIndexNow()
+	Check(QL.QuestWaitNpc(91), "'Rescue ...' by its name")
+	Check(QL.QuestWaitNpc(92), "'Escort' in its objective text")
+	Check(not QL.QuestWaitNpc(3), "a normal quest is not")
+	Check(QL.QuestWaitNote(91, QL.TestContext()), "and the note is there")
+	Check(not QL.QuestWaitNote(91, QL.TestContext({ done = { [91] = true } })), "none once it is done")
+	QL.QUESTS[91], QL.QUESTS[92] = nil, nil
+	QL.ResetData()
+	QL.BuildIndexNow()
+end
+
 -- Questie's own list of available quests (its AvailableQuests module, reached through QuestieLoader)
 do
 	local avail = { [3] = true }

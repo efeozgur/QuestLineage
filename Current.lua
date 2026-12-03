@@ -670,6 +670,7 @@ local function build()
 	frame.dungeonsTab = dungeons
 	frame.myQuestsTab = myQuests
 	if QL.NewDot then QL.NewDot(myQuests, "myQuestsTab", myQuests.icon, "TOPRIGHT", 2, 2) end
+	if QL.NewDot and nearbyTab then QL.NewDot(nearbyTab, "nearbyTab", nearbyTab.icon, "TOPRIGHT", 2, 2) end
 	-- "NEW" on its icon (the part of the tab that always shows; WhatsNew.lua)
 	if QL.NewDot then QL.NewDot(dungeons, "dungeonsTab", dungeons.icon, "TOPRIGHT", 2, 2) end
 	frame.planner = planner
@@ -791,7 +792,7 @@ local function whereLine(id, ctx, ready)
 		local who = QL.QuestFinisher(id)
 		if who then
 			local zone = QL.QuestPlace(who.kind, who.id)
-			parts[#parts + 1] = L("Turn in: ") .. who.name .. (zone and (" (" .. zone .. ")") or "")
+			parts[#parts + 1] = (zone and (zone .. " · ") or "") .. L("Turn in: ") .. who.name -- the zone leads: a long line is cut at its end
 		end
 	else
 		for _, o in ipairs(rows) do
@@ -1096,6 +1097,30 @@ local function logRow(i)
 	-- minimise: hide or show this quest's objectives
 	r.fold = foldButton(r, function() if r.questId then QL.ToggleLogObjectives(r.questId) end end)
 	r.fold:SetPoint("TOPRIGHT", -10, -6)
+	-- a quest to hand in: its place on the world map, and the way drawn there (set under the where line)
+	local function turnButton(label, tip1, tip2, action)
+		local b = CreateFrame("Button", nil, r)
+		b:SetSize(34, 14)
+		b:SetFrameLevel((r:GetFrameLevel() or 1) + 4)
+		b.text = T.Text(b, 10, C.accent, nil, true)
+		b.text:SetPoint("CENTER")
+		b.text:SetText(L(label))
+		b:SetScript("OnClick", function() if r.questId then action(r.questId) end end)
+		b:SetScript("OnEnter", function(self)
+			self.text:SetTextColor(unpack(C.text))
+			local tip = QL.Tip(); tip:SetOwner(self, "ANCHOR_SIDE", frame)
+			tip:AddLine(L(tip1), 1, 1, 1); tip:AddLine(L(tip2), 0.7, 0.7, 0.7, true); tip:Show()
+		end)
+		b:SetScript("OnLeave", function(self) self.text:SetTextColor(unpack(C.accent)); QL.Tip():Hide() end)
+		b:Hide()
+		return b
+	end
+	r.turnMap = turnButton("Map", "Show the turn-in on the world map", "Opens the world map there and sets the way mark.", function(id)
+		if QL.ShowQuestOnMap then QL.ShowQuestOnMap(id, "turnin") end
+	end)
+	r.turnWay = turnButton("Way", "Draw the way to the turn-in on the map and point the arrow", "The line is drawn on the world map and the minimap.", function(id)
+		if QL.SetArrowTarget then pcall(QL.SetArrowTarget, id) end
+	end)
 	-- where the quest's item goes (a secure button over it, QL.SyncLogItems): an empty frame
 	r.itemSlot = CreateFrame("Frame", nil, r)
 	r.itemSlot:SetSize(LOG_ITEM, LOG_ITEM)
@@ -1948,18 +1973,40 @@ local function drawLog(y, ctx, currentId)
 			r.sub:Show()
 			y = y - (r.sub:GetStringHeight() or 12) - 3
 		end
-		if where and not plain then
+		local waitNote = not isReady and not r.routeCompleted and QL.QuestWaitNote and QL.QuestWaitNote(id, ctx)
+		if where and (not plain or isReady) then
 			y = y - 2
 			local pc = isReady and ready or C.dim
+			local x = plain and 26 or 33
 			r.pin:ClearAllPoints()
-			r.pin:SetPoint("TOPLEFT", r, "TOPLEFT", 33, y)
+			r.pin:SetPoint("TOPLEFT", r, "TOPLEFT", x, y)
 			r.pin:SetVertexColor(pc[1], pc[2], pc[3], 1)
 			r.where:SetText(where)
 			r.where:SetTextColor(unpack(isReady and { ready[1], ready[2], ready[3] } or C.dim))
+			r.where:ClearAllPoints()
+			r.where:SetPoint("LEFT", r.pin, "RIGHT", 4, 0)
+			-- a quest to hand in: the Map and Way buttons take the right end of the line
+			local buttons = isReady and not r.routeCompleted
+			r.where:SetPoint("RIGHT", r, "RIGHT", buttons and -82 or -18, 0)
+			if buttons then
+				r.turnWay:ClearAllPoints(); r.turnWay:SetPoint("TOPRIGHT", r, "TOPRIGHT", -10, y + 1)
+				r.turnMap:ClearAllPoints(); r.turnMap:SetPoint("TOPRIGHT", r, "TOPRIGHT", -46, y + 1)
+			end
+			r.turnMap:SetShown(buttons); r.turnWay:SetShown(buttons)
 			r.pin:Show(); r.where:Show()
 			y = y - 13
 		else
-			r.pin:Hide(); r.where:Hide()
+			r.pin:Hide(); r.where:Hide(); r.turnMap:Hide(); r.turnWay:Hide()
+		end
+		if waitNote and not plain then
+			-- rescue and escort quests: the person may not be there yet
+			r.sub:SetText(waitNote)
+			r.sub:SetTextColor(0.96, 0.62, 0.04, 1)
+			r.sub:ClearAllPoints()
+			r.sub:SetPoint("TOPLEFT", r, "TOPLEFT", 34, y - 2)
+			r.sub:SetWidth(width)
+			r.sub:Show()
+			y = y - (r.sub:GetStringHeight() or 12) - 5
 		end
 		r.fold:SetShown(not plain and not r.routeCompleted and not isReady and #objs > 0)
 		T.FoldGlyph(r.fold, r.fold.text, open)

@@ -1,8 +1,16 @@
 # Changelog
 
-## 0.2.6 (unreleased)
+## 0.2.6 (2026-12-03)
 
 ### New
+- **Quests to hand in show their zone, with Map and Way buttons.** In the current window's list the
+  turn-in line now starts with the zone ("Zone · Turn in: Name · 640 yd", so a long name is cut, not the
+  zone) and also shows in the simple look. Two small buttons on it: Map opens the world map on the
+  turn-in with the way mark, Way draws the route there on the world map and minimap and points the arrow.
+- **Rescue and escort quests say you may have to wait.** The person to free or to walk with often is not
+  there yet when you arrive and shows up after a while. Such quests (the game's escort tag, else
+  "Rescue / Free / Escort / Accompany" in the English name or objective) get an orange note in the
+  quest tooltip and on their list card.
 - **The whole "Do now" part can be hidden.** A switch on the Quest window page; off, the window is the quest list alone (with its Quests | Route tabs). The arrow and routes keep working.
 - **The "Do now" lines can be hidden.** "Also here", "Next" and the Postpone | Plan buttons under the objectives are off by default now; a switch on the Quest window page brings them back. Back to route and the route's end card stay.
 - **The quest list in two tabs: Quests | Route.** The route's stops leave the quest filters and get a tab of their own (with My routes and Recalculate); Quests keeps All, Zone, Class and Chain as small filters.
@@ -58,6 +66,7 @@
   click to point the arrow. On a continent map, the zone open on the Zones tab as before.
 
 ### Changed
+- **New defaults: the author's own settings.** Fresh installs start with the quest list as cards at full opacity with panel borders, the quest tools panel on, QuestLineage's map icons off (Questie draws them), the Where? bar as a row, the flight card on, the plan looking 1250 yd out and 3 levels above you, nearby quests within 250 yd, zone progress at your level ±13 and the gear window 55 px from the character window. Nobody's saved settings change.
 - **Zone progress: which levels to show.** A slider under the map, "Levels around yours" (±N, the
   right end means all): quests you have not taken and that fall outside the range leave the map and
   the REMAINING list; what is in your log always stays.

@@ -18,27 +18,27 @@ local L = QL.L
 local MEDIA = "Interface\\AddOns\\QuestLineage\\Media\\"
 
 QL.WHATS_NEW = {
-	version = "0.2.5",
+	version = "0.2.6",
 	slides = {
-		{ tag = "new", title = "The game's own look", icon = "nav_class",
+		{ tag = "new", title = "Follows Questie", icon = "nav_quests",
 			points = {
-				"A Blizzard theme: the game's frames, gold title plaques, red buttons and check boxes on every QuestLineage window.",
-				"A simple quest list, written as the game's tracker writes it.",
-				"The Where? bar with the game's own icons.",
+				"With Questie loaded, plans and routes only offer the quests it draws a ! for: no more holiday quests or givers who are not there.",
+				"A route drops a quest that can no longer be taken, and says so.",
+				"/ql questie shows what it finds; a switch in the settings turns it off.",
 			},
-			try = function() if QL.OpenOptions then QL.OpenOptions("appearance") end end },
-		{ tag = "new", title = "Your quests, easier to follow", icon = "nav_quests",
+			try = function() if QL.OpenOptions then QL.OpenOptions("route") end end },
+		{ tag = "new", title = "Quests to hand in", icon = "nav_quests",
 			points = {
-				"All my quests: a fourth tab beside the quest window, every quest in your log in a window of its own.",
-				"A creature's nameplate shows the very item it drops for your quest; the maps show what each objective asks.",
-				"A wandering quest NPC: its route shows on the maps, and the arrow meets it on the way.",
+				"The list shows the zone first, with Map and Way buttons that open the map on the turn-in and draw the road.",
+				"Walking into a city lists what you can hand in there.",
+				"Rescue and escort quests say you may have to wait for the person to appear.",
 			},
 			try = function() if QL.ShowMyQuests then QL.ShowMyQuests() end end },
-		{ tag = "better", title = "Also new", icon = "svc_more",
+		{ tag = "new", title = "Nearby quests and new skills", icon = "svc_more",
 			points = {
-				"The quest window down to 0 % opacity, its borders only if you want them.",
-				"Asked first before the arrow turns to a quest you accept.",
-				"The quest tools panel folds away, and is off until you turn it on.",
+				"Nearby quests: a fifth tab, the quests around you, nearest first.",
+				"After the class trainer: the skills you learned, upgrades against your action bars, Replace and Place.",
+				"The quest list under zone headings, and a Quests | Route tab pair.",
 			},
 			try = function() if QL.OpenOptions then QL.OpenOptions("tracking") end end },
 	},
@@ -46,8 +46,8 @@ QL.WHATS_NEW = {
 
 -- "NEW" dots on the features themselves (QL.NewDot): a key per spot, shown for this version only
 QL.NEW_SPOTS = {
-	myQuestsTab = { version = "0.2.5", tip = "Every quest in your log in a window of its own" },
-	optionsAppearance = { version = "0.2.5", tip = "The Blizzard theme: the game's own frames" },
+	nearbyTab = { version = "0.2.6", tip = "The quests around you, nearest first" },
+	optionsQuestie = { version = "0.2.6", tip = "Plans follow Questie's list of available quests" },
 }
 
 local TAGS = { new = "NEW", better = "BETTER", fix = "FIX" }

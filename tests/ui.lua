@@ -2445,6 +2445,8 @@ Check(cur.logRows[1].objs[2] and cur.logRows[1].objs[2].shown, "one line per obj
 Eq(cur.logRows[1].objs[2].count.text, "3/5", "its counter on the right")
 Check(cur.logRows[1].objs[2].bar.shown, "and a bar under it")
 Check(cur.logRows[1].where.shown, "a where-to-go line")
+Eq(cur.logRows[1].turnMap.shown, false, "no Map button on a quest that is not ready to hand in")
+Eq(cur.logRows[1].turnWay.shown, false, "nor a Way button")
 -- the simple look: no card or bar, "- Boar Ribs: 3/5" lines, the level before the title
 do
 	QL.Set("currentLogStyle", "simple")
@@ -3302,7 +3304,7 @@ do
 	QL.CurrentQuest = function() return 3 end
 	-- off by default; a save from before (which holds a copy of the old default, on) is turned off
 	-- once at login, and whoever turns it on afterwards keeps it on
-	Eq(QL.defaults.questActions, false, "the quest tools panel is off by default")
+	Eq(QL.defaults.questActions, true, "the quest tools panel is on by default")
 	QL.DB().questActionsOffV1, QL.DB().questActions = nil, true
 	for _, fn in ipairs(QL.handlers.LOGIN or {}) do pcall(fn) end
 	Eq(QL.DB().questActions, false, "an older save: turned off once")
@@ -4727,7 +4729,7 @@ do
 	Check(w and w.shown, "the window shows")
 	Eq(QL.whatsNewShown.index, 1, "on the first page")
 	Eq(w.title.text, "QuestLineage has been updated", "its heading")
-	Eq(w.slideTitle.text, "The game's own look", "the first page's title: the release's headline")
+	Eq(w.slideTitle.text, "Follows Questie", "the first page's title: the release's headline")
 	Check(n <= 4, "four pages at most")
 	for _, sl in ipairs(QL.WHATS_NEW.slides) do Check(#sl.points >= 2 and #sl.points <= 3, "two or three short points: " .. sl.title) end
 	Check(w.points[1].text.text ~= "", "with its points")
@@ -4799,8 +4801,8 @@ do
 	QuestLineageDB.tourDone, QuestLineageDB.newSeen, QuestLineageDB.newDotsOff = true, nil, nil
 	QL.NewDotRefresh()
 	-- this version's spot: the All my quests side tab; the last version's spots are gone
-	local tab = QuestLineageMyQuestsButton
-	Check(tab and tab.newDot, "the All my quests tab has a dot")
+	local tab = QuestLineageNearbyButton
+	Check(tab and tab.newDot, "the Nearby quests tab has a dot")
 	Eq(tab.newDot.shown, true, "shown after an update")
 	local rail = QuestLineageFrame.dungeonsTab
 	Check(not (rail.newDot and rail.newDot.shown), "the last version's dots are gone (Dungeons rail)")
@@ -4808,7 +4810,7 @@ do
 	tab.newDot.scripts.OnLeave(tab.newDot)
 	tab.scripts.OnClick(tab)
 	Eq(tab.newDot.shown, false, "a click: seen, the dot goes")
-	Eq(QuestLineageDB.newSeen.myQuestsTab, true, "kept")
+	Eq(QuestLineageDB.newSeen.nearbyTab, true, "kept")
 	if QuestLineageMyQuests then QuestLineageMyQuests:Hide() end
 	local side = tab
 	-- the settings menu: Appearance (the Blizzard theme)
@@ -4818,7 +4820,7 @@ do
 		local b = _G["QuestLineageOptionsPage" .. i]
 		if b and b.newDot then found = found + 1 end
 	end
-	Eq(found, 1, "the settings page with this version's new setting is marked new (Appearance)")
+	Eq(found, 1, "the settings page with this version's new setting is marked new (Route)")
 	-- a new player: none at all (the tour explains instead)
 	QuestLineageDB.tourDone, QuestLineageDB.whatsNewSeen, QuestLineageDB.newSeen = nil, nil, nil
 	QL.CheckWhatsNew()
