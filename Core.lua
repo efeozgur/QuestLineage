@@ -64,6 +64,8 @@ QL.defaults = {
 	quickBarTipCount = 3, -- how many places the tip lists (1-5)
 	serviceArriveClose = true, -- a "Where?" place reached: say so and take the arrow away (or back to the route)
 	quickBarCycle = 10,   -- seconds in which a repeated click moves to the next nearest (3-30)
+	quickBarView = "large", -- the "more" panel: large | small | list | table
+	quickBarPick = true, -- a click on a category opens a list of its places to choose from (off: the nearest at once, again for the next)
 	quickBar = true,      -- the "Where?" quick bar under the arrow
 	toasts = true,        -- results and errors as notification cards (off: in the chat)
 	theme = "blizzard",   -- the window palette (Theme.lua THEMES); Blizzard (the game's own frames) by default
@@ -426,6 +428,8 @@ function QL.Command(msg)
 	elseif cmd == "gear" or cmd == "ekipman" then
 		if rest == "test" and QL.GearWindowTest then QL.GearWindowTest()
 		elseif QL.ShowGearWindow then QL.ShowGearWindow() else QL.Chat(L("The arrow is not loaded: quit the game fully and start it again (new files need a restart).")) end
+	elseif cmd == "npc" then
+		if QL.NpcDebug then QL.NpcDebug(rest) end
 	elseif cmd == "here" or cmd == "burasi" then
 		local map, x, y
 		if QL.PlayerPosition then map, x, y = QL.PlayerPosition() end

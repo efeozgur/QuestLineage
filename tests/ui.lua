@@ -2060,6 +2060,17 @@ do
 	Check(tostring(b.icon.texture):find("Icons", 1, true), "on again")
 end
 qb.buttons[1].scripts.OnClick(qb.buttons[1])
+do
+local sl = QuestLineageServiceList
+Check(sl and sl.shown, "a click opens the list to choose from")
+Check(sl.rows[1].shown and sl.rows[1].name.text == "Grezz", "the nearest first")
+Check(sl.rows[1].dist.text ~= "", "with its distance")
+qb.buttons[1].scripts.OnClick(qb.buttons[1])
+Eq(sl.shown, false, "a second click on the same icon closes it")
+qb.buttons[1].scripts.OnClick(qb.buttons[1])
+sl.rows[1].scripts.OnClick(sl.rows[1])
+Eq(sl.shown, false, "a pick closes the list")
+end
 Eq(QL.ArrowTarget().kind, "place", "the arrow points at a place")
 QL.UpdateArrow()
 Eq(arrow.title.text, "Grezz", "the nearest friendly repairer (not the Alliance smith next to you)")
@@ -2086,6 +2097,38 @@ local fishing
 for _, part in ipairs(qpnl.parts) do if part.key == "prof:Fishing" then fishing = part end end
 Check(fishing and fishing.shown, "Fishing is there even when not learnt")
 Eq(fishing.active, false, "not lit: not known")
+do
+-- the panel's search and views
+Check(QL.QuickPanelMatch("prof:Fishing", "fish"), "search: a profession by name")
+Check(QL.QuickPanelMatch("pet", " Pet "), "search: the pet trainer, case and spaces ignored")
+Check(not QL.QuickPanelMatch("repair", "fish"), "search: no match")
+qpnl.search:SetText("fish")
+qpnl.search.scripts.OnTextChanged(qpnl.search)
+local kept = 0
+for _, part in ipairs(qpnl.parts) do if part.key then kept = kept + 1 end end
+Check(kept >= 1 and kept <= 2, "the search keeps only what matches: " .. kept)
+qpnl.search:SetText("zzzz")
+qpnl.search.scripts.OnTextChanged(qpnl.search)
+kept = 0
+for _, part in ipairs(qpnl.parts) do if part.key then kept = kept + 1 end end
+Eq(kept, 0, "nothing matches: no tiles")
+Eq(qpnl.empty.shown, true, "and says so")
+qpnl.search:SetText("")
+qpnl.search.scripts.OnTextChanged(qpnl.search)
+for _, v in ipairs({ "small", "list", "table", "large" }) do
+	qpnl.viewButtons[v].scripts.OnClick(qpnl.viewButtons[v])
+	Eq(QL.DB().quickBarView, v, "the view is kept: " .. v)
+	for _ = 1, 60 do qpnl.scripts.OnUpdate(qpnl, 0.02) end
+	kept = 0
+	for _, part in ipairs(qpnl.parts) do if part.key then kept = kept + 1 end end
+	Check(kept >= 18 + 14, v .. " view shows every category: " .. kept)
+end
+QL.DB().quickBarView = "table"
+qpnl.viewButtons.table.scripts.OnClick(qpnl.viewButtons.table)
+for _ = 1, 60 do qpnl.scripts.OnUpdate(qpnl, 0.02) end
+Check(qpnl.rows.repair and qpnl.rows.repair.near.text ~= "…", "table rows get their nearest creature")
+qpnl.viewButtons.large.scripts.OnClick(qpnl.viewButtons.large)
+end
 local before = 0
 for _ in pairs(qpnl.tiles) do before = before + 1 end
 qb.more.scripts.OnClick(qb.more)

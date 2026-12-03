@@ -36,6 +36,7 @@ QL.SERVICES = {
 	{ key = "mail", label = "Mailbox", icon = "mail", group = "services" },
 	{ key = "weaponmaster", label = "Weapon master", icon = "weaponmaster", group = "trainers" },
 	{ key = "riding", label = "Riding trainer", icon = "riding", group = "trainers" },
+	{ key = "pet", label = "Pet trainer", icon = "stable", group = "trainers" },
 	{ key = "reagent", label = "Reagents", icon = "reagent", group = "vendors" },
 	{ key = "trade", label = "Trade supplies", icon = "trade", group = "vendors" },
 	{ key = "weapon", label = "Weapons", icon = "weapon", group = "vendors" },
@@ -87,6 +88,7 @@ function QL.ClassifyNpc(flags, sub, name)
 		end
 		if find(s, "weapon master") or find(s, "weapon trainer") then add("weaponmaster"); matched = true end
 		if find(s, "riding") then add("riding"); matched = true end
+		if find(s, "pet trainer") or find(s, "beast training") then add("pet"); matched = true end
 	end
 	if has(flags, FLAG.VENDOR) then
 		if find(s, "food") or find(s, "drink") or find(s, "baker") or find(s, "butcher") or find(s, "innkeeper") or has(flags, FLAG.INNKEEPER) then add("food") end
@@ -356,6 +358,14 @@ function QL.NearestServices(key, count)
 				local x, y = QL.ProjectToMap(p.map, p.x, p.y, map)
 				if x then
 					list[#list + 1] = { kind = e[1], id = e[2], x = x * w, y = y * h, srcMap = p.map }
+				else
+					-- not on this map (another city, a map that does not hold it): by world position, when
+					-- both are on one continent; the spot stays on its own map
+					local inst, wx, wy = QL.WorldPoint(p.map, p.x, p.y)
+					if inst then
+						list[#list + 1] = { kind = e[1], id = e[2], inst = inst, wx = wx, wy = wy, srcMap = p.map,
+							own = { map = p.map, x = p.x, y = p.y } }
+					end
 				end
 			end
 		end
@@ -363,11 +373,21 @@ function QL.NearestServices(key, count)
 	end
 	-- nearest spot per NPC, then the nearest NPCs
 	local me = { px * w, py * h }
+	local pinst, pwx, pwy = QL.WorldPoint(map, px, py)
 	local best = {}
 	for _, p in ipairs(list) do
-		local d = math.sqrt((p.x - me[1]) ^ 2 + (p.y - me[2]) ^ 2)
+		local d, spot
+		if p.inst then
+			if p.inst == pinst and pwx then
+				d = math.sqrt((p.wx - pwx) ^ 2 + (p.wy - pwy) ^ 2)
+				spot = p.own
+			end
+		else
+			d = math.sqrt((p.x - me[1]) ^ 2 + (p.y - me[2]) ^ 2)
+			spot = { map = map, x = p.x / w, y = p.y / h }
+		end
 		local k = p.kind .. p.id
-		if not best[k] or d < best[k].dist then best[k] = { kind = p.kind, id = p.id, dist = d, srcMap = p.srcMap, spot = { map = map, x = p.x / w, y = p.y / h } } end
+		if d and (not best[k] or d < best[k].dist) then best[k] = { kind = p.kind, id = p.id, dist = d, srcMap = p.srcMap, spot = spot } end
 	end
 	local out = {}
 	for _, b in pairs(best) do out[#out + 1] = b end
@@ -383,4 +403,62 @@ function QL.NearestServices(key, count)
 		b.mapName = QL.MapName(b.srcMap)
 	end
 	return out
+end
+
+-- /ql npc [id]: what the quest database holds on a creature (the target's by default) and which service
+-- categories it lands in, so a trainer or vendor the Where? bar misses can be traced.
+function QL.NpcDebug(arg)
+	local id = tonumber(arg)
+	if not id and type(arg) == "string" and arg ~= "" and QL.SearchNpcs then
+		local ok, rows = pcall(QL.SearchNpcs, arg)
+		if ok and type(rows) == "table" and rows[1] then id = rows[1].id end
+	end
+	if not id and UnitGUID then
+		local ok, guid = pcall(UnitGUID, "target")
+		if ok and type(guid) == "string" then id = tonumber(select(6, strsplit("-", guid))) end
+	end
+	if not id then QL.Chat("/ql npc [id]: target a creature or give its number."); return end
+	local name, sub, flags, fr = QL.N(id, "name"), QL.N(id, "subName"), QL.N(id, "npcFlags"), QL.N(id, "friendlyToFaction")
+	QL.Chat(("npc %d %s · subName [%s] · npcFlags %s · friendlyToFaction [%s]"):format(
+		id, tostring(name), tostring(sub), tostring(flags), tostring(fr)))
+	local cats = QL.ClassifyNpc(flags, sub, name)
+	QL.Chat("categories: " .. (#cats > 0 and table.concat(cats, ", ") or "none")
+		.. " · friendly to you: " .. tostring(friendly(id)))
+	local spawns = QL.N(id, "spawns")
+	local n = 0
+	if type(spawns) == "table" then for _ in pairs(spawns) do n = n + 1 end end
+	QL.Chat("spawn zones: " .. n)
+	-- where the database puts it: the raw spawn lists (area id, how many, the first spot 0-100) and the map
+	-- spots they turn into (uiMap id, 0-1), so a creature that is not where the arrow says can be traced
+	if type(spawns) == "table" then
+		for area, list in pairs(spawns) do
+			local first = type(list) == "table" and list[1]
+			local zoneName = QL.AreaName and QL.AreaName(area) or nil
+			QL.Chat(("  area %s%s: %d spots, first %s, %s"):format(tostring(area), zoneName and (" (" .. tostring(zoneName) .. ")") or "",
+				type(list) == "table" and #list or 0, type(first) == "table" and tostring(first[1]) or "?",
+				type(first) == "table" and tostring(first[2]) or "?"))
+		end
+	end
+	for i, p in ipairs(QL.SpawnPoints("npc", id)) do
+		if i > 3 then break end
+		QL.Chat(("  map %s at %.3f, %.3f"):format(tostring(p.map), tonumber(p.x) or 0, tonumber(p.y) or 0))
+	end
+	for _, k in ipairs(cats) do
+		local list = QL.index and QL.index.services and QL.index.services[k]
+		local near = QL.NearestServices and QL.NearestServices(k, 3) or {}
+		local first = near[1]
+		QL.Chat(("%s: %d in the index · %d found near you%s"):format(k, list and #list or 0, #near,
+			first and (" · nearest " .. tostring(first.name) .. " " .. math.floor(first.dist or 0) .. " yd") or ""))
+	end
+	local map = QL.PlayerPosition and QL.PlayerPosition()
+	QL.Chat("your map: " .. tostring(map))
+end
+
+-- What the "more" panel's details say of a category: its nearest creature (name, subtitle, distance, zone
+-- name) and how many creatures the index holds for it. Cheap after the first call per map.
+function QL.ServiceBrief(key)
+	local count = #entriesFor(key)
+	local first = QL.NearestServices(key, 1)[1]
+	if not first then return { count = count } end
+	return { name = first.name, sub = first.sub, dist = first.dist, mapName = first.mapName, count = count }
 end

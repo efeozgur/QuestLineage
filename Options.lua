@@ -433,6 +433,8 @@ local ROWS = {
 		label = "Count holiday quests as available", note = "Midsummer, Brewfest, Hallow's End and the like are listed in the quest database all year, but the game gives them only while the event runs, and QuestLineage cannot tell when that is. Off: they stay out of plans, zone lists and suggestions until you have them in your log." },
 	{ key = "followQuestie", page = "route", group = "Planning", questieOnly = true,
 		label = "Offer only the quests Questie shows", note = "While Questie is loaded and ready, a quest it does not draw a ! for (a holiday out of season, a hidden or unavailable quest) is left out of plans, zone lists and suggestions. Quests already in your log are never left out. Off: QuestLineage's own rules decide." },
+	{ key = "quickBarPick", page = "where", group = "Tips and clicks", parent = "quickBar",
+		label = "A click opens a list to choose from", note = "The places of that kind, nearest first, with their zone and distance. Off: a click points at the nearest and a second click at the next." },
 }
 
 -- which kinds each map shows (QuestIcons.lua: wIcon_<group> world map, mIcon_<group> minimap)

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.7 (unreleased)
+
+### New
+- **Where? bar: a click opens a list to choose from.** Instead of clicking again and again for the next nearest place, a click on any category (on the bar or in the "more" panel) opens a list of its places, nearest first, each with its title, zone and distance; a click on a row points the arrow there. Switch it off in the Where? settings to get the old behaviour (nearest first, a second click for the next).
+- **Places in other cities now count.** The nearest-place search only took places the map you stand on could show, so standing in Thunder Bluff the pet trainer in Orgrimmar never turned up. Places on the same continent are now found by their position in the world.
+- **The Where? bar's "more" panel: search and four views.** A search field filters the categories as you type ("pet", "fish", "tamir"), and four buttons switch the look: Large (icon, name and how far the nearest one is), Small (icons only), List (the nearest creature beside each category) and Table (category, nearest, zone, distance, how many are known). Your pick is kept (`quickBarView`). The details fill in a few at a time, so opening stays quick; a long list scrolls.
+- **Pet trainer in the Where? bar.** Hunters' pet trainers ("Pet Trainer", "Beast Training") were not in any category, so the bar never found them. They are now under Trainers in the "more" panel.
+
 ## 0.2.6 (2026-12-03)
 
 ### New
