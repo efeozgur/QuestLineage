@@ -2288,6 +2288,7 @@ Eq(cur.logHead.shown, true, "Quests header shown")
 Check(cur.logHead.text.text:find("QUESTS", 1, true), "header text: " .. cur.logHead.text.text)
 -- the "do now" guide: the label, also here, next, postpone, plan
 do
+	QL.DB().currentGuide = true -- off by default; this block tests it
 	Check(cur.label.text:find("DO NOW", 1, true), "label says what to do now: " .. cur.label.text)
 	local saved = { QuestTarget = QL.QuestTarget, WorldPoint = QL.WorldPoint, Locate = QL.Locate, QuestDistance = QL.QuestDistance }
 	-- quest 3 (current) and quest 2 have spots 100 yd apart on one continent
@@ -2336,6 +2337,24 @@ do
 	QL.DB().page = savedPage
 	for k, v in pairs(saved) do QL[k] = v end
 	QL.ResetContext()
+	-- off (the default): no also-here / next lines, no Postpone | Plan
+	QL.DB().currentGuide = false
+	QL.RefreshCurrent()
+	Eq(cur.guide.together.shown, false, "no also-here line when the guide is off")
+	Eq(cur.guide.after.shown, false, "no next line")
+	Eq(cur.guide.postpone.shown, false, "no Postpone button")
+	Eq(cur.guide.plan.shown, false, "no Plan button")
+end
+-- the "Do now" part can be switched off: the list alone
+do
+	QL.DB().currentSection = false
+	QL.RefreshCurrent()
+	Eq(cur.title.shown, false, "no current quest title when the section is off")
+	Eq(cur.label.shown, false, "no Do now label")
+	Eq(cur.logHead.shown, true, "the list stays")
+	QL.DB().currentSection = true
+	QL.RefreshCurrent()
+	Eq(cur.title.shown, true, "back when it is on")
 end
 -- the EN | TR pill on the list header
 do
@@ -2494,31 +2513,80 @@ QL.Set("currentLogMax", 15)
 QL.LogQuests = function() return { 2, 6, 10 } end
 QL.RefreshCurrent()
 local groups = QL.FilterLogQuests({ 2, 6, 10 }, QL.Context())
-Eq(#cur.logChips, 5, "five filter chips including route")
-Check(cur.logChips[4].point[3] < cur.logChips[1].point[3], "secondary filters are on their own line")
+Eq(#cur.logChips, 4, "four filter chips; route is a tab")
+Eq(#cur.logTabs, 2, "two tabs, Quests and Route")
+Check(cur.logTabs[1].point[3] > cur.logChips[1].point[3], "the filters sit under the tabs")
 Check(cur.logChips[1].text.text:find("All", 1, true) and cur.logChips[1].active, "All, on by default: " .. cur.logChips[1].text.text)
-Check(cur.logChips[5].text.text:find("Chain", 1, true), "Chain chip")
-Check(cur.logChips[5].text.text:find(tostring(#groups.chain), 1, true), "with its count")
+Check(cur.logChips[4].text.text:find("Chain", 1, true), "Chain chip")
+Check(cur.logChips[4].text.text:find(tostring(#groups.chain), 1, true), "with its count")
 local function listedIds()
 	local out = {}
 	for _, r in ipairs(cur.logRows) do if r.shown then out[#out + 1] = r.questId end end
 	return out
 end
 Eq(#listedIds(), 3, "all three listed")
-cur.logChips[5].scripts.OnClick(cur.logChips[5])
+do
+	-- zone headings: the list is grouped, a folded group keeps its heading and loses its rows
+	local ctx = QL.Context()
+	local ids = QL.LogQuests(ctx)
+	local zg = QL.LogZoneGroups(ids, ctx)
+	local count = 0
+	for _, g in ipairs(zg) do count = count + #g.ids end
+	Eq(count, #ids, "every quest sits in a zone group")
+	local heads = 0
+	for _, h in ipairs(cur.zoneHeads or {}) do if h.shown then heads = heads + 1 end end
+	Eq(heads, #zg, "a heading per zone group")
+	-- order: nearest quest's zone first (after yours), or by name
+	do
+		local real, ids2 = QL.QuestDistance, { 101, 102, 103 }
+		local names = { [101] = "Zeta", [102] = "Alpha", [103] = "Mid" }
+		local dist = { [101] = 50, [102] = 900, [103] = nil }
+		local realName = QL.QuestGroupName
+		QL.QuestGroupName = function(id) return names[id] end
+		QL.QuestDistance = function(id) return dist[id] end
+		QL.DB().currentLogZoneSort = "distance"
+		local g = QL.LogZoneGroups(ids2, ctx)
+		Eq(g[1].name .. g[2].name .. g[3].name, "ZetaAlphaMid", "nearest zone first, unknown last")
+		QL.DB().currentLogZoneSort = "name"
+		g = QL.LogZoneGroups(ids2, ctx)
+		Eq(g[1].name .. g[2].name .. g[3].name, "AlphaMidZeta", "by name")
+		QL.DB().currentLogZoneSort = "distance"
+		QL.QuestDistance, QL.QuestGroupName = real, realName
+	end
+	if zg[1] then
+		QL.DB().logZoneFolded = { [zg[1].name] = true }
+		QL.RefreshCurrent()
+		Eq(#listedIds(), #ids - #zg[1].ids, "a folded zone hides its rows")
+		QL.DB().logZoneFolded = {}
+		QL.RefreshCurrent()
+		Eq(#listedIds(), #ids, "unfolded again")
+	end
+end
+cur.logChips[4].scripts.OnClick(cur.logChips[4])
 Eq(QL.DB().currentLogFilter, "chain", "chain filter chosen")
 Eq(#listedIds(), #groups.chain, "only chain quests listed")
 Check(#groups.chain < 3, "quest 10 has no chain, so the filter drops it")
 for _, qid in ipairs(listedIds()) do Check(QL.ChainSummary(qid, QL.Context()), "listed quest is in a chain: " .. qid) end
-Eq(cur.logChips[5].active, true, "its chip lit")
+Eq(cur.logChips[4].active, true, "its chip lit")
 -- an empty filter says so
 local realFilter = QL.FilterLogQuests
 QL.FilterLogQuests = function(...) local g = realFilter(...); g.class = {}; return g end
-cur.logChips[4].scripts.OnClick(cur.logChips[4])
+cur.logChips[3].scripts.OnClick(cur.logChips[3])
 Eq(#listedIds(), 0, "no class quests")
 Eq(cur.logMore.text, "No quests under this filter", "says so")
 cur.logChips[1].scripts.OnClick(cur.logChips[1])
 QL.FilterLogQuests = realFilter
+do
+	-- tabs: Route hides the filters, Quests brings back the last filter
+	cur.logChips[4].scripts.OnClick(cur.logChips[4])
+	cur.logTabs[2].scripts.OnClick(cur.logTabs[2])
+	Eq(QL.DB().currentLogFilter, "route", "the Route tab")
+	Eq(cur.logChips[1].shown, false, "the filters hide on the Route tab")
+	cur.logTabs[1].scripts.OnClick(cur.logTabs[1])
+	Eq(QL.DB().currentLogFilter, "chain", "the Quests tab returns to the last filter")
+	Eq(cur.logChips[1].shown, true, "and shows the filters again")
+	cur.logChips[1].scripts.OnClick(cur.logChips[1])
+end
 QL.LogQuests = realLog
 QL.RefreshCurrent()
 -- abandoning a quest: the cross on the window, a confirmation, the quest log's own calls
@@ -3477,20 +3545,20 @@ do
 	Eq(cur.logRows[2].questId, 2, 'second route quest follows')
 	Eq(cur.logRows[3].questId, 10, 'outside quest remains visible')
 	Check(not cur.logRows[3].title.text:find('◆', 1, true), 'outside quest has no route marker')
-	cur.logChips[2].scripts.OnClick(cur.logChips[2])
+	cur.logTabs[2].scripts.OnClick(cur.logTabs[2])
 	Eq(QL.DB().currentLogFilter, 'route', 'route tab selects route filter')
 	Eq(cur.logRows[1].questId, 6, 'route tab starts with first stop')
 	Eq(cur.logRows[2].questId, 2, 'route tab keeps route order')
 	Eq(cur.logRows[3].questId, 3, 'route tab includes the current quest')
-	Eq(cur.logChips[2].active, true, 'route tab is active')
+	Eq(cur.logTabs[2].active, true, 'route tab is active')
 	Eq(cur.logRows[4] and cur.logRows[4].shown, false, 'outside quests are excluded')
-	Check(cur.logChips[2].text.text:find('Route', 1, true), 'route tab has a descriptive label')
+	Check(cur.logTabs[2].text.text:find('Route', 1, true), 'route tab has a descriptive label')
 	Check(cur.logRows[1].title.text:find('1.', 1, true), 'route tab displays the stop number inline')
 	QL.LogQuests = function() return {} end
 	QL.RefreshCurrent()
 	Eq(cur.logRows[1].questId, 6, 'route tab works when the remaining stops are not in the quest log')
 	QL.LogQuests = function() return {10, 2, 6} end
-	cur.logChips[1].scripts.OnClick(cur.logChips[1])
+	cur.logTabs[1].scripts.OnClick(cur.logTabs[1])
 	QL.RouteInfo = function() return {order = {6, 3}, index = 2, total = 3} end
 	QL.RefreshCurrent()
 	Check(cur.label.text:find('Route 3/3', 1, true), 'completed stops keep their original route count')
@@ -3502,9 +3570,9 @@ do
 	QL.RefreshCurrent()
 	Check(not cur.label.text:find('Off route', 1, true), 'no outside label without an active route')
 	Check(not cur.logRows[1].sub.text:find('Route', 1, true), 'route labels disappear when route stops')
-	cur.logChips[2].scripts.OnClick(cur.logChips[2])
+	cur.logTabs[2].scripts.OnClick(cur.logTabs[2])
 	Eq(cur.logMore.text, 'No active route', 'route tab explains the empty state')
-	cur.logChips[1].scripts.OnClick(cur.logChips[1])
+	cur.logTabs[1].scripts.OnClick(cur.logTabs[1])
 	QL.RouteInfo, QL.RouteActive, QL.CurrentQuest, QL.LogQuests = oldInfo, oldActive, oldCurrent, oldLog
 end
 
@@ -4413,6 +4481,20 @@ do
 	if QuestLineageFrame then QuestLineageFrame:Hide() end
 end
 
+-- the quest card follows a language change while it is open
+do
+	QL.Set("lang", "en")
+	QL.ShowQuestCardMode("detail", 3)
+	local c = QuestLineageQuestCard
+	local before = c.accept.label.text
+	Eq(before, "Accept", "English")
+	QL.Set("lang", "tr")
+	Check(c.accept.label.text ~= "Accept", "the open card is redrawn in Turkish at once: " .. tostring(c.accept.label.text))
+	QL.Set("lang", "en")
+	Eq(c.accept.label.text, "Accept", "and back")
+	c:Hide()
+end
+
 -- the zone progress window: by hand, and by itself on a first visit
 do
 	local before = #QL.errors
@@ -4907,6 +4989,29 @@ end
 	Check(not obj, "and no objective icons")
 	ctx.complete = {}
 	QL.ClearQuestIcons()
+	-- in progress: never a ? (that means "hand in")
+	local early = false
+	for _, e in ipairs(QL.QuestMapIcons(1411, ctx)) do if e.id == 3 and e.kind == "query" then early = true end end
+	Check(not early, "a quest in progress has no ?")
+	-- a timed quest whose time ran out (failed): no icon of it at all
+	ctx.failed = { [3] = true }
+	QL.ClearQuestIcons()
+	local failedIcons = 0
+	for _, e in ipairs(QL.QuestMapIcons(1411, ctx)) do if e.id == 3 then failedIcons = failedIcons + 1 end end
+	Eq(failedIcons, 0, "a failed quest: no icon on the map")
+	local ft = QL.QuestTarget(3, ctx)
+	Check(ft and ft.kind == "pickup" and ft.label:find("again", 1, true), "a failed quest sends the arrow to its giver")
+	ctx.failed = {}
+	QL.ClearQuestIcons()
+	-- Undercity lies under Tirisfal: a spot on one never lands on the other
+	local realProject = QL.ProjectToMap
+	QL.ProjectToMap = function() return 0.5, 0.5 end
+	QL.ClearQuestIcons()
+	local surface = false
+	for _, e in ipairs(QL.QuestMapIcons(1458, ctx)) do if e.id == 3 then surface = true end end
+	Check(not surface, "Undercity's map shows no icon from another map")
+	QL.ProjectToMap = realProject
+	QL.ClearQuestIcons()
 	-- the world map: drawn there; the old one-pin-per-quest layer steps aside
 	WorldMapFrame.shown = true
 	QL.QuestIconsHook()
@@ -5290,12 +5395,28 @@ print("ui: ok")
 	-- a fresh context (icons are kept per context), whichever stage the fixture gives quest 2
 	local c = {}
 	for k, v in pairs(QL.Context()) do c[k] = v end
+	c.complete = {}
 	local stage = QL.QuestStage(2, c)
 	local tex = QL.RouteStopIcon(2, c)
-	if stage == "turnin" or stage == "pickup" then
-		Check(type(tex) == "string" and tex:find("GossipFrame", 1, true) ~= nil, "a pick-up or hand-in stop: the game's mark")
+	if stage == "turnin" and c.log and c.log[2] then
+		-- in the log, not finished (its objectives have no known spot): no "?", it cannot be handed in
+		Check(type(tex) == "string" and tex:find("GossipFrame", 1, true) == nil, "unfinished quest: no hand-in mark: " .. tostring(tex))
+		local c2 = {}
+		for k, v in pairs(c) do c2[k] = v end
+		c2.complete = { [2] = true }
+		local done = QL.RouteStopIcon(2, c2)
+		Check(type(done) == "string" and done:find("GossipFrame", 1, true) ~= nil, "ready: the game's ? mark")
+	elseif stage == "pickup" then
+		Check(type(tex) == "string" and tex:find("GossipFrame", 1, true) ~= nil, "a pick-up stop: the game's mark")
 	end
 	Eq(QL.RouteStopIcon(nil, c), nil, "no quest: the number alone")
+	-- with Questie loaded its icons are the only ones: the badge keeps its number
+	local hadQuestie = rawget(_G, "Questie")
+	_G.Questie = {}
+	local c3 = {}
+	for k, v in pairs(c) do c3[k] = v end
+	Eq(QL.RouteStopIcon(2, c3), nil, "Questie loaded: a stop badge shows its number only")
+	_G.Questie = hadQuestie
 end)()
 
 -- consistency: while a route runs and you have not pointed elsewhere, the route's next stop, the

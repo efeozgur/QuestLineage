@@ -78,7 +78,8 @@ local function neighbours(id)
 end
 QL.Neighbours = neighbours
 
-function QL.NodeStatus(id, ctx)
+-- ownRules: QuestLineage's own judgement only, without Questie's list (what StatusLabel asks)
+function QL.NodeStatus(id, ctx, ownRules)
 	local done, log = ctx.done or {}, ctx.log or {}
 	if done[id] then return "done" end
 	if log[id] then return (ctx.complete and ctx.complete[id]) and "ready" or "active" end
@@ -89,6 +90,9 @@ function QL.NodeStatus(id, ctx)
 		if done[t] or log[t] then return "closed" end
 	end
 	if not QL.Eligible(id, ctx) then return "other" end
+	-- a holiday quest is offered only while its event runs, which the database cannot tell: left out
+	-- (locked) unless the player asks for them (setting seasonalQuests)
+	if QL.QuestSeasonal and QL.QuestSeasonal(id) and not QL.DB().seasonalQuests then return "locked" end
 	for _, p in ipairs(QL.Ids(QL.Q(id, "preQuestGroup"))) do
 		if not done[p] then return "locked" end
 	end
@@ -106,6 +110,8 @@ function QL.NodeStatus(id, ctx)
 	local req = QL.Q(id, "requiredLevel")
 	if type(req) == "number" and req > (ctx.level or 1) then return "toolow" end
 	if QL.SkillGap(id, ctx) then return "locked" end -- needs a profession (or more skill in it)
+	-- Questie is loaded and does not offer it on its map (a holiday out of season, a hidden quest ...)
+	if not ownRules and QL.QuestieAvailable and QL.QuestieAvailable(id) == false then return "locked" end
 	return "available"
 end
 

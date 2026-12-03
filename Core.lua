@@ -150,6 +150,12 @@ QL.defaults = {
 	hideGameAreas = false, -- hide the game's own (blue) quest area on the minimap
 	questActions = false, -- the quest tools panel: the current quest's item buttons and creatures to target (off by default since 0.2.4)
 	questActionsCollapsed = false, -- that panel folded down to its header
+	currentLogZoneSort = "distance", -- order of the zone headings after yours: distance | name
+	followQuestie = true,  -- with Questie ready, a quest not on its list of available quests is not offered either (Details.lua QuestieAvailable)
+	seasonalQuests = false, -- holiday quests (Midsummer ...) count as available: the database lists them all year
+	currentSection = true, -- the "Do now" part of the current quest window; off = the quest list alone
+	currentGuide = false, -- the "Do now" block under the objectives: also here, next, Postpone | Plan
+	currentLogZones = true, -- the quest list under zone headings (not on the Route filter), each head folds
 	currentLogStyle = "simple", -- the quest list's look: cards | simple (titles and objective lines, as the game's tracker)
 	panelBorders = false, -- borders on the quest window, its tabs and the quest tools (Theme.lua T.SkinPanel)
 	currentAlpha = 20,    -- the current quest window's background opacity in percent (0-100)
@@ -334,7 +340,9 @@ function QL.Command(msg)
 		else
 			QL.Chat(L("The arrow is not loaded: quit the game fully and start it again (new files need a restart)."))
 		end
-	elseif cmd == "hedef" or cmd == "objectives" then
+	elseif cmd == "route" or cmd == "rota" then
+			if QL.RouteDebug then QL.RouteDebug() end
+		elseif cmd == "hedef" or cmd == "objectives" then
 		if QL.ObjectiveDebug then QL.ObjectiveDebug(rest) end
 	elseif cmd == "skill" or cmd == "meslek" then
 		if QL.SkillDebug then QL.SkillDebug(rest) end
@@ -387,6 +395,8 @@ function QL.Command(msg)
 		if QL.FlightCardTest then QL.FlightCardTest(rest) else QL.Chat(L("The arrow is not loaded: quit the game fully and start it again (new files need a restart).")) end
 	elseif cmd == "tour" or cmd == "tur" then
 		if QL.StartTour then QL.StartTour() else QL.Chat(L("The arrow is not loaded: quit the game fully and start it again (new files need a restart).")) end
+	elseif cmd == "questie" then
+		if QL.QuestieDebug then QL.QuestieDebug(rest) end
 	elseif cmd == "isaret" or cmd == "işaret" or cmd == "mark" then
 		local id = tonumber(rest)
 		if not id then

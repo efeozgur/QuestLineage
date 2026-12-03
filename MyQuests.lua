@@ -46,6 +46,11 @@ local function matches(id, query)
 	return shown:find(q, 1, true) ~= nil or english:find(q, 1, true) ~= nil
 end
 
+-- the zone/category a logged quest sits under: the game's log header, else its zone
+function QL.QuestGroupName(id, ctx)
+	return (ctx and ctx.logHeader and ctx.logHeader[id]) or zoneName(id)
+end
+
 function QL.MyQuestGroups(ctx, query)
 	ctx = ctx or QL.Context()
 	local here = QL.PlayerZone and select(3, QL.PlayerZone()) or nil

@@ -3,6 +3,10 @@
 ## 0.2.6 (unreleased)
 
 ### New
+- **The whole "Do now" part can be hidden.** A switch on the Quest window page; off, the window is the quest list alone (with its Quests | Route tabs). The arrow and routes keep working.
+- **The "Do now" lines can be hidden.** "Also here", "Next" and the Postpone | Plan buttons under the objectives are off by default now; a switch on the Quest window page brings them back. Back to route and the route's end card stay.
+- **The quest list in two tabs: Quests | Route.** The route's stops leave the quest filters and get a tab of their own (with My routes and Recalculate); Quests keeps All, Zone, Class and Chain as small filters.
+- **The quest list under zone headings.** Your zone first, then the others by name; a click on a heading folds that zone. Off with "Group the quest list by zone" (Quest window page); the Route filter keeps the route's order.
 - **Nearby quests, a fifth tab beside the quest window.** Under Route planner, Zone progress, Dungeons
   and All my quests: the quests you have not taken, around you right now, nearest first, in the quest
   preview window (list on the left, the picked quest's details on the right). Its - and + change how far
@@ -81,6 +85,32 @@
   collect, green to use, white to talk to. The minimap groups the same way.
 
 ### Fixed
+- **A route stop with nobody there.** A quest that could no longer be taken (an exclusive quest was
+  done, or it is not for your character) stayed a stop of a running route and sent you to its empty
+  giver. A re-plan now leaves such quests out and says so. `/ql route` lists every stop with its
+  status, spot and giver for tracing a stop that looks wrong. While Questie is loaded the route stop
+  badges show plain numbers (Questie draws the icons).
+- **A "?" that led nowhere.** In Undercity the map showed the "?" of a quest handed in on the
+  surface right on your spot (Undercity lies under Tirisfal, on the same coordinates); the two
+  maps no longer share icons. A quest in progress with nothing to count got a grey "?" too, which
+  looks like "hand in": it is a speech bubble now. The same "?" sat on the route's stop badge
+  (both maps) of a quest still in progress whose objectives have no known spot (a dungeon's, for
+  one): the route leads to its finisher, but the badge now shows what the quest asks, not a "?".
+- **Plans offered quests Questie does not show.** While Questie is loaded and ready, QuestLineage now
+  follows its list of available quests: one it draws no "!" for (a holiday out of season, a hidden or
+  unavailable quest) is "Questie does not show it" and stays out of plans, zone lists and
+  suggestions. Quests already in your log are never left out. Settings > Route > Planning has the
+  switch; `/ql questie` shows what QuestLineage finds in Questie.
+- **Holiday quests planned all year.** The quest database lists Midsummer, Brewfest, Hallow's End
+  and similar quests (and their givers' spawns) all year, so My adventure planned a route to a
+  festival NPC who was not there. They are now "Seasonal event" (locked) and stay out of plans,
+  zone lists and suggestions until they are in your log; Settings > Route > Planning has a switch
+  to count them as available when the event runs.
+- **Timed quests that ran out.** The game lists them in red (failed) but QuestLineage kept a "?" on
+  the map. A failed quest has no icon now, and the arrow leads to its giver ("Time ran out, take
+  it again").
+- **Settings window blank on first open.** Fonts and frame textures can arrive late right after
+  login; the window draws itself again 0.5, 1.5, 3.5 and 7 seconds in.
 - **"Start guide" said nothing once its window closed.** A card now tells how many quests are in
   the route (or were added to the running one) and which comes first.
 - **Quests taken out of the plan came back on My adventure.** Leaving a dungeon or battleground

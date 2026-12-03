@@ -428,6 +428,7 @@ local function build()
 	head:Hide()
 	frame.logHead = head
 	frame.logChips = {}
+	frame.logTabs = {}
 	frame.logMore = T.Text(frame, 10, C.dim)
 	frame.logMore:Hide()
 	frame:SetScript("OnEnter", function(self)
@@ -930,6 +931,43 @@ local function foldButton(parent, onClick)
 	return b
 end
 
+-- Zone headings of the list: the log's quests under their game header, your zone's group first,
+-- then by name; inside a group the order the list already has. -> { {name, ids, here}, ... }
+function QL.LogZoneGroups(ids, ctx)
+	local here = QL.PlayerZone and select(3, QL.PlayerZone()) or nil
+	local byName, groups = {}, {}
+	for _, id in ipairs(ids) do
+		local name = QL.QuestGroupName and QL.QuestGroupName(id, ctx) or L("Other")
+		local g = byName[name]
+		if not g then
+			g = { name = name, ids = {}, here = here ~= nil and name == here }
+			byName[name] = g
+			groups[#groups + 1] = g
+		end
+		g.ids[#g.ids + 1] = id
+	end
+	-- by distance (setting currentLogZoneSort): a group's distance = its nearest quest on this map;
+	-- groups with no known distance follow, by name. Taken when the list is drawn.
+	if QL.DB().currentLogZoneSort ~= "name" and QL.QuestDistance then
+		for _, g in ipairs(groups) do
+			for _, id in ipairs(g.ids) do
+				local d = QL.QuestDistance(id, ctx)
+				if d and (not g.dist or d < g.dist) then g.dist = d end
+			end
+		end
+	end
+	table.sort(groups, function(a, b)
+		if a.here ~= b.here then return a.here end
+		if a.dist ~= b.dist then
+			if not a.dist then return false end
+			if not b.dist then return true end
+			return a.dist < b.dist
+		end
+		return a.name < b.name
+	end)
+	return groups
+end
+
 local LOG_ITEM = 22
 local function logRow(i)
 	local T, C = QL.Theme, QL.Theme.HUD
@@ -1174,7 +1212,6 @@ end
 -- in (their own zone or their givers'), your class's quests, chain quests.
 local LOG_FILTERS = {
 	{ id = "all", label = "All" },
-	{ id = "route", label = "Route" },
 	{ id = "zone", label = "Zone" },
 	{ id = "class", label = "Class" },
 	{ id = "chain", label = "Chain" },
@@ -1200,9 +1237,10 @@ function QL.FilterLogQuests(ids, ctx)
 	return out
 end
 
-local function chip(i)
+local function chip(i, pool)
 	local T, C = QL.Theme, QL.Theme.HUD
-	local b = frame.logChips[i]
+	pool = pool or frame.logChips
+	local b = pool[i]
 	if b then return b end
 	b = CreateFrame("Button", nil, frame)
 	b:SetHeight(20)
@@ -1221,15 +1259,40 @@ local function chip(i)
 	b:RegisterForDrag("LeftButton")
 	b:SetScript("OnDragStart", function() startMove() end)
 	b:SetScript("OnDragStop", function() frame:StopMovingOrSizing(); savePoint() end)
-	frame.logChips[i] = b
+	pool[i] = b
 	return b
 end
 
+-- Two tabs, Quests | Route (setting currentLogFilter is "route" on the second, else one of the
+-- quest filters; the last quest filter is kept in currentLogLast), and under Quests the small
+-- filters All / Zone / Class / Chain.
 local function drawChips(y, groups, filter)
 	local T, C = QL.Theme, QL.Theme.HUD
+	local db = QL.DB()
+	local onRoute = filter == "route"
+	if not onRoute then db.currentLogLast = filter end
+	local last = (db.currentLogLast and groups[db.currentLogLast] and db.currentLogLast ~= "route") and db.currentLogLast or "all"
+	local half = math.max(60, math.floor(((frame:GetWidth() or W) - 20 - 4) / 2))
+	local tabs = { { id = last, label = "Quests", n = #groups.all, active = not onRoute },
+		{ id = "route", label = "Route", n = #groups.route, active = onRoute } }
+	for i, t in ipairs(tabs) do
+		local b = chip(i, frame.logTabs)
+		b.filter = t.id
+		b.active = t.active
+		b:SetHeight(22)
+		b.text:SetText(L(t.label) .. " " .. (b.active and T.Hex(C.text) or T.Hex(C.dim)) .. t.n .. "|r")
+		b.text:SetTextColor(unpack(b.active and C.accent or C.muted))
+		local skinned = T.PaintTextButton(b, b.text, { b.bg })
+		b.under:SetShown(b.active and not skinned)
+		b:SetWidth(half)
+		b:ClearAllPoints()
+		b:SetPoint("TOPLEFT", 10 + (i - 1) * (half + 4), y)
+		b:Show()
+	end
+	y = y - 28
+	if onRoute then return y end
 	local x = 10
 	for i, f in ipairs(LOG_FILTERS) do
-		if i == 4 then x, y = 10, y - 24 end
 		local b = chip(i)
 		b.filter = f.id
 		b.active = f.id == filter
@@ -1450,7 +1513,10 @@ end
 function drawGuide(y, ctx, id)
 	local T, C = QL.Theme, QL.Theme.HUD
 	local g = frame.guide
-	local steps = QL.GuideSteps(id, ctx)
+	-- setting currentGuide (off by default): ALSO HERE / NEXT and the Postpone | Plan buttons;
+	-- Back to route (while off the route) and the ROUTE END card stay either way
+	local show = QL.DB().currentGuide == true
+	local steps = show and QL.GuideSteps(id, ctx) or { together = {}, after = nil }
 	g.steps = steps
 	local x0 = 14
 	local used = 0
@@ -1505,7 +1571,22 @@ function drawGuide(y, ctx, id)
 	-- actions: put this step aside, open the plan
 	g.postpone:SetLabel(L("Postpone"))
 	g.plan:SetLabel(L("Plan"))
+	if not show then
+		g.postpone:Hide(); g.plan:Hide()
+		g.resume:ClearAllPoints()
+		if QL.RouteOff and QL.RouteOff() then
+			g.resume:SetLabel(L("Back to route"))
+			if g.resume.SetActive then g.resume:SetActive(true) end
+			g.resume:SetWidth(W - 28)
+			g.resume:SetPoint("TOPLEFT", x0, y - 3)
+			g.resume:Show()
+			y = y - 3 - 22 - 6
+		else
+			g.resume:Hide()
+		end
+	end
 	local canPostpone = steps.after ~= nil
+	if show then
 	g.postpone:SetEnabled(canPostpone)
 	g.postpone:SetAlpha(canPostpone and 1 or 0.45)
 	g.postpone:ClearAllPoints()
@@ -1527,6 +1608,7 @@ function drawGuide(y, ctx, id)
 		g.resume:Hide()
 	end
 	y = y - 3 - 22 - 6
+	end
 	-- where the route leaves you: level and XP when its quests are done (an estimate)
 	local info = QL.DB().routeForecast ~= false and QL.RouteActive and QL.RouteActive() and QL.RouteInfo and QL.RouteInfo()
 	if info and info.order and #info.order > 0 then
@@ -1573,6 +1655,7 @@ local function drawLog(y, ctx, currentId)
 	local head = frame.logHead
 	for _, r in ipairs(frame.logRows) do r:Hide() end
 	for _, b in ipairs(frame.logChips) do b:Hide() end
+	for _, b in ipairs(frame.logTabs) do b:Hide() end
 	frame.logMore:Hide()
 	frame.logScroll:Hide()
 	if frame.routesBtn then frame.routesBtn:Hide() end
@@ -1730,9 +1813,58 @@ local function drawLog(y, ctx, currentId)
 		return at - 26
 	end
 	if headAt == 0 then rowY = doneHead(rowY) end
+	-- zone headings: the ids come grouped; headsBefore[i] = the groups whose heading goes before row i
+	-- (a folded group has a heading and no rows, so one position can carry several)
+	local headsBefore, zoneHeads = {}, frame.zoneHeads
+	if zoneHeads then for _, h in ipairs(zoneHeads) do h:Hide() end end
+	if filter ~= "route" and QL.DB().currentLogZones ~= false then
+		local folded = type(QL.DB().logZoneFolded) == "table" and QL.DB().logZoneFolded or {}
+		local flat = {}
+		for _, g in ipairs(QL.LogZoneGroups(ids, ctx)) do
+			g.folded = folded[g.name] and true or false
+			local at = #flat + 1
+			headsBefore[at] = headsBefore[at] or {}
+			table.insert(headsBefore[at], g)
+			if not g.folded then for _, id in ipairs(g.ids) do flat[#flat + 1] = id end end
+		end
+		ids = flat
+	end
+	local zoneUsed = 0
+	local function zoneHead(g, at)
+		zoneUsed = zoneUsed + 1
+		frame.zoneHeads = frame.zoneHeads or {}
+		local h = frame.zoneHeads[zoneUsed]
+		if not h then
+			h = CreateFrame("Button", nil, frame.logScroll.child)
+			h:SetHeight(22)
+			h.bg = T.Fill(h, { 0, 0, 0, 0 })
+			h.text = T.Text(h, 10, C.accent, nil, true)
+			h.text:SetPoint("LEFT", 12, 0)
+			h.fold = T.Text(h, 12, C.muted, nil, true)
+			h.fold:SetPoint("RIGHT", -14, 0)
+			h:SetScript("OnClick", function(self)
+				local db = QL.DB()
+				if type(db.logZoneFolded) ~= "table" then db.logZoneFolded = {} end
+				db.logZoneFolded[self.zone] = (not db.logZoneFolded[self.zone]) or nil
+				QL.RefreshCurrent()
+			end)
+			h:SetScript("OnEnter", function(self) T.Color(self.bg, C.rowHover) end)
+			h:SetScript("OnLeave", function(self) T.Color(self.bg, { 0, 0, 0, 0 }) end)
+			frame.zoneHeads[zoneUsed] = h
+		end
+		h.zone = g.name
+		h.text:SetText(g.name:upper() .. "  " .. T.Hex(C.dim) .. #g.ids .. "|r")
+		T.FoldGlyph(h, h.fold, not g.folded)
+		h:ClearAllPoints()
+		h:SetPoint("TOPLEFT", frame.logScroll.child, "TOPLEFT", 0, at)
+		h:SetPoint("RIGHT", frame.logScroll.child, "RIGHT", 0, 0)
+		h:Show()
+		return at - 24
+	end
 	local plain = QL.DB().currentLogStyle == "simple"
 	for i, id in ipairs(ids) do
 		if headAt and headAt > 0 and i == headAt + 1 then rowY = doneHead(rowY) end
+		if headsBefore[i] then for _, g in ipairs(headsBefore[i]) do rowY = zoneHead(g, rowY) end end
 		local r = logRow(i)
 		r.questId = id
 		r.routeCompleted = filter == 'route' and completedSet[id] and not (positions and positions[id]) or false
@@ -1843,6 +1975,7 @@ local function drawLog(y, ctx, currentId)
 		r:Show()
 		rowY = rowY - h
 	end
+	if headsBefore[#ids + 1] then for _, g in ipairs(headsBefore[#ids + 1]) do rowY = zoneHead(g, rowY) end end
 	if headAt and headAt > 0 and headAt == #ids then rowY = doneHead(rowY) end
 	local content = -rowY
 	local viewport = math.min(content, 320, logMax() * LOG_ROW_H)
@@ -1906,7 +2039,8 @@ function QL.RefreshCurrent(flashes)
 	if not frame then return end
 	if QL.DB().currentQuest == false then frame:Hide(); return end
 	local ctx = QL.Context()
-	local id = QL.CurrentQuest(ctx)
+	-- setting currentSection (on): the "Do now" part (label, title, objectives, guide); off = the list alone
+	local id = QL.DB().currentSection ~= false and QL.CurrentQuest(ctx) or nil
 	local T, C = QL.Theme, QL.Theme.HUD
 	local currentParts = { frame.label, frame.meta, frame.title, frame.stateDot, frame.state, frame.progress, frame.bar }
 	frame.foldHint:Hide()
@@ -2014,6 +2148,7 @@ function QL.RefreshCurrent(flashes)
 		for _, r in ipairs(frame.logRows) do r:Hide() end
 		frame.logScroll:Hide()
 		for _, b in ipairs(frame.logChips) do b:Hide() end
+		for _, b in ipairs(frame.logTabs) do b:Hide() end
 		if p then
 			frame.meta:SetText(T.Hex(p.fraction >= 1 and T.STATUS.done or C.accent) .. ("%d%%"):format(p.percent) .. "|r")
 		else

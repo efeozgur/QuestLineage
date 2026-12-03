@@ -418,6 +418,21 @@ local ROWS = {
 		slider = { min = 250, max = 3000, step = 250, text = "Look for nearby quests within %d yards" }, note = "Straight-line distance from where you stand. For the \"new quests nearby\" card and the Nearby quests window (the tab beside the quest window); the window has its own - and + for it." },
 	{ key = "turnInsAuto", page = "tracking", group = "Current quest window",
 		label = "List the quests to hand in when I enter a city", note = "Walking into a capital opens a small window of the quests in your log that are ready and are handed in there, nearest first; Go points the arrow at who takes the quest. /ql handin opens it any time, in any zone." },
+	{ key = "currentLogZones", page = "tracking", group = "Current quest window", parent = "currentQuest",
+		label = "Group the quest list by zone", note = "Zone headings in the list (your zone first), each one folds with a click. The Route filter keeps the route's order." },
+	{ key = "currentLogZoneSort", page = "tracking", group = "Current quest window", parent = "currentLogZones",
+		label = "Order of the zones in the list", choice = {
+			{ value = "distance", label = "Nearest first (the zone of your nearest quest)" },
+			{ value = "name", label = "By name" },
+		} },
+	{ key = "currentSection", page = "tracking", group = "Current quest window", parent = "currentQuest",
+		label = "Show the \"Do now\" part (the current quest and its objectives)", note = "The top of the window: the quest you are on, its objectives and what comes next. Off: the window shows the quest list alone. The arrow and the route keep working." },
+	{ key = "currentGuide", page = "tracking", group = "Current quest window", parent = "currentSection",
+		label = "Show the \"also here\" and \"next\" lines with Postpone and Plan", note = "Under the objectives: other quests whose spots lie close to this one, the next stop or nearest quest, and the Postpone and Plan buttons. Off: the objectives alone (Back to route and the route's end card stay)." },
+	{ key = "seasonalQuests", page = "route", group = "Planning",
+		label = "Count holiday quests as available", note = "Midsummer, Brewfest, Hallow's End and the like are listed in the quest database all year, but the game gives them only while the event runs, and QuestLineage cannot tell when that is. Off: they stay out of plans, zone lists and suggestions until you have them in your log." },
+	{ key = "followQuestie", page = "route", group = "Planning", questieOnly = true,
+		label = "Offer only the quests Questie shows", note = "While Questie is loaded and ready, a quest it does not draw a ! for (a holiday out of season, a hidden or unavailable quest) is left out of plans, zone lists and suggestions. Quests already in your log are never left out. Off: QuestLineage's own rules decide." },
 }
 
 -- which kinds each map shows (QuestIcons.lua: wIcon_<group> world map, mIcon_<group> minimap)
@@ -2238,6 +2253,20 @@ function QL.OpenOptions(pageId, toggle)
 		win:Show()
 		if not panel:IsShown() then panel:Show() end
 		refresh()
+		-- right after the game starts its fonts and frame textures can arrive late: draw the texts
+		-- and the skin again a little later, up to a few seconds in (the window showed blank
+		-- headings and no ground until the next click)
+		if C_Timer and C_Timer.After then
+			for _, secs in ipairs({ 0.5, 1.5, 3.5, 7 }) do
+				C_Timer.After(secs, function()
+					if panel and win and win:IsShown() then
+						pcall(refresh)
+						if QL.Theme.RewriteAllTexts then pcall(QL.Theme.RewriteAllTexts) end
+						if QL.Theme.RefreshSkins then pcall(QL.Theme.RefreshSkins) end
+					end
+				end)
+			end
+		end
 	end
 	QL.settingsWindow = win
 end

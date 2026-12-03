@@ -123,6 +123,66 @@ Eq(QL.QuestGiver(1), "Bob", "giver")
 Eq(QL.QuestEnder(1), "Alice", "ender")
 Eq(QL.QuestGiver(2), nil, "no giver data")
 
+-- a holiday quest (zoneOrSort -369 = Midsummer): listed all year, so not offered unless asked for
+do
+	QL.QUESTS[90] = { zoneOrSort = -369, name = "Flickering Flames", questLevel = 20, requiredLevel = 1 }
+	QL.ResetData()
+	QL.BuildIndexNow()
+	local c = QL.TestContext()
+	c.level = 30
+	Check(QL.QuestSeasonal(90), "sort -369 is a holiday quest")
+	Check(not QL.QuestSeasonal(3), "a normal quest is not")
+	Eq(QL.NodeStatus(90, c), "locked", "a holiday quest is not available")
+	Eq(QL.StatusLabel(90, "locked", c), "Seasonal event", "and says why")
+	c.log[90] = true
+	Eq(QL.NodeStatus(90, c), "active", "one in the log is just a quest in the log")
+	c.log[90] = nil
+	QL.DB().seasonalQuests = true
+	Eq(QL.NodeStatus(90, c), "available", "the setting counts it as available")
+	QL.DB().seasonalQuests = false
+	QL.QUESTS[90] = nil
+	QL.ResetData()
+	QL.BuildIndexNow()
+end
+
+-- Questie's own list of available quests (its AvailableQuests module, reached through QuestieLoader)
+do
+	local avail = { [3] = true }
+	local module = {} -- one module object, as Questie has; only its table changes
+	local function setQuestie(tbl, ready)
+		module.__availableQuests = tbl
+		_G.Questie = { API = { isReady = ready } }
+		_G.QuestieLoader = { ImportModule = function(_, name)
+			if name ~= "AvailableQuests" then return nil end
+			return module
+		end }
+	end
+	local c = QL.TestContext()
+	c.level = 30
+	Eq(QL.QuestieAvailable(3), nil, "no Questie: not known")
+	setQuestie(avail, true)
+	Eq(QL.QuestieAvailable(3), true, "on Questie's list")
+	Eq(QL.QuestieAvailable(10), false, "not on its list")
+	Eq(QL.NodeStatus(10, c, true), "available", "(own rules alone say available)")
+	Eq(QL.NodeStatus(10, c), "locked", "Questie does not show it: not offered")
+	Eq(QL.StatusLabel(10, "locked", c), "Questie does not show it", "and says so")
+	c.log[10] = true
+	Eq(QL.NodeStatus(10, c), "active", "a quest in the log is never left out")
+	c.log[10] = nil
+	setQuestie(avail, false)
+	Eq(QL.QuestieAvailable(10), nil, "Questie not ready: not known")
+	Eq(QL.NodeStatus(10, c), "available", "so our own rules decide")
+	setQuestie({}, true)
+	Eq(QL.QuestieAvailable(10), nil, "an empty list (not calculated yet): not known")
+	setQuestie(avail, true)
+	QL.DB().followQuestie = false
+	Eq(QL.QuestieAvailable(10), nil, "the setting off: Questie is ignored")
+	QL.DB().followQuestie = nil
+	module.__availableQuests = "broken"
+	Eq(QL.QuestieAvailable(10), nil, "a table that is not a table: not known, no error")
+	_G.Questie, _G.QuestieLoader = nil, nil
+end
+
 -- a missing database
 LibQuestieDB = nil
 QL.ResetData()

@@ -885,6 +885,69 @@ function QL.QuestieLoaded()
 end
 function QL.LeaveMapsToQuestie() return QL.DB().yieldToQuestie ~= false and QL.QuestieLoaded() end
 
+-- Does Questie offer this quest on its map right now? Questie keeps the quests it draws a "!" for
+-- in a table of its AvailableQuests module (level, requirements, running holiday, hidden quests all
+-- decided). No public call gives it, so it is read, never changed, the way Questie's own modules reach
+-- each other: QuestieLoader:ImportModule. Every step is guarded; true / false, or nil when the answer
+-- is not known (Questie absent or not ready, the module or table not found, nothing calculated yet),
+-- and then QuestLineage's own rules decide. Questie's files are never read.
+local questieModule
+local function questieAvailableTable()
+	local api = type(rawget(_G, "Questie")) == "table" and rawget(_G, "Questie").API
+	if type(api) ~= "table" or api.isReady ~= true then return nil, "Questie.API is not ready" end
+	local loader = rawget(_G, "QuestieLoader")
+	if type(loader) ~= "table" or type(loader.ImportModule) ~= "function" then return nil, "QuestieLoader not found" end
+	if not questieModule then
+		local ok, mod = pcall(loader.ImportModule, loader, "AvailableQuests")
+		if not ok or type(mod) ~= "table" then return nil, "module AvailableQuests not found" end
+		questieModule = mod
+	end
+	local tbl = questieModule.__availableQuests
+	if type(tbl) ~= "table" then questieModule = nil; return nil, "its table of available quests not found" end
+	if next(tbl) == nil then return nil, "its table is empty (not calculated yet)" end
+	return tbl
+end
+function QL.QuestieAvailable(id)
+	if QL.DB().followQuestie == false then return nil end
+	local ok, tbl = pcall(questieAvailableTable)
+	if not ok or type(tbl) ~= "table" then return nil end
+	return tbl[id] == true
+end
+-- Questie's list fills in asynchronously: once it says it is ready, and a moment after the events
+-- that change it, QuestLineage looks again (statuses are cached per context)
+local function questieChanged()
+	questieModule = nil
+	if QL.ResetContext then QL.ResetContext() end
+	QL.Fire("STATE_CHANGED")
+end
+local function questieLater()
+	if C_Timer and C_Timer.After and QL.DB().followQuestie ~= false and QL.QuestieLoaded() then
+		C_Timer.After(1.5, function() pcall(questieChanged) end)
+	end
+end
+QL.Event("PLAYER_ENTERING_WORLD", function()
+	local q = rawget(_G, "Questie")
+	local api = type(q) == "table" and q.API
+	if type(api) == "table" and type(api.RegisterOnReady) == "function" then
+		pcall(api.RegisterOnReady, function() pcall(questieChanged) end)
+	end
+end)
+for _, ev in ipairs({ "QUEST_ACCEPTED", "QUEST_TURNED_IN", "PLAYER_LEVEL_UP" }) do QL.Event(ev, questieLater) end
+
+-- /ql questie: what the above finds, step by step
+function QL.QuestieDebug(rest)
+	local chat = QL.Chat or print
+	chat(("QuestLineage: Questie loaded: %s · follow setting: %s"):format(tostring(QL.QuestieLoaded()), tostring(QL.DB().followQuestie ~= false)))
+	local ok, tbl, why = pcall(questieAvailableTable)
+	if not ok then chat("  error: " .. tostring(tbl)); return end
+	if type(tbl) ~= "table" then chat("  not usable: " .. tostring(why)); return end
+	local n = 0
+	for _ in pairs(tbl) do n = n + 1 end
+	chat(("  Questie's available quests: %d"):format(n))
+	local id = tonumber(rest) or (QL.ArrowQuest and QL.ArrowQuest())
+	if id then chat(("  quest %d (%s): Questie offers it: %s"):format(id, tostring(QL.QuestTitle(id)), tostring(tbl[id] == true))) end
+end
+
 -- A repeatable quest (its giver's "!" and "?" are blue, as the game draws them): QuestieDB's
 -- "specialFlags" bitmask through the public API, bit 1 = repeatable. /ql isaret <id> prints the raw
 -- value, to check the field in game.
@@ -989,15 +1052,36 @@ function QL.QuestDescription(id)
 	return nil
 end
 
+-- A holiday quest (Midsummer, Brewfest, Hallow's End ...): QuestieDB lists it, and its giver's
+-- spawn, all year, though the game gives it only while the event runs. WoW's quest sort ids of the
+-- seasonal categories, in "zoneOrSort" (negative = a sort, not a zone). /ql skill <id> prints it.
+local SEASONAL_SORTS = {
+	[-22] = true, [-366] = true, [-369] = true, [-370] = true, [-374] = true, [-375] = true,
+	[-376] = true, [-1001] = true, [-1002] = true, [-1003] = true, [-1005] = true, [-1006] = true,
+	[-1007] = true,
+}
+function QL.QuestSeasonal(id)
+	local z = QL.Q(id, "zoneOrSort")
+	return type(z) == "number" and SEASONAL_SORTS[z] == true
+end
+
 -- What a quest's state is called. A quest locked by a profession says which one ("Needs Skinning",
 -- or "Needs Skinning 20" when the character has it but not enough skill).
 function QL.StatusLabel(id, status, ctx)
+	if status == "locked" and QL.QuestSeasonal(id) and not QL.DB().seasonalQuests
+		and not (ctx or QL.Context()).log[id] then
+		return QL.L("Seasonal event")
+	end
 	if status == "locked" and QL.SkillGap then
 		local name, min, rank = QL.SkillGap(id, ctx or QL.Context())
 		if name then
 			if rank then return QL.L("Needs %s %d"):format(QL.L(name), min) end
 			return QL.L("Needs %s"):format(QL.L(name))
 		end
+	end
+	-- locked only because Questie leaves it off its map (our own rules say available)
+	if status == "locked" and QL.QuestieAvailable(id) == false and QL.NodeStatus(id, ctx or QL.Context(), true) == "available" then
+		return QL.L("Questie does not show it")
 	end
 	local s = QL.Theme and QL.Theme.STATUS[status]
 	return QL.L(s and s[4] or "Locked")
@@ -1015,7 +1099,7 @@ function QL.SkillDebug(rest)
 		return "{" .. table.concat(out, ", ") .. "}"
 	end
 	QL.Chat(("quest %d: %s"):format(id, QL.QuestTitle(id)))
-	for _, field in ipairs({ "requiredSkill", "requiredMinRep", "requiredMaxRep", "requiredLevel", "specialFlags", "questFlags" }) do
+	for _, field in ipairs({ "zoneOrSort", "requiredSkill", "requiredMinRep", "requiredMaxRep", "requiredLevel", "specialFlags", "questFlags" }) do
 		QL.Chat(("  %s = %s"):format(field, show(QL.Q(id, field))))
 	end
 	local ctx = QL.Context()

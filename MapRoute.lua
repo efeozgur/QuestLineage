@@ -370,6 +370,8 @@ QL.ResetRouteIconFiles = function() fileKnown = {} end -- tests
 local stopIconRaw
 function QL.RouteStopIcon(id, ctx)
 	if type(id) ~= "number" or not QL.QuestStage then return nil end
+	-- Questie draws the quest icons (setting yieldToQuestie): the route's badges keep only their number
+	if QL.LeaveMapsToQuestie and QL.LeaveMapsToQuestie() then return nil end
 	ctx = ctx or QL.Context()
 	local per = stopIcons[ctx]
 	if not per then per = {}; stopIcons[ctx] = per end
@@ -384,6 +386,14 @@ function QL.RouteStopIcon(id, ctx)
 end
 function stopIconRaw(id, ctx)
 	local stage = QL.QuestStage(id, ctx)
+	-- a quest still in progress whose objectives have no known spot: the plan leads to its finisher
+	-- (stage "turnin"), but it cannot be handed in yet, so no "?": what it asks, else a bubble
+	if stage == "turnin" and ctx.log and ctx.log[id] and not (ctx.complete and ctx.complete[id]) then
+		local glyph, _, tex = QL.WorldMarkLook and QL.WorldMarkLook("active", id, ctx)
+		local kind = type(glyph) == "string" and glyph:match("^obj_(.+)$")
+		if kind and tex then return tex, STOP_KIND_COLOR[kind] or STOP_KIND_COLOR.use, false end
+		return MEDIA .. "obj_talk", STOP_KIND_COLOR.talk, false
+	end
 	if stage == "pickup" or stage == "turnin" then
 		local glyph = stage == "pickup" and "excl" or "query"
 		local repeatable = QL.QuestRepeatable and QL.QuestRepeatable(id)

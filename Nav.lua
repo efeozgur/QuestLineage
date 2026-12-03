@@ -221,6 +221,11 @@ function QL.QuestTarget(id, ctx)
 	ctx = ctx or QL.Context()
 	local s = QL.NodeStatus(id, ctx)
 	if s == "done" then return nil end
+	-- a timed quest whose time ran out cannot be finished: it has to be taken again from its giver
+	if ctx.failed and ctx.failed[id] then
+		local points, name = personPoints("startedBy", id)
+		return { kind = "pickup", label = L("Time ran out, take it again: ") .. (name or "?"), points = points, questId = id }
+	end
 	if s == "active" then
 		local points, label = objectivePoints(id)
 		if #points > 0 then return { kind = "objective", label = label, points = points, questId = id } end

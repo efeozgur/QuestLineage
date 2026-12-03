@@ -127,7 +127,8 @@ local function loggedIcons(ctx)
 	local out = {}
 	local spawns = QL.DB().mapObjectiveSpawns ~= false
 	for id in pairs(ctx.log or {}) do
-		if not QL.QuestExists or QL.QuestExists(id) then
+		-- a failed (timed out) quest has nothing to do or to hand in: no icon until it is taken again
+		if not (ctx.failed and ctx.failed[id]) and (not QL.QuestExists or QL.QuestExists(id)) then
 			local ready = ctx.complete and ctx.complete[id]
 			local rows = (not ready) and QL.ObjectiveRows(id, ctx) or {}
 			local placed = false
@@ -151,12 +152,18 @@ local function loggedIcons(ctx)
 					end
 				end
 			end
-			-- the "?": ready, or nothing to count (someone to see)
-			if ready or (#rows == 0 and not placed) then
+			if ready then
+				-- the "?": it can be handed in
 				for _, p in ipairs(peoplePoints(id, "finishedBy")) do
 					local kind, c, corner, rep = markLook(id, "query", "ready")
-					out[#out + 1] = { map = p.map, x = p.x, y = p.y, kind = kind, status = ready and "ready" or "active",
-						id = id, color = ready and c or { 0.78, 0.78, 0.78 }, corner = corner, repeatable = rep }
+					out[#out + 1] = { map = p.map, x = p.x, y = p.y, kind = kind, status = "ready",
+						id = id, color = c, corner = corner, repeatable = rep }
+				end
+			elseif #rows == 0 and not placed then
+				-- nothing to count: someone to see. A speech bubble, never a "?" (that means "hand in")
+				for _, p in ipairs(peoplePoints(id, "finishedBy")) do
+					out[#out + 1] = { map = p.map, x = p.x, y = p.y, kind = "talk", status = "active", id = id,
+						label = QL.QuestEnder and QL.QuestEnder(id) or nil }
 				end
 			end
 		end
@@ -219,6 +226,7 @@ end
 
 -- Everything on one map, in its 0-1 coordinates; spawns of one quest and kind this close count once.
 local onMap = {}
+local UNDERCITY = 1458
 function QL.QuestMapIcons(mapID, ctx)
 	ctx = ctx or QL.Context()
 	if type(mapID) ~= "number" then return {} end
@@ -228,7 +236,12 @@ function QL.QuestMapIcons(mapID, ctx)
 	local out, seen = {}, {}
 	local function add(e)
 		local x, y = e.x, e.y
-		if e.map ~= mapID then x, y = QL.ProjectToMap(e.map, e.x, e.y, mapID) end
+		if e.map ~= mapID then
+			-- Undercity lies under Tirisfal on the same world coordinates: a spot on one is never
+			-- on the other (a surface NPC's "?" landed on the player's spot below it)
+			if e.map == UNDERCITY or mapID == UNDERCITY then return end
+			x, y = QL.ProjectToMap(e.map, e.x, e.y, mapID)
+		end
 		if not x or x < 0 or x > 1 or y < 0 or y > 1 then return end
 		local key = e.id .. ":" .. e.kind .. ":" .. math.floor(x / CELL) .. ":" .. math.floor(y / CELL)
 		if seen[key] then return end

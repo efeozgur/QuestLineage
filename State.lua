@@ -69,8 +69,9 @@ end
 
 -- headers (optional): questID -> the log header it sits under (the game's own grouping: a zone, or
 -- a category such as a class or a profession), for "All my quests"
-local function scanLog(log, complete, headers)
+local function scanLog(log, complete, headers, failed)
 	headers = headers or {}
+	failed = failed or {}
 	withHeadersOpen(function()
 		local Q = C_QuestLog
 		if Q and Q.GetNumQuestLogEntries and Q.GetInfo then
@@ -84,7 +85,12 @@ local function scanLog(log, complete, headers)
 					log[info.questID] = true
 					headers[info.questID] = head
 					local isComplete = call(Q.IsComplete, info.questID)
-					if isComplete then complete[info.questID] = true end
+					-- a timed quest whose time ran out: failed (red in the game's log), never ready
+					if (Q.IsFailed and call(Q.IsFailed, info.questID)) or info.isFailed then
+						failed[info.questID] = true
+					elseif isComplete then
+						complete[info.questID] = true
+					end
 				end
 			end
 			return
@@ -133,9 +139,10 @@ function QL.Context()
 		done = doneTable(),
 		log = {},
 		complete = {},
+		failed = {},    -- questID -> true: a timed quest whose time ran out
 		logHeader = {}, -- questID -> its quest log header (the game's zone or category)
 	}
-	scanLog(ctx.log, ctx.complete, ctx.logHeader)
+	scanLog(ctx.log, ctx.complete, ctx.logHeader, ctx.failed)
 	cache = ctx
 	return ctx
 end

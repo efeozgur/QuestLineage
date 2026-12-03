@@ -36,7 +36,7 @@ local _, QL = ...
 local L = QL.L
 
 local MEDIA = "Interface\\AddOns\\QuestLineage\\Media\\"
-local W, HERO_H, MAX_H = 360, 128, 640
+local W, HERO_H, MAX_H = 360, 144, 640
 local FOOT_H, FOOT_SHORT = 96, 56
 local ROW_H, HEAD_H = 44, 26
 local MAX_DOTS = 9
@@ -425,6 +425,11 @@ local function build()
 	card.title:SetWidth(W - 160)
 	card.title:SetJustifyH("LEFT")
 	if card.title.SetWordWrap then card.title:SetWordWrap(true) end
+	card.npc = T.Text(hero, 11, C.muted)
+	card.npc:SetPoint("TOPLEFT", card.title, "BOTTOMLEFT", 0, -4)
+	card.npc:SetWidth(W - 160)
+	card.npc:SetJustifyH("LEFT")
+	if card.npc.SetWordWrap then card.npc:SetWordWrap(false) end
 	card.meta = T.Text(hero, 11, C.muted)
 	card.meta:SetPoint("TOPLEFT", card.title, "BOTTOMLEFT", 0, -6)
 	card.meta:SetWidth(W - 160)
@@ -1216,7 +1221,16 @@ function QL.ShowQuestCardMode(mode, id)
 		if dungeon then meta[#meta + 1] = dungeon end
 	end
 	local npc = UnitName and call(UnitName, "npc")
-	if npc then meta[#meta + 1] = hex(C.muted) .. npc .. "|r" end
+	-- who we are talking to: the game's name for the NPC, else the database's giver/receiver
+	local who = npc
+	if not who and known then
+		local p = mode == "detail" and QL.QuestStarter and QL.QuestStarter(id) or QL.QuestEnder and QL.QuestEnder(id)
+		who = type(p) == "table" and p.name or (type(p) == "string" and p) or nil
+	end
+	-- its own line under the title (a long name does not fit the meta line)
+	card.npc:SetText(who and (hex(C.muted) .. L("From") .. " |r" .. hex(C.text) .. who .. "|r") or "")
+	card.meta:ClearAllPoints()
+	card.meta:SetPoint("TOPLEFT", who and card.npc or card.title, "BOTTOMLEFT", 0, who and -3 or -6)
 	-- a quest on offer: how far its work is from you (straight line)
 	local away = mode == "detail" and known and workDistance(id)
 	if away then meta[#meta + 1] = hex(C.accent) .. away .. "|r" end
@@ -1322,6 +1336,9 @@ function QL.ShowNpcQuestList(host)
 	card.kicker:SetText(L("QUESTS"))
 	card.kicker:SetTextColor(C.accent[1], C.accent[2], C.accent[3], 1)
 	QL.Theme.RefreshWindowSkin(card)
+	card.npc:SetText("")
+	card.meta:ClearAllPoints()
+	card.meta:SetPoint("TOPLEFT", card.title, "BOTTOMLEFT", 0, -6)
 	card.title:SetText(npc or L("Quests"))
 	card.title:SetTextColor(C.text[1], C.text[2], C.text[3], 1)
 	local meta = {}
@@ -1430,6 +1447,11 @@ QL.On("SETTING_CHANGED", function(key)
 	if key == "cardScale" then pcall(QL.ApplyCardScale) end
 	if key == "fontFace" and card and card:IsShown() and card.questId and card.mode ~= "list" then
 		pcall(QL.ShowQuestCardMode, card.mode, card.questId)
+	end
+	-- the language changed while the card is open: drawn again in it, now
+	if key == "lang" and card and card:IsShown() then
+		if card.mode == "list" and card.host then pcall(QL.ShowNpcQuestList, card.host)
+		elseif card.questId and card.mode then pcall(QL.ShowQuestCardMode, card.mode, card.questId) end
 	end
 	if key == "questCard" and QL.DB().questCard == false then pcall(QL.HideQuestCard) end
 	if key == "questCard" or key == "hideGameQuestFrame" then pcall(QL.ApplyQuestFrameEvents) end

@@ -92,6 +92,21 @@ QL.Q = function(id, field) if id == 1 and field == 'nextQuestInChain' then retur
 QL.NoteRouteChainTurnIn(1, {})
 assert(QL.PendingRouteChain(7), 'explicit nextQuestInChain links are recognized without a reverse prerequisite')
 QL.Dependents, QL.Q = oldDependents, oldQ
+-- a stop whose quest can no longer be taken (closed: an exclusive quest was done) is left out
+QL.StopRoute()
+ctx.log[1], ctx.log[2], ctx.log[3] = true, nil, nil
+local baseStatus = QL.NodeStatus
+local closed = {}
+QL.NodeStatus = function(id, c) if closed[id] and not c.log[id] then return 'closed' end return baseStatus(id, c) end
+QL.StartRoute({1, 3}, true)
+assert(QL.RouteStop(3), 'an available quest is a stop')
+closed[3] = true
+QL.Fire('STATE_CHANGED')
+assert(QL.RouteStop(3) == nil and QL.RouteStop(1), 'a closed quest drops out of the route, the rest stays')
+assert(QL.RouteInfo().total == 1, 'and the stop count follows')
+QL.StopRoute()
+QL.NodeStatus = baseStatus
+ctx.log[1], ctx.log[3] = true, true
 -- a follow-up above the Route page's level limit is not offered for the plan
 QL.StopRoute()
 ctx.log[1], ctx.log[2] = true, nil

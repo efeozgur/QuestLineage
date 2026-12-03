@@ -510,7 +510,16 @@ local function replan(quiet, reorder)
 	local ctx = QL.Context()
 	local keep = {}
 	for _, id in ipairs(route.ids) do
-		if QL.NodeStatus(id, ctx) ~= "done" and not route.gone[id] then
+		local st = QL.NodeStatus(id, ctx)
+		if (st == "closed" or st == "other") and not (ctx.log and ctx.log[id]) then
+			-- can no longer be taken (an exclusive quest was done, or not for this character): nobody waits there
+			if not route.dropped then route.dropped = {} end
+			if not route.dropped[id] then
+				route.dropped[id] = true
+				route.startCount = math.max(0, (route.startCount or 0) - 1)
+				QL.Print(L("Left out of the route, it can no longer be taken: ") .. tostring(QL.QuestTitle(id)), "warn")
+			end
+		elseif st ~= "done" and not route.gone[id] then
 			keep[#keep + 1] = id
 		else
 			route.completed = route.completed or {}
@@ -816,6 +825,28 @@ function QL.RouteInfo()
 	if not route or not route.plan then return nil end
 	local done = route.startCount - #route.ids
 	return { index = done + 1, total = route.startCount, next = route.plan[1], order = route.plan, spots = route.spots or {}, length = route.total }
+end
+
+-- /ql route: every stop of the running route with what it points at, so a stop with nobody there can be traced
+function QL.RouteDebug()
+	local info = QL.RouteInfo()
+	if not info then QL.Chat("No route is running."); return end
+	local ctx = QL.Context()
+	for i, id in ipairs(info.order) do
+		local t = QL.QuestTarget(id, ctx)
+		local spot = info.spots[i]
+		local by = QL.Q(id, t and t.kind == "turnin" and "finishedBy" or "startedBy")
+		local npcs = {}
+		if type(by) == "table" then
+			for _, n in ipairs(QL.Ids(by[1])) do npcs[#npcs + 1] = ("npc %d %s"):format(n, tostring(QL.N(n, "name"))) end
+			for _, o in ipairs(QL.Ids(by[2])) do npcs[#npcs + 1] = ("object %d %s"):format(o, tostring(QL.O(o, "name"))) end
+		end
+		local qa = QL.QuestieAvailable and QL.QuestieAvailable(id)
+		QL.Chat(("%d. quest %d %s · status %s · %s · Questie lists: %s"):format(i, id, tostring(QL.QuestTitle(id)),
+			tostring(QL.NodeStatus(id, ctx)), t and (t.kind .. " (" .. tostring(t.label) .. ")") or "no target", tostring(qa)))
+		if spot then QL.Chat(("   spot: map %s at %.3f, %.3f · %d points · %s"):format(tostring(spot.map), spot.x or 0, spot.y or 0, t and #t.points or 0, spot.patrol and "PATROL point" or "spawn")) end
+		QL.Chat("   " .. (#npcs > 0 and table.concat(npcs, ", ") or "no giver/ender in the database"))
+	end
 end
 
 -- The position of a quest in the current plan (1 = next), or nil.
