@@ -257,21 +257,31 @@ local function build()
 	frame:Hide()
 end
 
+local ROW_W = W - 28 -- inside the 14 px margins
+
+-- set a text's width (it wraps) and give back its height, never less than minH
+local function fit(fs, width, minH)
+	if fs.SetWordWrap then fs:SetWordWrap(true) end
+	fs:SetWidth(width)
+	local h = fs.GetStringHeight and fs:GetStringHeight()
+	minH = minH or 14
+	if type(h) ~= "number" or h < minH then h = minH end
+	return h
+end
+
 local function linePool(pool, i, size, color)
-	local T = QL.Theme
 	local row = pool[i]
 	if not row then
 		row = CreateFrame("Button", nil, frame)
-		row:SetHeight(18)
+		row:SetWidth(ROW_W)
 		row.mark = row:CreateTexture(nil, "ARTWORK")
 		row.mark:SetTexture("Interface\\AddOns\\QuestLineage\\Media\\ring")
 		row.mark:SetSize(10, 10)
-		row.mark:SetPoint("LEFT", 0, 0)
+		row.mark:SetPoint("TOPLEFT", 0, -3)
 		row.text = textRow(row, size, color)
-		row.text:SetPoint("LEFT", 16, 0)
-		row.text:SetPoint("RIGHT", row, "RIGHT", 0, 0)
+		row.text:SetPoint("TOPLEFT", 16, 0)
 		row.text:SetJustifyH("LEFT")
-		if row.text.SetWordWrap then row.text:SetWordWrap(false) end
+		row.text:SetJustifyV("TOP")
 		row:SetScript("OnClick", function(self) if self.questId then QL.Open(self.questId) end end)
 		pool[i] = row
 	end
@@ -280,6 +290,22 @@ end
 
 local function hidePool(pool, from)
 	for i = from, #pool do pool[i]:Hide() end
+end
+
+-- one row of a list: the text wraps in full, the row is as tall as it needs; returns the next y
+local function putRow(row, y, text, color, alpha, markFile, markColor, questId)
+	row.questId = questId
+	row:ClearAllPoints()
+	row:SetPoint("TOPLEFT", 14, y)
+	row:SetWidth(ROW_W)
+	row.text:SetText(text)
+	row.text:SetTextColor(color[1], color[2], color[3], alpha or 1)
+	local h = fit(row.text, ROW_W - 16, 14)
+	row:SetHeight(h + 2)
+	row.mark:SetTexture("Interface\\AddOns\\QuestLineage\\Media\\" .. markFile)
+	row.mark:SetVertexColor(markColor[1], markColor[2], markColor[3], 1)
+	row:Show()
+	return y - (h + 6)
 end
 
 -- draw the model; `index` is the stop shown (the current one unless browsing)
@@ -301,49 +327,46 @@ function QL.RefreshSteps()
 	local shownIndex = viewIndex or model.current
 	local stop = model.stops[shownIndex]
 	model.index = shownIndex
-	frame.title:SetText(model.title)
+	-- the header: the route's name wraps beside the level band; the counter and tools sit under it
 	frame.band:SetText(model.band and (L("Lv %s"):format(model.band)) or "")
+	local bandW = (frame.band.GetStringWidth and frame.band:GetStringWidth()) or 40
+	frame.title:ClearAllPoints()
+	frame.title:SetPoint("TOPLEFT", 14, -12)
+	frame.title:SetText(model.title)
+	local titleH = fit(frame.title, math.max(80, ROW_W - bandW - 8), 16)
+	local navY = -(12 + titleH + 8)
+	frame.prev:ClearAllPoints(); frame.prev:SetPoint("TOPLEFT", 12, navY)
+	frame.more:ClearAllPoints(); frame.more:SetPoint("TOPRIGHT", -12, navY)
 	frame.counter:SetLabel(("%d / %d"):format(shownIndex, model.total))
 	frame.counter:SetActive(shownIndex == model.current)
 	frame.prev:SetEnabled(shownIndex > 1)
 	frame.next:SetEnabled(shownIndex < model.total)
 	frame.map:SetEnabled(stop.point ~= nil)
 
-	local y = -66
-	-- the person and zone of the stop
+	local y = navY - 22 - 14
+	-- the person and zone of the stop, each in full
 	frame.person:ClearAllPoints()
 	frame.person:SetPoint("TOPLEFT", 14, y)
-	frame.person:SetPoint("RIGHT", frame, "RIGHT", -14, 0)
 	frame.person:SetText(stop.person or QL.QuestTitle(stop.steps[1].id))
-	y = y - 20
+	y = y - (fit(frame.person, ROW_W, 18) + 4)
 	frame.zone:ClearAllPoints()
 	frame.zone:SetPoint("TOPLEFT", 14, y)
-	frame.zone:SetPoint("RIGHT", frame, "RIGHT", -14, 0)
 	frame.zone:SetText(stop.zone or L("place not known"))
 	frame.zone:SetTextColor(unpack(stop.zone and C.muted or C.dim))
-	y = y - 22
+	y = y - (fit(frame.zone, ROW_W, 14) + 10)
 	-- what to do there, each with its tick
 	local n = 0
 	for _, s in ipairs(stop.steps) do
 		n = n + 1
-		local row = linePool(frame.lines, n, 12, C.text)
-		row.questId = s.id
-		row:ClearAllPoints()
-		row:SetPoint("TOPLEFT", 14, y)
-		row:SetPoint("TOPRIGHT", -14, y)
-		row.text:SetText(s.text)
 		local c = s.done and T.STATUS.done or C.text
-		row.text:SetTextColor(c[1], c[2], c[3], s.done and 0.8 or 1)
-		row.mark:SetTexture("Interface\\AddOns\\QuestLineage\\Media\\" .. (s.done and "disc" or "ring"))
-		row.mark:SetVertexColor(c[1], c[2], c[3], 1)
-		row:Show()
-		y = y - 20
+		y = putRow(linePool(frame.lines, n, 12, C.text), y, s.text, c, s.done and 0.8 or 1, s.done and "disc" or "ring", c, s.id)
 	end
 	hidePool(frame.lines, n + 1)
 	-- then
 	local t = 0
-	frame.thenHead:SetShown(#model.thenList > 0 and shownIndex == model.current)
-	if #model.thenList > 0 and shownIndex == model.current then
+	local showThen = #model.thenList > 0 and shownIndex == model.current
+	frame.thenHead:SetShown(showThen)
+	if showThen then
 		y = y - 6
 		frame.thenHead:ClearAllPoints()
 		frame.thenHead:SetPoint("TOPLEFT", 14, y)
@@ -351,18 +374,8 @@ function QL.RefreshSteps()
 		y = y - 16
 		for _, item in ipairs(model.thenList) do
 			t = t + 1
-			local row = linePool(frame.thens, t, 11, C.muted)
-			row.questId = nil
-			row:ClearAllPoints()
-			row:SetPoint("TOPLEFT", 14, y)
-			row:SetPoint("TOPRIGHT", -14, y)
 			local who = item.person or item.text
-			row.text:SetText(who .. (item.zone and ("  ·  " .. item.zone) or ""))
-			row.text:SetTextColor(C.muted[1], C.muted[2], C.muted[3], 1)
-			row.mark:SetTexture("Interface\\AddOns\\QuestLineage\\Media\\ring")
-			row.mark:SetVertexColor(C.dim[1], C.dim[2], C.dim[3], 1)
-			row:Show()
-			y = y - 18
+			y = putRow(linePool(frame.thens, t, 11, C.muted), y, who .. (item.zone and ("  ·  " .. item.zone) or ""), C.muted, 1, "ring", C.dim, nil)
 		end
 		if model.more > 0 then
 			frame.moreText:ClearAllPoints()
@@ -388,28 +401,17 @@ function QL.RefreshSteps()
 		y = y - 16
 		for _, item in ipairs(model.todo) do
 			d = d + 1
-			local row = linePool(frame.todos, d, 11, C.muted)
-			row.questId = item.id
-			row:ClearAllPoints()
-			row:SetPoint("TOPLEFT", 14, y)
-			row:SetPoint("TOPRIGHT", -14, y)
-			row.text:SetText(item.text)
-			row.text:SetTextColor(C.muted[1], C.muted[2], C.muted[3], 1)
-			row.mark:SetTexture("Interface\\AddOns\\QuestLineage\\Media\\ring")
-			row.mark:SetVertexColor(T.STATUS.toolow[1], T.STATUS.toolow[2], T.STATUS.toolow[3], 1)
-			row:Show()
-			y = y - 18
+			y = putRow(linePool(frame.todos, d, 11, C.muted), y, item.text, C.muted, 1, "ring", T.STATUS.toolow, item.id)
 		end
 	end
 	hidePool(frame.todos, d + 1)
 	-- the footer: where the route leaves you, and how far it is
-	y = y - 12
+	y = y - 8
 	frame.pace:ClearAllPoints()
 	frame.pace:SetPoint("TOPLEFT", 14, y)
-	frame.pace:SetPoint("RIGHT", frame, "RIGHT", -14, 0)
 	frame.pace:SetText(model.pace or "")
 	frame.pace:SetShown(model.pace ~= nil)
-	if model.pace then y = y - 18 end
+	if model.pace then y = y - (fit(frame.pace, ROW_W, 14) + 6) end
 	frame.bar:ClearAllPoints()
 	frame.bar:SetPoint("TOPLEFT", 14, y - 4)
 	frame.bar:SetPoint("TOPRIGHT", -56, y - 4)
