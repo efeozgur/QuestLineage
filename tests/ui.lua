@@ -5691,6 +5691,20 @@ end)()
 	w.questsView.sorts[1].scripts.OnClick(w.questsView.sorts[1])
 	Eq(QL.DB().questsSort, nil, "the same click again goes back to the tab's own")
 	QL.DB().questsTab = nil
+	-- the Plan page: one gold button, Options in a box, no regions column, "can be added" behind a button
+	w.adventureTab.scripts.OnClick(w.adventureTab)
+	local plan = w.adventurePage
+	Check(plan.options ~= nil and plan.trayBtn ~= nil, "Plan: an Options button and a 'can be added' button")
+	Check(not plan.controls:IsShown(), "the controls start closed")
+	plan.options.scripts.OnClick(plan.options)
+	Check(plan.controls:IsShown(), "Options opens them")
+	plan.options.scripts.OnClick(plan.options)
+	Check(not plan.controls:IsShown(), "and closes them again")
+	Check(not plan.regionTitle:IsShown(), "no regions column on the Plan page")
+	Check(plan.title.text == "Plan", "the page is called Plan: " .. tostring(plan.title.text))
+	plan.trayBtn.scripts.OnClick(plan.trayBtn)
+	Check(plan.trayPop:IsShown(), "the 'can be added' box opens")
+	plan.trayBtn.scripts.OnClick(plan.trayBtn)
 	w.homeTab.scripts.OnClick(w.homeTab)
 	Check(w.homePage:IsShown(), "back on Home")
 	-- Settings opens the settings window

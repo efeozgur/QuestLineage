@@ -29,6 +29,7 @@ local UNPLACED_WHY = {
 local REBUILD_EVERY, MOVE_YARDS = 2, 150
 local TIMELINE_W, SIDE, GAP = 430, 270, 20
 local HERO_H, BODY_TOP = 132, 180
+local modern = false -- the new interface (setting newUI, read when the page is built): fewer parts, one options box
 
 local function now() return GetTime and GetTime() or 0 end
 
@@ -240,7 +241,7 @@ end
 -- a chip: a small button that is lit while on
 local function chip(parent, w, onClick)
 	local T = QL.Theme
-	local b = T.Button(parent, w, 26)
+	local b = (modern and T.ModernButton or T.Button)(parent, w, 26)
 	b:SetScript("OnClick", function(...)
 		onClick(...)
 		if QL.AdventureControlsChanged then QL.AdventureControlsChanged() end
@@ -255,11 +256,11 @@ local function stepper(parent, key, min, max, step, show)
 	s:SetSize(150, 26)
 	s.label = T.Text(s, 11, C.muted)
 	s.label:SetPoint("LEFT", 0, 0)
-	s.minus = T.Button(s, 24, 24)
+	s.minus = (modern and T.ModernButton or T.Button)(s, 24, 24)
 	s.minus:SetLabel("−")
 	s.value = T.Text(s, 12, C.text, nil, true)
 	s.value:SetJustifyH("CENTER")
-	s.plus = T.Button(s, 24, 24)
+	s.plus = (modern and T.ModernButton or T.Button)(s, 24, 24)
 	s.plus:SetLabel("+")
 	s.key, s.min, s.max, s.step, s.show = key, min, max, step, show
 	local function set(d)
@@ -568,6 +569,8 @@ end
 
 function QL.BuildAdventure(f, left, top)
 	local T, C = QL.Theme, QL.Theme.C
+	modern = QL.DB().newUI == true
+	if modern then HERO_H, BODY_TOP = 124, 156 else HERO_H, BODY_TOP = 132, 180 end
 	page = CreateFrame("Frame", nil, f)
 	page:SetPoint("TOPLEFT", left, -top)
 	page:SetPoint("BOTTOMRIGHT")
@@ -604,18 +607,39 @@ function QL.BuildAdventure(f, left, top)
 		page.forecast:SetWidth(280)
 		page.forecast:Hide()
 	end
-	page.start = T.Button(hero, 190, 40)
-	page.start:SetPoint("TOPRIGHT", -24, -22)
-	page.start:SetActive(true)
-	page.start:SetScript("OnClick", function() QL.AdventureStart() end)
-	page.routes = T.Button(hero, 190, 28)
-	page.routes:SetPoint("TOPRIGHT", page.start, "BOTTOMRIGHT", 0, -10)
+	if modern then
+		-- one gold button; Options opens the box with the controls; My routes under them
+		page.start = T.ModernButton(hero, 200, 38, true)
+		page.start:SetPoint("TOPRIGHT", -24, -22)
+		page.start:SetScript("OnClick", function() QL.AdventureStart() end)
+		page.options = T.ModernButton(hero, 110, 38)
+		page.options:SetPoint("RIGHT", page.start, "LEFT", -10, 0)
+		page.routes = T.ModernButton(hero, 140, 28)
+		page.routes:SetPoint("TOPRIGHT", page.start, "BOTTOMRIGHT", 0, -10)
+	else
+		page.start = T.Button(hero, 190, 40)
+		page.start:SetPoint("TOPRIGHT", -24, -22)
+		page.start:SetActive(true)
+		page.start:SetScript("OnClick", function() QL.AdventureStart() end)
+		page.routes = T.Button(hero, 190, 28)
+		page.routes:SetPoint("TOPRIGHT", page.start, "BOTTOMRIGHT", 0, -10)
+	end
 	page.routes:SetScript("OnClick", function() if QL.ShowRoutesWindow then QL.ShowRoutesWindow() end end)
+	if modern then for _, t in ipairs(page.tiles) do t:Hide() end if page.forecast then page.forecast:Hide() end end
 
 	-- controls
 	local bar = CreateFrame("Frame", nil, page)
-	bar:SetPoint("TOPLEFT", 32, -(HERO_H + 10)); bar:SetPoint("RIGHT", page, "RIGHT", -24, 0)
-	bar:SetHeight(28)
+	if modern then
+		bar:SetFrameLevel((page:GetFrameLevel() or 1) + 40)
+		bar:SetSize(300, 250)
+		bar:SetPoint("TOPRIGHT", page.options, "BOTTOMRIGHT", 0, -8)
+		bar.face = T.RoundCard(bar, { C.card[1], C.card[2], C.card[3], 1 }, C.line, 10)
+		bar:Hide()
+		page.options:SetScript("OnClick", function() bar:SetShown(not bar:IsShown()) end)
+	else
+		bar:SetPoint("TOPLEFT", 32, -(HERO_H + 10)); bar:SetPoint("RIGHT", page, "RIGHT", -24, 0)
+		bar:SetHeight(28)
+	end
 	page.controls = bar
 	page.available = chip(bar, 150, function()
 		QL.Set("adventureAvailable", QL.DB().adventureAvailable == false)
@@ -639,14 +663,28 @@ function QL.BuildAdventure(f, left, top)
 	page.stepRadius = stepper(bar, "planRadius", 500, 3000, 250, function(v) return QL.FormatDistance and QL.FormatDistance(v) or (v .. " yd") end)
 	page.stepRadius.vw = 64
 	page.stepRadius:SetPoint("LEFT", page.stepCount, "RIGHT", 14, 0)
-	page.generate = T.Button(bar, 84, 26)
+	page.generate = (modern and T.ModernButton or T.Button)(bar, 84, 26)
 	page.generate:SetPoint("LEFT", page.stepRadius, "RIGHT", 14, 0)
 	page.generate:SetScript("OnClick", function()
 		page.plan, page.regionStamp, page.edited = nil, nil, false
 		if QL.AdventureControlsChanged then QL.AdventureControlsChanged() else QL.RenderWindow(false) end
 	end)
-	page.update = T.Button(hero, 240, 30)
-	page.update:SetPoint("RIGHT", page.start, "LEFT", -12, 0)
+	if modern then
+		-- the box is laid out under the Options button, one control to a row
+		local y = -14
+		local function put(w, width, h) w:ClearAllPoints(); w:SetPoint("TOPLEFT", 16, y); if width then w:SetWidth(width) end; y = y - (h or 34) end
+		put(page.available, 268)
+		put(page.grey, 268)
+		local fx = 16
+		for _, b in ipairs(page.filters) do b:ClearAllPoints(); b:SetPoint("TOPLEFT", fx, y); b:SetWidth(86); fx = fx + 91 end
+		y = y - 36
+		put(page.stepLevel, nil, 34)
+		put(page.stepCount, nil, 34)
+		put(page.stepRadius, nil, 38)
+		put(page.generate, 268)
+	end
+	page.update = (modern and T.ModernButton or T.Button)(hero, 240, 30)
+	page.update:SetPoint("RIGHT", modern and page.options or page.start, "LEFT", -12, 0)
 	page.update:SetActive(true)
 	page.update:SetScript("OnClick", function()
 		page.plan, page.edited = nil, false
@@ -659,7 +697,7 @@ function QL.BuildAdventure(f, left, top)
 	page.listHead:SetPoint("TOPLEFT", 32, -(BODY_TOP - 4))
 	page.list = T.Scroll(page)
 	page.list:SetPoint("TOPLEFT", 32, -(BODY_TOP + 14))
-	page.list:SetPoint("BOTTOMLEFT", 32, 16)
+	page.list:SetPoint("BOTTOMLEFT", 32, modern and 64 or 16)
 	page.list:SetWidth(TIMELINE_W)
 	page.unplacedHead = T.Text(page.list.child, 10, C.dim, nil, true)
 	page.unplacedHead:Hide()
@@ -672,7 +710,7 @@ function QL.BuildAdventure(f, left, top)
 	-- the map (middle)
 	local holder = CreateFrame("Frame", nil, page)
 	holder:SetPoint("TOPLEFT", 32 + TIMELINE_W + GAP, -(BODY_TOP + 14))
-	holder:SetPoint("BOTTOMRIGHT", -(24 + SIDE + GAP), 40)
+	holder:SetPoint("BOTTOMRIGHT", modern and -24 or -(24 + SIDE + GAP), 40)
 	page.mapHolder = holder
 	page.mapHead = T.Text(page, 10, C.dim, nil, true)
 	page.mapHead:SetPoint("TOPLEFT", holder, "TOPLEFT", 0, 18)
@@ -710,6 +748,25 @@ function QL.BuildAdventure(f, left, top)
 	page.tray:SetPoint("TOPRIGHT", page, "TOPRIGHT", -24, -(BODY_TOP + 46 + 3 * 70 + 28))
 	page.tray:SetPoint("BOTTOMRIGHT", page, "BOTTOMRIGHT", -24, 16)
 	page.tray:SetWidth(SIDE)
+	if modern then
+		-- regions are on Home; what can be added opens from a button under the stops
+		page.regionTitle:Hide(); page.regionNote:Hide(); page.regionEmpty:Hide(); page.trayTitle:Hide()
+		for _, r in ipairs(page.regions) do r:Hide() end
+		local pop = CreateFrame("Frame", nil, page)
+		pop:SetFrameLevel((page:GetFrameLevel() or 1) + 40)
+		pop:SetSize(372, 340)
+		pop.face = T.RoundCard(pop, { C.card[1], C.card[2], C.card[3], 1 }, C.line, 10)
+		pop:Hide()
+		page.trayPop = pop
+		page.tray:SetParent(pop)
+		page.tray:ClearAllPoints()
+		page.tray:SetPoint("TOPLEFT", 14, -14)
+		page.tray:SetSize(344, 312)
+		page.trayBtn = T.ModernButton(page, TIMELINE_W, 36)
+		page.trayBtn:SetPoint("BOTTOMLEFT", 32, 16)
+		page.trayBtn:SetScript("OnClick", function() pop:SetShown(not pop:IsShown()) end)
+		pop:SetPoint("BOTTOMLEFT", page.trayBtn, "TOPLEFT", 0, 8)
+	end
 	page.trayEmpty = T.Text(page.tray.child, 11, C.dim)
 	page.trayEmpty:SetPoint("TOPLEFT", 4, -6)
 	page.trayEmpty:SetWidth(SIDE - 10)
@@ -1042,6 +1099,24 @@ local function fitRow(r, width, reserveRight)
 	r.sub:SetWidth(tw); r.sub2:SetWidth(tw); r.zone:SetWidth(tw); r.zone.text:SetWidth(tw)
 	local th = math.max(14, r.title:GetStringHeight() or 14)
 	local sh = r.sub:GetText() and r.sub:GetText() ~= "" and math.max(13, r.sub:GetStringHeight() or 13) or 0
+	-- the new look: the zone link at the start of the line under the title, the rest after it
+	if modern and (r.kind == "stop") then
+		r.sub2:ClearAllPoints(); r.sub2:SetPoint("TOPLEFT", r.sub, "BOTTOMLEFT", 0, -2)
+		r.zone:ClearAllPoints(); r.sub:ClearAllPoints()
+		r.zone:SetPoint("TOPLEFT", r.title, "BOTTOMLEFT", 0, -6)
+		if r.zone:IsShown() then
+			local zw = r.zone.text.GetStringWidth and r.zone.text:GetStringWidth()
+			if type(zw) ~= "number" or zw <= 0 then zw = 120 end
+			r.zone:SetWidth(zw + 6); r.zone.text:SetWidth(zw + 6)
+			r.sub:SetPoint("LEFT", r.zone, "RIGHT", 8, 0)
+			r.sub:SetWidth(math.max(60, tw - zw - 14))
+		else
+			r.sub:SetPoint("TOPLEFT", r.title, "BOTTOMLEFT", 0, -6)
+		end
+		local h = math.max(70, math.ceil(9 + th + 6 + 16 + 10 + 26))
+		r:SetHeight(h)
+		return h + ROW_GAP
+	end
 	-- the lines under the first: the zone link, then the rest
 	r.sub2:ClearAllPoints()
 	if r.zone:IsShown() then
@@ -1113,13 +1188,26 @@ local function drawTimeline(plan, ctx)
 		end
 		local xp, missing = stopXP(stop, ctx)
 		if xp > 0 then line("XP", QL.XPText(xp) .. (missing and " +?" or ""), T.STATUS.done) end
-		r.sub:SetText(firstLine)
-		r.sub2:SetText(table.concat(lines, "\n"))
+		if modern then
+			-- the new look, two lines: the title, then the zone (a link) and who, how far, the XP
+			local parts, seenName = {}, {}
+			for _, st in ipairs(stop.steps) do
+				local name = st.label and st.label ~= "" and whoNames(st.label) or ""
+				if name ~= "" and not seenName[name] then seenName[name] = true; parts[#parts + 1] = name end
+			end
+			if stop.dist then parts[#parts + 1] = "~" .. QL.FormatDistance(stop.dist) end
+			if xp > 0 then parts[#parts + 1] = T.Hex(T.STATUS.done) .. "+" .. QL.XPText(xp) .. (missing and " +?" or "") .. "|r" .. T.Hex(C.muted) end
+			r.sub:SetText(T.Hex(C.muted) .. table.concat(parts, "  ·  ") .. "|r")
+			r.sub2:SetText("")
+		else
+			r.sub:SetText(firstLine)
+			r.sub2:SetText(table.concat(lines, "\n"))
+		end
 		-- the zone of the stop (a quest can be taken, done and handed in in different zones) is a link
 		local zone = stop.point and stop.point.map and QL.MapName and QL.MapName(stop.point.map)
 		local area = stop.point and stop.point.map and QL.AreaForMap and QL.AreaForMap(stop.point.map)
 		if zone and zone ~= "" then
-			local label = T.Hex(C.dim) .. L("Zone") .. " : |r"
+			local label = modern and "" or (T.Hex(C.dim) .. L("Zone") .. " : |r")
 			r.zone.normalText = label .. T.Hex(C.accent) .. zone .. "|r"
 			r.zone.hoverText = label .. "|cffffffff" .. zone .. "|r"
 			r.zone.zoneName, r.zone.area = zone, area
@@ -1175,6 +1263,7 @@ local function drawTimeline(plan, ctx)
 end
 
 local function drawRegions(ctx)
+	if modern then return end -- the regions are on Home
 	local T, C = QL.Theme, QL.Theme.C
 	local st = stamp(ctx)
 	if page.regionStamp ~= st then
@@ -1279,15 +1368,16 @@ function QL.RenderAdventure()
 	local ctx = QL.Context()
 	local T, C = QL.Theme, QL.Theme.C
 	local _, _, zone = QL.PlayerZone()
-	page.title:SetText(L("My adventure"))
+	page.title:SetText(modern and L("Plan") or L("My adventure"))
 	page.zone:SetText((zone or L("Unknown zone")) .. "  ·  " .. L("Level %d"):format(ctx.level or 0))
 	page.start:SetLabel(L("Start guide"))
 	page.routes:SetLabel(L("My routes (%d)"):format(QL.RouteCount and QL.RouteCount() or 0))
-	page.listHead:SetText(L("THE WAY, STOP BY STOP"))
+	page.listHead:SetText(modern and "" or L("THE WAY, STOP BY STOP"))
+	if page.options then page.options:SetLabel(L("Options")) end
 	page.regionTitle:SetText(L("REGIONS FOR YOUR CLASS"))
 	page.regionNote:SetText(L("Quests for your level whose spots lie close together. Hover for what each rests on."))
 	page.trayTitle:SetText(L("CAN BE ADDED"))
-	page.empty:SetText(L("No quests with known spots within the plan's radius. Widen the radius or the level range above, or open a region on the right."))
+	page.empty:SetText(modern and L("No quests with known spots within the plan's radius. Widen the radius or the level range under Options.") or L("No quests with known spots within the plan's radius. Widen the radius or the level range above, or open a region on the right."))
 	drawControls()
 	if QL.DataStatus() ~= "ok" or not QL.IndexReady() then
 		page.message:SetText(L("Quest data is not ready yet."))
@@ -1312,6 +1402,14 @@ function QL.RenderAdventure()
 		if active then msg = msg .. "  ·  " .. L("a route runs: starting asks to add to it or keep it waiting") end
 	end
 	page.message:SetText(T.Hex(C.dim) .. "·  " .. msg .. "|r")
+	if modern then
+		local problem = plan.reason ~= nil or #plan.stops == 0
+		page.message:SetShown(problem)
+		if problem then
+			page.message:ClearAllPoints()
+			page.message:SetPoint("TOPLEFT", page.zone, "BOTTOMLEFT", 0, -10)
+		end
+	end
 	-- tiles
 	local fc = QL.QuestsForecast and #plan.quests > 0 and QL.QuestsForecast(plan.quests, ctx) or nil
 	local xpText = fc and fc.xp > 0 and (QL.FormatNumber(fc.xp) .. (fc.unknown > 0 and " +?" or "")) or "—"
@@ -1325,7 +1423,36 @@ function QL.RenderAdventure()
 		t.value:SetText(tiles[i][1])
 		t.caption:SetText(tiles[i][2])
 	end
-	if page.forecast then
+	-- the new look: one row of small tags in place of the four boxes and the forecast card
+	if modern then
+		page.tags = page.tags or {}
+		local words = {
+			L("%d quests"):format(nq), L("%d stops"):format(#plan.stops),
+			(#plan.stops > 0) and ("~" .. QL.FormatDistance(plan.total or 0) .. " " .. L("straight line")) or nil,
+			(fc and fc.xp > 0) and (QL.XPText(fc.xp) .. (fc.unknown > 0 and " +?" or "")) or nil,
+		}
+		if fc and fc.gain and fc.gain.level and fc.gain.startLevel then
+			words[5] = L("Lv %d"):format(fc.gain.startLevel) .. " → " .. (fc.gain.approx and "~" or "") .. L("Lv %d"):format(fc.gain.level)
+		end
+		local x = 0
+		for i = 1, 5 do
+			local p = page.tags[i]
+			if not p then
+				p = QL.Theme.Pill(page.hero)
+				page.tags[i] = p
+			end
+			if words[i] then
+				p:SetText(words[i], (i == 4 or i == 5) and C.accent or nil)
+				p:ClearAllPoints()
+				p:SetPoint("TOPLEFT", 32 + x, -86)
+				p:Show()
+				x = x + p:GetWidth() + 8
+			else
+				p:Hide()
+			end
+		end
+	end
+	if page.forecast and not modern then
 		if fc and QL.DB().routeForecast ~= false then
 			page.forecast:Set(fc, L("AFTER THIS PLAN"))
 			page.forecast:Show()
@@ -1340,6 +1467,9 @@ function QL.RenderAdventure()
 	local ok, err = pcall(drawMap, plan)
 	if not ok then QL.Debug("adventure map: " .. tostring(err)) end
 	drawTray(plan, ctx)
+	if modern and page.trayBtn then
+		page.trayBtn:SetLabel(L("Can be added (%d)"):format(#(page.trayItems or {})))
+	end
 end
 
 -- a plan setting changed (here or on the Options page): made again
