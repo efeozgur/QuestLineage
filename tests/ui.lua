@@ -5744,6 +5744,15 @@ end)()
 			QL.SetArrowTarget(5)
 			QL.UpdateArrow()
 			Check(af.card:IsShown(), "the card is shown")
+			-- a label far wider than the card wraps inside it (it ran out of the card before)
+			do
+				local realW = af.label.GetStringWidth
+				af.label.GetStringWidth = function() return 700 end
+				QL.UpdateArrow()
+				Check(af.card:IsShown(), "a long label still lays out")
+				af.label.GetStringWidth = realW
+				QL.UpdateArrow()
+			end
 			QL.DB().arrowCombatAlpha = 40
 			_G.UnitAffectingCombat = function() return true end
 			QL.StepArrow(5)

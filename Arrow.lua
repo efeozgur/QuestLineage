@@ -384,22 +384,26 @@ function layoutModern()
 	local N = QL.Theme.C
 	local function w(fs) local x = fs.GetStringWidth and fs:GetStringWidth(); return type(x) == "number" and x or 0 end
 	f.titleBand.left:Hide(); f.titleBand.right:Hide(); f.labelBand.left:Hide(); f.labelBand.right:Hide()
+	local MAXW = 300
 	local hasUnit = f.unit:IsShown()
 	local pillW = 0
 	if ex.eta then f.etaPill:SetText(ex.eta); pillW = f.etaPill:GetWidth() or 0 end
 	local distW = w(f.dist) + (hasUnit and (4 + w(f.unit)) or 0) + (ex.eta and (8 + pillW) or 0)
-	local labelW = w(f.label)
-	if ex.counter then f.counter:SetText(ex.counter, N.accent); labelW = labelW + 6 + (f.counter:GetWidth() or 0) end
-	local cw = math.max(190, math.min(300, math.max(w(f.title), distW, labelW) + 40))
-	local ch = 96 + (ex.nextText and 24 or 0)
-	f.card:ClearAllPoints()
-	f.card:SetPoint("TOP", f.core, "BOTTOM", 0, -6)
-	f.card:SetSize(cw, ch)
-	f.card:Show()
-	f.title:ClearAllPoints(); f.title:SetWidth(cw - 24)
+	-- the label as one line first: its natural width decides whether it fits or wraps inside the card
+	f.label:SetWidth(0)
+	local naturalW = w(f.label)
+	local counterW = 0
+	if ex.counter then f.counter:SetText(ex.counter, N.accent); counterW = f.counter:GetWidth() or 0 end
+	f.title:SetWidth(0)
+	local cw = math.max(190, math.min(MAXW, math.max(w(f.title), distW, math.min(naturalW + counterW + 6, MAXW - 40)) + 40))
+	local inner = cw - 32
+	-- a long title is cut with "...", never run out of the card
+	f.title:SetWidth(inner)
+	if f.title.SetWordWrap then f.title:SetWordWrap(false) end
+	f.title:ClearAllPoints()
 	f.title:SetPoint("TOP", f.card, "TOP", 0, -12)
 	f.dist:ClearAllPoints()
-	f.dist:SetPoint("TOPLEFT", f.card, "TOPLEFT", (cw - distW) / 2, -34)
+	f.dist:SetPoint("TOPLEFT", f.card, "TOPLEFT", math.max(16, (cw - distW) / 2), -34)
 	if hasUnit then
 		f.unit:ClearAllPoints()
 		f.unit:SetPoint("BOTTOMLEFT", f.dist, "BOTTOMRIGHT", 4, 2)
@@ -411,30 +415,60 @@ function layoutModern()
 	else
 		f.etaPill:Hide()
 	end
+	-- the label: one line, with the counter beside it, when both fit; else wrapped inside the card (the counter
+	-- on a line of its own under it)
+	local y = 70
 	f.label:ClearAllPoints()
-	f.label:SetWidth(0)
-	f.label:SetJustifyH("LEFT")
-	f.label:SetPoint("TOPLEFT", f.card, "TOPLEFT", (cw - labelW) / 2, -70)
-	if ex.counter then
-		f.counter:ClearAllPoints()
-		f.counter:SetPoint("LEFT", f.label, "RIGHT", 6, 0)
-		f.counter:Show()
+	local single = naturalW + (ex.counter and (6 + counterW) or 0) <= inner
+	if single then
+		f.label:SetJustifyH("LEFT")
+		f.label:SetPoint("TOPLEFT", f.card, "TOPLEFT", (cw - naturalW - (ex.counter and (6 + counterW) or 0)) / 2, -y)
+		y = y + 18
+		if ex.counter then
+			f.counter:ClearAllPoints()
+			f.counter:SetPoint("LEFT", f.label, "RIGHT", 6, 0)
+			f.counter:Show()
+		else
+			f.counter:Hide()
+		end
 	else
-		f.counter:Hide()
+		f.label:SetWidth(inner)
+		f.label:SetJustifyH("CENTER")
+		if f.label.SetWordWrap then f.label:SetWordWrap(true) end
+		f.label:SetPoint("TOP", f.card, "TOP", 0, -y)
+		local lh = f.label.GetStringHeight and f.label:GetStringHeight() or 0
+		if type(lh) ~= "number" or lh <= 0 then lh = 15 * math.ceil(naturalW / inner) end
+		y = y + lh + 4
+		if ex.counter then
+			f.counter:ClearAllPoints()
+			f.counter:SetPoint("TOP", f.card, "TOP", 0, -y)
+			f.counter:Show()
+			y = y + 24
+		else
+			f.counter:Hide()
+		end
 	end
+	local ch
 	if ex.nextText then
 		f.cardSep:ClearAllPoints()
-		f.cardSep:SetPoint("TOPLEFT", f.card, "TOPLEFT", 16, -94)
-		f.cardSep:SetPoint("TOPRIGHT", f.card, "TOPRIGHT", -16, -94)
+		f.cardSep:SetPoint("TOPLEFT", f.card, "TOPLEFT", 16, -(y + 4))
+		f.cardSep:SetPoint("TOPRIGHT", f.card, "TOPRIGHT", -16, -(y + 4))
 		f.cardSep:Show()
 		f.nextLine:SetText(ex.nextText)
-		f.nextLine:SetWidth(cw - 24)
+		f.nextLine:SetWidth(inner)
+		if f.nextLine.SetWordWrap then f.nextLine:SetWordWrap(false) end
 		f.nextLine:ClearAllPoints()
-		f.nextLine:SetPoint("TOP", f.card, "TOP", 0, -102)
+		f.nextLine:SetPoint("TOP", f.card, "TOP", 0, -(y + 12))
 		f.nextLine:Show()
+		ch = y + 34
 	else
 		f.cardSep:Hide(); f.nextLine:Hide()
+		ch = y + 14
 	end
+	f.card:ClearAllPoints()
+	f.card:SetPoint("TOP", f.core, "BOTTOM", 0, -6)
+	f.card:SetSize(cw, ch)
+	f.card:Show()
 end
 
 -- a soft band behind a text line, sized to it (hidden while the line is empty)
