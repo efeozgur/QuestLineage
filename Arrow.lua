@@ -14,6 +14,10 @@
 -- the arrow's colour, like the windows) or "classic" (the bare arrow).
 -- Size: arrowScale. Glow: arrowGlow. While the settings page is open the arrow shows a turning
 -- preview when it has no quest (QL.ArrowPreview).
+-- The new interface (setting newUI) gives it a card under the plate: the quest, the distance with the walking
+-- time, what to do there with the objective's counter, and the route's next stop (setting arrowShowNext).
+-- Behaviour: it fades once you stand at the place (arrowFadeArrived) and takes its own opacity in combat
+-- (arrowCombatAlpha) and on a mount (arrowMountAlpha).
 -- Left-drag moves it (arrowPoint), right-click stops it. It follows the quest: once the
 -- objectives are done it turns to the hand-in; when the quest is handed in it says so and stops.
 
@@ -77,6 +81,24 @@ end
 
 local preview = false
 
+-- What the card adds to the distance (pure): the walking time, the objective's counter and the route's next
+-- stop. args = { secs = seconds to go | nil, row = { have, need } | nil, nextTitle = text | nil, showNext = bool }
+function QL.ArrowExtras(args)
+	args = args or {}
+	local out = {}
+	out.eta = args.secs and QL.TravelText(args.secs) or nil
+	local row = args.row
+	if type(row) == "table" and type(row.need) == "number" and row.need > 1 then
+		out.counter = ("%d/%d"):format(tonumber(row.have) or 0, row.need)
+	end
+	if args.nextTitle and args.nextTitle ~= "" and args.showNext ~= false then
+		out.nextText = QL.L("Then: %s"):format(args.nextTitle)
+	end
+	return out
+end
+
+local function isModern() return QL.DB().newUI == true end
+
 -- Size and glow from the settings; called on build and on every setting change.
 function QL.ApplyArrowSettings()
 	if not frame then return end
@@ -96,6 +118,22 @@ function QL.ApplyArrowSettings()
 	frame.glow:SetSize(themed and 116 or 104, themed and 116 or 104)
 	frame.arrow:SetSize(arrowPx, arrowPx)
 	frame.ring:SetSize(coreSize, coreSize)
+	-- the new interface: the dark plate and ring always, the card instead of the soft bands
+	if isModern() then
+		arrowPx, coreSize = THEME_ARROW, PLATE
+		frame.plate:Show(); frame.rim:Show()
+		frame.core:SetSize(coreSize, coreSize)
+		frame.plate:SetSize(PLATE, PLATE); frame.rim:SetSize(PLATE, PLATE)
+		frame.glow:SetSize(116, 116)
+		frame.arrow:SetSize(arrowPx, arrowPx)
+		frame.ring:SetSize(coreSize, coreSize)
+		local N = QL.Theme.C
+		frame.plate:SetVertexColor(N.bg[1], N.bg[2], N.bg[3], 0.95)
+	end
+	frame.modern = isModern() or nil
+	if not frame.modern then
+		frame.card:Hide(); frame.etaPill:Hide(); frame.counter:Hide(); frame.nextLine:Hide(); frame.cardSep:Hide()
+	end
 end
 
 local function build()
@@ -180,6 +218,27 @@ local function build()
 	f.label:SetWidth(240)
 	f.label:SetShadowOffset(1, -1)
 
+	-- the new interface: a rounded card under the plate (a frame one level under the arrow, so the texts stay
+	-- over it) with a pill for the walking time, a pill for the objective's counter and the route's next stop
+	do
+		local N = QL.Theme.C
+		f.card = CreateFrame("Frame", nil, f)
+		f.card:SetFrameLevel(math.max(0, (f:GetFrameLevel() or 1) - 1))
+		f.card.face = T.RoundCard(f.card, { N.bg[1], N.bg[2], N.bg[3], 0.92 }, N.line, 16)
+		f.card:Hide()
+		f.etaPill = T.Pill(f)
+		f.etaPill:Hide()
+		f.counter = T.Pill(f)
+		f.counter:Hide()
+		f.nextLine = T.Text(f, 10, N.dim)
+		f.nextLine:SetJustifyH("CENTER")
+		f.nextLine:Hide()
+		f.cardSep = f:CreateTexture(nil, "ARTWORK")
+		f.cardSep:SetTexture(T.WHITE)
+		f.cardSep:SetHeight(1)
+		T.Color(f.cardSep, N.line)
+		f.cardSep:Hide()
+	end
 	f:SetScript("OnEnter", function(self)
 		local tip = QL.Tip()
 		tip:SetOwner(self, "ANCHOR_BOTTOM")
@@ -212,6 +271,7 @@ end
 -- close and plays the arrival flourish. Without a frame loop (tests) the goal is applied at once.
 local PULSE_NEAR = 60      -- yards: the arrow starts to breathe
 local curRot, goalRot = 0, 0
+local fadeNow = 1          -- the opacity now, easing towards QL.ArrowOpacity()
 local mode = "idle"        -- idle | go | arrived
 local nearness = 0         -- 0 far .. 1 on top of it
 local arrivedAt            -- GetTime() when the arrow arrived
@@ -234,6 +294,23 @@ local function setRotation(r, snap)
 		curRot = r
 		applyRotation(r)
 	end
+end
+
+-- The opacity the arrow wants now (pure given the client's state): 0 on a taxi, the combat and mount settings,
+-- and (setting arrowFadeArrived, on) 35 % three seconds after it arrived.
+function QL.ArrowOpacity()
+	local f = frame
+	if f and f.onTaxi then return 0 end
+	if preview and not target then return 1 end
+	local db = QL.DB()
+	local a = 1
+	if UnitAffectingCombat and UnitAffectingCombat("player") then a = math.min(a, (tonumber(db.arrowCombatAlpha) or 100) / 100) end
+	if IsMounted and IsMounted() then a = math.min(a, (tonumber(db.arrowMountAlpha) or 100) / 100) end
+	if mode == "arrived" and arrivedAt and db.arrowFadeArrived ~= false then
+		local t = (GetTime and GetTime() or 0) - arrivedAt
+		if t > 3 then a = math.min(a, 0.35) end
+	end
+	return math.max(0, math.min(1, a))
 end
 
 local function angleDiff(a, b) -- shortest way from b to a
@@ -274,10 +351,17 @@ function QL.TravelText(secs)
 	return ("~%d:%02d"):format(math.floor(secs / 60), secs % 60)
 end
 
-local function setDistance(num, unit)
+local layoutModern
+local function setDistance(num, unit, extras)
 	local f = frame
 	f.dist:SetText(num)
 	f.dist:ClearAllPoints()
+	if f.modern then
+		f.extras = extras
+		if unit then f.unit:SetText(unit); f.unit:Show() else f.unit:Hide() end
+		layoutModern()
+		return
+	end
 	if unit then
 		f.unit:SetText(unit)
 		f.unit:Show()
@@ -291,8 +375,71 @@ local function setDistance(num, unit)
 	end
 end
 
+-- the card under the plate, laid out from the texts: title, the distance with its unit and the time pill,
+-- the label with the counter pill, and under a hairline the route's next stop
+function layoutModern()
+	local f = frame
+	if not (f and f.modern) then return end
+	local ex = f.extras or {}
+	local N = QL.Theme.C
+	local function w(fs) local x = fs.GetStringWidth and fs:GetStringWidth(); return type(x) == "number" and x or 0 end
+	f.titleBand.left:Hide(); f.titleBand.right:Hide(); f.labelBand.left:Hide(); f.labelBand.right:Hide()
+	local hasUnit = f.unit:IsShown()
+	local pillW = 0
+	if ex.eta then f.etaPill:SetText(ex.eta); pillW = f.etaPill:GetWidth() or 0 end
+	local distW = w(f.dist) + (hasUnit and (4 + w(f.unit)) or 0) + (ex.eta and (8 + pillW) or 0)
+	local labelW = w(f.label)
+	if ex.counter then f.counter:SetText(ex.counter, N.accent); labelW = labelW + 6 + (f.counter:GetWidth() or 0) end
+	local cw = math.max(190, math.min(300, math.max(w(f.title), distW, labelW) + 40))
+	local ch = 96 + (ex.nextText and 24 or 0)
+	f.card:ClearAllPoints()
+	f.card:SetPoint("TOP", f.core, "BOTTOM", 0, -6)
+	f.card:SetSize(cw, ch)
+	f.card:Show()
+	f.title:ClearAllPoints(); f.title:SetWidth(cw - 24)
+	f.title:SetPoint("TOP", f.card, "TOP", 0, -12)
+	f.dist:ClearAllPoints()
+	f.dist:SetPoint("TOPLEFT", f.card, "TOPLEFT", (cw - distW) / 2, -34)
+	if hasUnit then
+		f.unit:ClearAllPoints()
+		f.unit:SetPoint("BOTTOMLEFT", f.dist, "BOTTOMRIGHT", 4, 2)
+	end
+	if ex.eta then
+		f.etaPill:ClearAllPoints()
+		f.etaPill:SetPoint("LEFT", hasUnit and f.unit or f.dist, "RIGHT", 8, 0)
+		f.etaPill:Show()
+	else
+		f.etaPill:Hide()
+	end
+	f.label:ClearAllPoints()
+	f.label:SetWidth(0)
+	f.label:SetJustifyH("LEFT")
+	f.label:SetPoint("TOPLEFT", f.card, "TOPLEFT", (cw - labelW) / 2, -70)
+	if ex.counter then
+		f.counter:ClearAllPoints()
+		f.counter:SetPoint("LEFT", f.label, "RIGHT", 6, 0)
+		f.counter:Show()
+	else
+		f.counter:Hide()
+	end
+	if ex.nextText then
+		f.cardSep:ClearAllPoints()
+		f.cardSep:SetPoint("TOPLEFT", f.card, "TOPLEFT", 16, -94)
+		f.cardSep:SetPoint("TOPRIGHT", f.card, "TOPRIGHT", -16, -94)
+		f.cardSep:Show()
+		f.nextLine:SetText(ex.nextText)
+		f.nextLine:SetWidth(cw - 24)
+		f.nextLine:ClearAllPoints()
+		f.nextLine:SetPoint("TOP", f.card, "TOP", 0, -102)
+		f.nextLine:Show()
+	else
+		f.cardSep:Hide(); f.nextLine:Hide()
+	end
+end
+
 -- a soft band behind a text line, sized to it (hidden while the line is empty)
 local function fitBand(b, fs)
+	if frame and frame.modern then return end
 	local w = fs:GetStringWidth() or 0
 	local show = (fs:GetText() or "") ~= "" and w > 0
 	for _, t in pairs(b) do t:SetShown(show) end
@@ -308,6 +455,11 @@ function QL.StepArrow(dt)
 	if not f or not f:IsShown() then return end
 	f.stepped = true
 	animClock = animClock + dt
+	-- opacity: out of the way on a taxi, fainter in combat and on a mount (the settings), and once you stand there
+	local goal = QL.ArrowOpacity()
+	fadeNow = fadeNow + (goal - fadeNow) * math.min(1, dt * 6)
+	if math.abs(goal - fadeNow) < 0.01 then fadeNow = goal end
+	f:SetAlpha(fadeNow)
 	-- ease the turn: a fast, damped approach, no snapping on every position update
 	local d = angleDiff(goalRot, curRot)
 	if math.abs(d) < 0.002 then curRot = goalRot else curRot = curRot + d * (1 - math.exp(-dt * 12)) end
@@ -431,6 +583,27 @@ local function serviceArrived(t)
 	if C_Timer and C_Timer.After then C_Timer.After(SERVICE_CLOSE_DELAY, finish) else finish() end
 end
 
+-- what the card adds for the current target: the walking time to `distance` (nil: none), the objective's
+-- counter and the route's next stop
+local function cardExtras(ri, distance)
+	if not (frame and frame.modern) then return nil end
+	local row
+	if target and target.kind == "objective" and questId and QL.ObjectiveRows then
+		local ok, rows = pcall(QL.ObjectiveRows, questId, QL.Context())
+		if ok and type(rows) == "table" then
+			for _, r in ipairs(rows) do
+				if not r.done and type(r.need) == "number" and r.need > 1 then row = r; break end
+			end
+		end
+	end
+	local nextTitle
+	if ri and ri.next == questId and ri.order and ri.order[2] and QL.QuestTitle then nextTitle = QL.QuestTitle(ri.order[2]) end
+	return QL.ArrowExtras({
+		secs = distance and QL.TravelSeconds(distance) or nil, row = row,
+		nextTitle = nextTitle, showNext = QL.DB().arrowShowNext,
+	})
+end
+
 function QL.UpdateArrow()
 	if not frame then return end
 	local taxi = onTaxi()
@@ -549,7 +722,7 @@ function QL.UpdateArrow()
 		frame.glow:SetVertexColor(g[1], g[2], g[3], 1)
 		if frame.ring then frame.ring:SetVertexColor(g[1], g[2], g[3], 1) end
 		if not frame.stepped then frame.glow:SetAlpha(0.55) end
-		setDistance(target.kind == "objective" and L("You are there: look around") or L("Arrived"))
+		setDistance(target.kind == "objective" and L("You are there: look around") or L("Arrived"), nil, cardExtras(ri, nil))
 		bands()
 		-- last: it may clear the arrow (at once where C_Timer runs its function straight away)
 		if fresh and target.service then serviceArrived(target) end
@@ -570,7 +743,7 @@ function QL.UpdateArrow()
 	frame.glow:SetVertexColor(r, g, b, 1)
 	if nearness == 0 or not frame.stepped then frame.glow:SetAlpha(0.32) end
 	local dn, du = QL.DistanceParts(destinationDistance)
-	setDistance(dn, du)
+	setDistance(dn, du, cardExtras(ri, destinationDistance))
 	bands()
 end
 

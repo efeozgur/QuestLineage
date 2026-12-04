@@ -5735,6 +5735,30 @@ end)()
 		QL.DB().zonesArea = 5
 		QL.ShowPage("zones")
 		Eq(QL.DB().page, "zones", "one region's page stays")
+		-- the arrow in the new look: a card under the plate, the time pill, fading in combat and once there
+		do
+			QL.DB().newUI = true
+			QL.ApplyArrowSettings()
+			local af = QL.ArrowFrame()
+			Check(af and af.modern, "the arrow is modern with the new interface")
+			QL.SetArrowTarget(5)
+			QL.UpdateArrow()
+			Check(af.card:IsShown(), "the card is shown")
+			QL.DB().arrowCombatAlpha = 40
+			_G.UnitAffectingCombat = function() return true end
+			QL.StepArrow(5)
+			Eq(math.floor(af:GetAlpha() * 100 + 0.5), 40, "the arrow is fainter in combat")
+			_G.UnitAffectingCombat = nil
+			QL.DB().arrowCombatAlpha = 100
+			QL.StepArrow(5)
+			Eq(math.floor(af:GetAlpha() * 100 + 0.5), 100, "and solid again")
+			QL.DB().newUI = false
+			QL.ApplyArrowSettings()
+			Check(not af.modern and not af.card:IsShown(), "the classic arrow has no card")
+			QL.DB().newUI = true
+			QL.ApplyArrowSettings()
+			QL.ClearArrow()
+		end
 		-- the Where? bar and its panel in the new look: three columns, the places of the picked category
 		do
 			local qb = QL.TestRebuildQuickBar()

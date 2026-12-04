@@ -445,6 +445,14 @@ local ROWS = {
 		label = "Show Questie's icons on the zone map", note = "The zone map in the window also draws the icons Questie has on that map (read only, nothing of Questie is changed). Off: only QuestLineage's own pins." },
 	{ key = "quickBarPick", page = "where", group = "Tips and clicks", parent = "quickBar",
 		label = "A click opens a list to choose from", note = "The places of that kind, nearest first, with their zone and distance. Off: a click points at the nearest and a second click at the next." },
+	{ key = "arrowShowNext", page = "arrow", group = "Behaviour",
+		label = "Show the route's next stop on the card", note = "A small line under the card: \"Then: <quest>\", while a route runs. (New interface.)" },
+	{ key = "arrowFadeArrived", page = "arrow", group = "Behaviour",
+		label = "Fade the arrow once you are there", note = "It goes faint three seconds after you arrive and comes back when you move on." },
+	{ key = "arrowCombatAlpha", page = "arrow", group = "Behaviour",
+		slider = { min = 20, max = 100, step = 5, text = "Opacity in combat: %d%%" }, note = "How solid the arrow is while you fight." },
+	{ key = "arrowMountAlpha", page = "arrow", group = "Behaviour",
+		slider = { min = 20, max = 100, step = 5, text = "Opacity on a mount: %d%%" }, note = "How solid the arrow is while you ride." },
 }
 
 -- which kinds each map shows (QuestIcons.lua: wIcon_<group> world map, mIcon_<group> minimap)
@@ -1121,8 +1129,10 @@ local function refresh()
 	local a = arrowUI
 	if a.colorLabel then
 		for i, m in ipairs(ARROW_STYLES) do
-			setLabel(a.styles[i], L(m.label))
-			a.styles[i]:SetChecked((db.arrowStyle or "theme") == m.mode)
+			if a.styles[i] then
+				setLabel(a.styles[i], L(m.label))
+				a.styles[i]:SetChecked((db.arrowStyle or "theme") == m.mode)
+			end
 		end
 		for i, m in ipairs(ARROW_COLORS) do
 			setLabel(a.modes[i], L(m.label))
@@ -1355,10 +1365,17 @@ local function buildArrowPage(y)
 	y = groupHeading(y, "Look")
 	text(y, "The arrow turns here as a preview while the settings are open. Drag it to move it.", 11, QL.Theme.C.muted, 20)
 	y = y - 30
-	a.styleLabel = text(y, "Style", 12, QL.Theme.C.text, 20)
-	y = y - 20
-	a.styles, y = radios("QuestLineageArrowStyle", ARROW_STYLES, "arrowStyle", y)
-	y = y - 8
+	if modern then
+		-- the new interface: the round plate and a card, always (no style to choose)
+		a.styleLabel = text(y, "The arrow sits on a round plate with a card under it: the quest, the distance, the time and what to do there.", 11, QL.Theme.C.muted, 20)
+		a.styles = {}
+		y = y - 40
+	else
+		a.styleLabel = text(y, "Style", 12, QL.Theme.C.text, 20)
+		y = y - 20
+		a.styles, y = radios("QuestLineageArrowStyle", ARROW_STYLES, "arrowStyle", y)
+		y = y - 8
+	end
 	a.colorLabel = text(y, "Colour", 12, QL.Theme.C.text, 20)
 	y = y - 20
 	a.modes, y = radios("QuestLineageArrowMode", ARROW_COLORS, "arrowColorMode", y)
