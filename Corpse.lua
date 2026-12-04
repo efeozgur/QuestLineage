@@ -1,7 +1,9 @@
 -- The way back to your corpse: while you are dead the arrow points at the corpse ("Your corpse"),
 -- along the walking path to it (QL.CorpseWay, QL.CorpseNext: the walking maps, as the route line),
--- and returns to its quest once you are alive again. The maps draw nothing of it (since 2026-12-04;
--- the old violet path with its tombstone comes back with QL.corpseDrawPath = true).
+-- and returns to its quest once you are alive again. Both maps show the tombstone and the same way
+-- (violet), and the quest route's line steps aside meanwhile (MapRoute.lua), so the arrow and the
+-- maps tell one way (2026-12-05: the line went to the route's next stop while the arrow went to the
+-- corpse). QL.corpseDrawPath = false keeps the tombstone alone.
 --
 -- Where the corpse is: the client's C_DeathInfo.GetCorpseMapPosition (known once you release),
 -- else the spot where you died (saved per character, so a /reload as a ghost keeps it).
@@ -42,21 +44,78 @@ local function plainNumber(v)
 	return v
 end
 
--- The corpse on the player's current map (the client's own answer), else where you died.
-function QL.CorpsePosition()
-	local map = QL.PlayerPosition()
-	if map and C_DeathInfo and C_DeathInfo.GetCorpseMapPosition then
-		local ok, pos = pcall(C_DeathInfo.GetCorpseMapPosition, map)
-		if ok and pos and pos.GetXY then
-			local x, y = pos:GetXY()
-			x, y = plainNumber(x), plainNumber(y)
-			if x and y and not (x == 0 and y == 0) then return map, x, y end
-		end
+-- The corpse's place, held steady: the client's C_DeathInfo.GetCorpseMapPosition asked on your map, on
+-- the map you died on and on their parents (the corpse is only known on a map that shows it), else
+-- the spot where you died. The answers of different maps are the same place in the world; the first
+-- one found is kept while you are dead and only moves when the client puts the corpse more than
+-- SAME_SPOT yards away (it used to flip between two maps' answers every second, so the arrow and
+-- the line went to different places).
+local SAME_SPOT = 40 -- yards
+local held -- { map, x, y, c, wx, wy } while dead
+
+local function corpseOn(map)
+	if not (map and C_DeathInfo and C_DeathInfo.GetCorpseMapPosition) then return nil end
+	local ok, pos = pcall(C_DeathInfo.GetCorpseMapPosition, map)
+	if not (ok and pos and pos.GetXY) then return nil end
+	local x, y = pos:GetXY()
+	x, y = plainNumber(x), plainNumber(y)
+	if not (x and y) or (x == 0 and y == 0) then return nil end
+	if x < -0.5 or x > 1.5 or y < -0.5 or y > 1.5 then return nil end -- not this map's
+	return x, y
+end
+
+local function parentOf(map)
+	if not (C_Map and C_Map.GetMapInfo) then return nil end
+	local ok, info = pcall(C_Map.GetMapInfo, map)
+	local p = ok and type(info) == "table" and info.parentMapID or nil
+	return (type(p) == "number" and p > 0) and p or nil
+end
+
+local function freshPosition()
+	local saved = savedSpots()[charKey()]
+	local maps, seen = {}, {}
+	local function add(m) if type(m) == "number" and not seen[m] then seen[m] = true; maps[#maps + 1] = m end end
+	add(QL.PlayerPosition())
+	if type(saved) == "table" then add(saved.map) end
+	-- the parents too (a city's or a cave's own map may not show a corpse outside it)
+	for i = 1, #maps do
+		local p = parentOf(maps[i])
+		for _ = 1, 3 do if p then add(p); p = parentOf(p) end end
 	end
-	local spot = savedSpots()[charKey()]
-	if type(spot) == "table" and spot.map and spot.x and spot.y then return spot.map, spot.x, spot.y end
+	for _, m in ipairs(maps) do
+		local x, y = corpseOn(m)
+		if x then return m, x, y, "client" end
+	end
+	if type(saved) == "table" and saved.map and saved.x and saved.y then return saved.map, saved.x, saved.y, "saved" end
 	return nil
 end
+
+function QL.CorpsePosition()
+	if not QL.IsDead() then held = nil end
+	local map, x, y, src = freshPosition()
+	if not map then
+		if held then return held.map, held.x, held.y end
+		return nil
+	end
+	local c, wx, wy
+	if QL.WorldPoint then c, wx, wy = QL.WorldPoint(map, x, y) end
+	-- the client's answer always replaces the spot where you died; between two client answers (two
+	-- maps showing the corpse) the held one stays unless the corpse really is somewhere else
+	if held and not (held.src == "saved" and src == "client") then
+		local same
+		if c ~= nil and held.c == c and held.wx and wx then
+			same = math.sqrt((held.wx - wx) ^ 2 + (held.wy - wy) ^ 2) <= SAME_SPOT
+		elseif held.map == map then
+			same = math.abs(held.x - x) < 0.01 and math.abs(held.y - y) < 0.01
+		else
+			same = src == held.src -- two maps, no world position to compare: keep the one held
+		end
+		if same then return held.map, held.x, held.y end
+	end
+	if QL.IsDead() then held = { map = map, x = x, y = y, c = c, wx = wx, wy = wy, src = src } end
+	return map, x, y
+end
+function QL.ResetCorpseHold() held = nil end
 
 local function mapSize(map)
 	if not (C_Map and C_Map.GetMapWorldSize) then return nil end
@@ -258,12 +317,11 @@ end
 
 local mmPath
 
--- The maps no longer draw the way (the user's call, 2026-12-04: the arrow along the walking path is
--- enough); the drawing stays for QL.corpseDrawPath = true (kept for a later change of mind).
+-- The tombstone on the minimap (inside the rim, or waiting on it) and the way to it.
 local function drawMinimap()
 	if not mmPath then return end
 	hidePath(mmPath)
-	if not QL.corpseDrawPath then QL.corpseOnMinimap = nil; return end
+	QL.corpseOnMinimap = nil
 	if not active or not Minimap:IsVisible() then return end
 	local G = QL.RouteGeom
 	local leg = QL.CorpseWay()
@@ -299,6 +357,7 @@ local function drawMinimap()
 		end
 		ax, ay = bxf, byf
 	end
+	if QL.corpseDrawPath == false then runs = {} end
 	-- the tombstone inside the rim, or waiting on it
 	local fx, fy = G.Project(leg.target[1], leg.target[2], wx, wy, radius, cosF, sinF)
 	local edge = 1 - 8 / half
@@ -325,7 +384,7 @@ end
 local function drawWorld()
 	if not wmPath then return end
 	hidePath(wmPath)
-	if not QL.corpseDrawPath then return end
+	QL.corpseOnWorld = nil
 	if not active then return end
 	local mapID = WorldMapFrame and WorldMapFrame.GetMapID and WorldMapFrame:GetMapID()
 	local cw, ch = wmPath:GetWidth() or 0, wmPath:GetHeight() or 0
@@ -345,7 +404,7 @@ local function drawWorld()
 			local mx, my = QL.WorldToMap(leg.c, p[1], p[2], mapID)
 			if mx then run[#run + 1] = { mx * cw, -my * ch, guess = p.guess } end
 		end
-		if #run >= 2 then runs[1] = run end
+		if #run >= 2 and QL.corpseDrawPath ~= false then runs[1] = run end
 	end
 	drawPath(wmPath, wmPath, "TOPLEFT", runs, bx, by, true, zoom)
 	-- "Your corpse · 230 yd" above the tombstone
@@ -421,7 +480,7 @@ function QL.RefreshCorpse()
 	elseif was or (QL.ArrowTarget and QL.ArrowTarget() and QL.ArrowTarget().corpse) then
 		pcall(releaseArrow)
 	end
-	if not QL.IsDead() then savedSpots()[charKey()] = nil end
+	if not QL.IsDead() then savedSpots()[charKey()] = nil; QL.ResetCorpseHold() end
 	pcall(drawMinimap)
 	pcall(drawWorld)
 	if not active then hidePath(mmPath); hidePath(wmPath) end
@@ -429,6 +488,7 @@ function QL.RefreshCorpse()
 end
 
 QL.Event("PLAYER_DEAD", function()
+	QL.ResetCorpseHold()
 	local map, x, y = QL.PlayerPosition()
 	if map and x then savedSpots()[charKey()] = { map = map, x = x, y = y } end
 	pcall(QL.RefreshCorpse)

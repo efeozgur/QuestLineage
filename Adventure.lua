@@ -991,25 +991,37 @@ local function fitRow(r, width, reserveRight)
 		r.sub2:ClearAllPoints(); r.sub2:SetPoint("TOPLEFT", r.sub, "BOTTOMLEFT", 0, -2)
 		r.zone:ClearAllPoints(); r.sub:ClearAllPoints()
 		r.zone:SetPoint("TOPLEFT", r.title, "BOTTOMLEFT", 0, -6)
+		-- how many lines a text takes: its unwrapped width against the room it has
+		local function lines(fs, room)
+			local w = fs.GetStringWidth and fs:GetStringWidth()
+			if type(w) ~= "number" or w <= 0 or room <= 0 then return 1 end
+			return math.max(1, math.min(8, math.ceil(w / room)))
+		end
+		local hasSub = r.sub:GetText() and r.sub:GetText() ~= ""
+		local stacked = false -- the line under the zone, full width, when it does not fit beside it
+		local subLines = 1
 		if r.zone:IsShown() then
 			local zw = r.zone.text.GetStringWidth and r.zone.text:GetStringWidth()
 			if type(zw) ~= "number" or zw <= 0 then zw = 120 end
 			r.zone:SetWidth(zw + 6); r.zone.text:SetWidth(zw + 6)
-			r.sub:SetPoint("LEFT", r.zone, "RIGHT", 8, 0)
-			r.sub:SetWidth(math.max(60, tw - zw - 14))
+			local room = math.max(60, tw - zw - 14)
+			r.sub:SetWidth(room)
+			if hasSub and lines(r.sub, room) > 1 then
+				-- too long beside the zone: under it, the whole width (the text grows downward, never over the title)
+				stacked = true
+				r.sub:SetWidth(tw)
+				r.sub:SetPoint("TOPLEFT", r.zone, "BOTTOMLEFT", 0, -3)
+				subLines = lines(r.sub, tw)
+			else
+				-- beside the zone, top edges level (a LEFT anchor centred it and a wrap grew upwards)
+				r.sub:SetPoint("TOPLEFT", r.zone.text, "TOPRIGHT", 8, 0)
+			end
 		else
 			r.sub:SetPoint("TOPLEFT", r.title, "BOTTOMLEFT", 0, -6)
-		end
-		-- how many lines each text takes: its unwrapped width against the room it has
-		local function lines(fs, room)
-			local w = fs.GetStringWidth and fs:GetStringWidth()
-			if type(w) ~= "number" or w <= 0 or room <= 0 then return 1 end
-			return math.max(1, math.min(3, math.ceil(w / room)))
+			if hasSub then subLines = lines(r.sub, tw) end
 		end
 		local titleLines = lines(r.title, tw)
-		local subRoom = r.zone:IsShown() and (tw - (r.zone:GetWidth() or 120) - 14) or tw
-		local subLines = r.sub:GetText() and r.sub:GetText() ~= "" and lines(r.sub, subRoom) or 1
-		local h = math.max(66, math.ceil(10 + titleLines * 15 + 6 + math.max(16, subLines * 14) + 10 + 24))
+		local h = math.max(66, math.ceil(10 + titleLines * 15 + 6 + (stacked and 17 or 0) + math.max(16, subLines * 14) + 10 + 24))
 		r:SetHeight(h)
 		return h + ROW_GAP
 	end

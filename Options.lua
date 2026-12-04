@@ -521,9 +521,9 @@ local ARROW_COLORS = {
 	{ mode = "custom", label = "My own colour" },
 }
 local PLATE_SIDES = {
+	{ mode = "top", label = "Above the name" },
 	{ mode = "left", label = "Left of the health bar" },
 	{ mode = "right", label = "Right of the health bar" },
-	{ mode = "top", label = "Above the name" },
 }
 local PLATE_ICONS = {
 	{ mode = "item", label = "The item it drops (else what it is for)" },
@@ -996,7 +996,7 @@ local function refresh()
 		end
 		for i, m in ipairs(PLATE_SIDES) do
 			setLabel(p.sides[i], L(m.label))
-			p.sides[i]:SetChecked((db.plateSide or "left") == m.mode)
+			p.sides[i]:SetChecked((db.plateSide or "top") == m.mode)
 			p.sides[i]:SetEnabled(on)
 		end
 		for i, m in ipairs(PLATE_COLORS) do
@@ -1018,6 +1018,9 @@ local function refresh()
 		setLabel(p.droppers, L("Also on creatures that drop an item you collect"))
 		p.droppers:SetChecked(db.plateDroppers ~= false)
 		p.droppers:SetEnabled(on)
+		setLabel(p.bar, L("The objective's progress under the health bar"))
+		p.bar:SetChecked(db.plateBar ~= false)
+		p.bar:SetEnabled(on)
 		if p.previewUpdate then p.previewUpdate() end
 	end
 	if panel.searchText and panel.searchText ~= "" and QL.RenderOptionsSearch then
@@ -1489,16 +1492,16 @@ local function buildPlatePreview(y)
 	local box = CreateFrame("Frame", nil, root)
 	place(box, 20, y)
 	box:SetPoint("RIGHT", root, "RIGHT", -20, 0)
-	box:SetHeight(100)
+	box:SetHeight(112)
 	T.Fill(box, C.canvas)
 	T.Border(box, C.line)
 	local samples = {}
-	local function sample(cx, name, counter, caption, current, kind, item)
-		local sm = { current = current, counter = counter, kind = kind, item = item }
+	local function sample(cx, name, counter, caption, current, kind, item, share, more)
+		local sm = { current = current, counter = counter, kind = kind, item = item, more = more }
 		sm.name = box:CreateFontString(nil, "OVERLAY")
 		T.SetFont(sm.name, 11, false, "OUTLINE")
 		sm.name:SetTextColor(1, 0.35, 0.3, 1)
-		sm.name:SetPoint("CENTER", box, "TOPLEFT", cx, -30)
+		sm.name:SetPoint("CENTER", box, "TOPLEFT", cx, -40)
 		sm.name:SetText(name)
 		sm.bar = CreateFrame("Frame", nil, box)
 		sm.bar:SetSize(100, 10)
@@ -1509,28 +1512,34 @@ local function buildPlatePreview(y)
 		hp:SetVertexColor(0.78, 0.16, 0.14, 1)
 		hp:SetPoint("TOPLEFT", 1, -1)
 		hp:SetSize(72, 8)
-		sm.badge = CreateFrame("Frame", nil, box)
-		sm.badge:SetSize(16, 16)
-		sm.badge.icon = sm.badge:CreateTexture(nil, "OVERLAY")
-		sm.badge.icon:SetTexture(MEDIA .. "quest_mark")
-		sm.badge.icon:SetAllPoints()
-		sm.badge.text = sm.badge:CreateFontString(nil, "OVERLAY")
-		T.SetFont(sm.badge.text, 11, true, "OUTLINE")
-		sm.badge.text:SetTextColor(1, 1, 1, 1)
+		sm.hp = hp
+		sm.badge = QL.NewPlateBadge and QL.NewPlateBadge(box)
+		sm.badge:SetFrameLevel((box:GetFrameLevel() or 1) + 5)
+		sm.prog = sm.bar:CreateTexture(nil, "OVERLAY")
+		sm.prog:SetTexture(T.WHITE)
+		sm.prog:SetPoint("TOPLEFT", sm.bar, "BOTTOMLEFT", 0, -2)
+		sm.prog:SetHeight(3)
+		sm.progBg = sm.bar:CreateTexture(nil, "ARTWORK")
+		sm.progBg:SetTexture(T.WHITE)
+		sm.progBg:SetPoint("TOPLEFT", sm.bar, "BOTTOMLEFT", 0, -2)
+		sm.progBg:SetPoint("TOPRIGHT", sm.bar, "BOTTOMRIGHT", 0, -2)
+		sm.progBg:SetHeight(3)
+		sm.progBg:SetVertexColor(0.06, 0.08, 0.15, 0.9)
+		sm.share = share or 0.4
 		local cap = T.Text(box, 10, C.dim)
-		cap:SetPoint("CENTER", box, "TOPLEFT", cx, -82)
+		cap:SetPoint("CENTER", box, "TOPLEFT", cx, -94)
 		cap:SetJustifyH("CENTER")
 		texts[#texts + 1] = { fs = cap, en = caption, size = 10 }
 		samples[#samples + 1] = sm
 	end
-	sample(110, "Murloc Tidehunter", "3/8", "Current quest", true, "slay")
+	sample(110, "Murloc Tidehunter", "3/8", "Current quest", true, "slay", nil, 3 / 8)
 	-- the second sample drops what a quest collects: Murloc Fin (item 1468), its picture read from the
 	-- game by its id, so the sample shows what a nameplate will (a fish while it is not known)
-	sample(320, "Murloc Warrior", "1/4", "Another quest", false, "loot", 1468)
+	sample(320, "Murloc Warrior", "1/4", "Another quest", false, "loot", 1468, 1 / 4, "+1")
 	plateUI.previewUpdate = function()
 		local db = QL.DB()
 		local mode = db.plateColorMode or "status"
-		local side = db.plateSide or "left"
+		local side = db.plateSide or "top"
 		local dx = tonumber(db.plateOffsetX) or 0
 		local scale = tonumber(db.plateScale) or 1
 		box:SetAlpha(db.nameplates ~= false and 1 or 0.4)
@@ -1552,31 +1561,28 @@ local function buildPlatePreview(y)
 			local bd = sm.badge
 			local look = db.plateIcon or "item"
 			local itemIcon = sm.item and ((QL.ItemIcon and QL.ItemIcon(sm.item)) or "Interface\\Icons\\INV_Misc_Fish_02") or nil
-			if look == "item" and itemIcon then
-				bd.icon:SetTexture(itemIcon); bd.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92); r, g, b = 1, 1, 1
-			else
-				bd.icon:SetTexture(MEDIA .. (look == "mark" and "quest_mark" or ("obj_" .. sm.kind))); bd.icon:SetTexCoord(0, 1, 0, 1)
-			end
-			bd.icon:SetVertexColor(r, g, b, 1)
+			local tex, tinted
+			if look == "item" and itemIcon then tex, tinted = itemIcon, false
+			else tex, tinted = MEDIA .. (look == "mark" and "quest_mark" or ("obj_" .. sm.kind)), true end
+			QL.FillPlateBadge(bd, tex, tinted, r, g, b, db.plateCount ~= false and sm.counter or "", sm.more)
 			bd:SetAlpha(alpha)
 			bd:SetScale(scale)
 			bd:ClearAllPoints()
-			bd.text:ClearAllPoints()
 			if side == "right" then
-				bd:SetPoint("LEFT", sm.bar, "RIGHT", 3 + dx, 0)
-				bd.text:SetPoint("LEFT", bd, "RIGHT", 2, 0)
-			elseif side == "top" then
-				bd:SetPoint("BOTTOM", sm.name, "TOP", -10 + dx, 2)
-				bd.text:SetPoint("LEFT", bd, "RIGHT", 2, 0)
+				bd:SetPoint("LEFT", sm.bar, "RIGHT", 4 + dx, 0)
+			elseif side == "left" then
+				bd:SetPoint("RIGHT", sm.bar, "LEFT", -4 + dx, 0)
 			else
-				bd:SetPoint("RIGHT", sm.bar, "LEFT", -3 + dx, 0)
-				bd.text:SetPoint("RIGHT", bd, "LEFT", -2, 0)
+				bd:SetPoint("BOTTOM", sm.name, "TOP", dx, 3)
 			end
-			bd.text:SetText(db.plateCount ~= false and sm.counter or "")
+			local showBar = db.plateBar ~= false
+			sm.prog:SetShown(showBar); sm.progBg:SetShown(showBar)
+			sm.prog:SetWidth(math.max(1, 100 * sm.share))
+			sm.prog:SetVertexColor(r, g, b, alpha)
 		end
 	end
 	plateUI.previewUpdate()
-	return y - 112
+	return y - 124
 end
 
 local function buildPlatePage(y)
@@ -1606,6 +1612,8 @@ local function buildPlatePage(y)
 	p.count = check("QuestLineagePlateCount", 16, y, function(self) QL.Set("plateCount", self:GetChecked() and true or false); refresh() end)
 	y = y - 30
 	p.droppers = check("QuestLineagePlateDroppers", 16, y, function(self) QL.Set("plateDroppers", self:GetChecked() and true or false); refresh() end)
+	y = y - 30
+	p.bar = check("QuestLineagePlateBar", 16, y, function(self) QL.Set("plateBar", self:GetChecked() and true or false); refresh() end)
 	return y - 44
 end
 

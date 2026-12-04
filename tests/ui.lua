@@ -329,6 +329,9 @@ local listOpened
 local openBefore = QL.Open
 QL.Open = function(qid) listOpened = qid end
 Eq(qc.showList.label.text, "Show the quest in the quest list", "the list button")
+qc.showList.scripts.OnEnter(qc.showList)
+Eq(qc.showList.label.shown, false, "its name stays off the icon on hover (only in the tip)")
+qc.showList.scripts.OnLeave(qc.showList)
 qc.showList.scripts.OnClick(qc.showList)
 Eq(listOpened, 6, "the main window opens on the offered quest")
 QL.Open = openBefore
@@ -341,6 +344,33 @@ local shownTiles = 0
 for _, t in ipairs(qc.tiles) do if t.shown then shownTiles = shownTiles + 1 end end
 Eq(shownTiles, 3, "one reward and two choices")
 Check(qc.sections.rewards.body.text:find("Choose one of 2", 1, true), "choices explained: " .. qc.sections.rewards.body.text)
+-- the new look: reward cards with their names, money in one line, tags, tabs, no "+0.0 level"
+Eq(qc.tiles[1].name.text, "Item reward1", "a reward card names the item")
+Check(qc.sections.rewards.body.text:find("12s 50c", 1, true), "money without empty parts: " .. qc.sections.rewards.body.text)
+Eq(QL.MoneyText(1800), "18s", "no zero copper")
+Eq(QL.MoneyText(10005), "1g 5c", "no zero silver")
+Eq(QL.MoneyText(0), "0c", "nothing")
+Check(not (qc.xp.text or ""):find("+0", 1, true), "no '+0.0 level' for a small quest: " .. tostring(qc.xp.text))
+Check(qc.tags[1].shown, "the hero has tags")
+Check(qc.heroH and qc.heroH >= 112, "the hero grows with its texts")
+Eq(qc.tabs[1].shown, true, "a quest with a story has tabs")
+Eq(qc.tabs[1].label.text, "Quest", "Quest tab")
+qc.tabs[2].scripts.OnClick(qc.tabs[2])
+Eq(qc.tab, "story", "the Story tab")
+Eq(qc.sections.story.shown, true, "the story shows")
+Eq(qc.sections.objective.shown, false, "alone")
+Check(qc.sections.story.body.text:find("The boars grow bold.", 1, true), "the whole story: " .. tostring(qc.sections.story.body.text))
+qc.tabs[1].scripts.OnClick(qc.tabs[1])
+Eq(qc.sections.objective.shown, true, "back on the quest")
+-- Enter accepts (out of combat); other keys go on to the game
+do
+	local before = #answered
+	qc.scripts.OnKeyDown(qc, "W")
+	Eq(#answered, before, "a movement key does nothing on the card")
+	qc.scripts.OnKeyDown(qc, "ENTER")
+	Eq(answered[#answered], "accept", "Enter accepts")
+	for _, fn in ipairs(QL.events.QUEST_DETAIL) do fn("QUEST_DETAIL") end
+end
 Eq(QuestFrame.alpha, 0, "the game's window kept out of sight by default (QuestLineage's card instead)")
 -- the speaker: hidden without WoWTR Voices
 Eq(qc.speaker.shown, false, "no speaker without WoWTR Voices")
@@ -2169,38 +2199,87 @@ Eq(badgeOf("nameplate1").shown, false, "done: the boar's badge goes")
 QL.Set("nameplates", false)
 Eq(badgeOf("nameplate2").shown, false, "the setting hides badges")
 QL.Set("nameplates", true)
--- nameplate settings from the settings page
-local bob = badgeOf("nameplate2")
-Eq(bob.side, "left", "left of the health bar by default")
-QuestLineagePlateSide2.scripts.OnClick(QuestLineagePlateSide2)
-Eq(QL.DB().plateSide, "right", "right from the settings")
-Eq(bob.side, "right", "the badge moved")
-QuestLineagePlateSide3.scripts.OnClick(QuestLineagePlateSide3)
-Eq(bob.side, "top", "above the name")
-QuestLineagePlateScale.scripts.OnValueChanged(QuestLineagePlateScale, 1.5)
-Eq(bob.scale, 1.5, "badge size")
-QuestLineagePlateOffset.scripts.OnValueChanged(QuestLineagePlateOffset, -12.4)
-Eq(QL.DB().plateOffsetX, -12, "shift in whole pixels")
-Eq(bob.dx, -12, "the badge moved left")
-Eq(bob.point[4], -10 - 12, "anchored 12 px further left (above the name)")
-QuestLineagePlateOffset.scripts.OnValueChanged(QuestLineagePlateOffset, 99)
-Eq(QL.DB().plateOffsetX, 40, "capped at +40")
-QuestLineagePlateOffset.scripts.OnValueChanged(QuestLineagePlateOffset, 0)
-QuestLineagePlateColor3.scripts.OnClick(QuestLineagePlateColor3)
-local _, dc = QL.QuestDifficulty(5, 5)
-Eq(bob.icon.vertex[1], dc[1], "difficulty colour (The Gathering, level 5: normal)")
-QuestLineagePlateCount.checked = false
-QuestLineagePlateCount.scripts.OnClick(QuestLineagePlateCount)
-Eq(bob.text.text, "", "counter hidden")
-QuestLineagePlateCount.checked = true
-QuestLineagePlateCount.scripts.OnClick(QuestLineagePlateCount)
-QuestLineagePlatesOn.checked = false
-QuestLineagePlatesOn.scripts.OnClick(QuestLineagePlatesOn)
-Eq(bob.shown, false, "off from the settings page")
-QuestLineagePlatesOn.checked = true
-QuestLineagePlatesOn.scripts.OnClick(QuestLineagePlatesOn)
-QuestLineagePlateSide1.scripts.OnClick(QuestLineagePlateSide1)
-QuestLineagePlateColor1.scripts.OnClick(QuestLineagePlateColor1)
+-- the new look: a capsule above the name, a progress bar under the health bar
+do
+	local bobPlate = plates.nameplate2
+	local uf = mock("Frame")
+	uf.healthBar = mock("StatusBar")
+	uf.healthBar:SetWidth(120)
+	uf.name = mock("FontString")
+	uf.name:SetText("Bob")
+	bobPlate.UnitFrame = uf
+	for _, fn in ipairs(QL.events.NAME_PLATE_UNIT_ADDED) do fn("NAME_PLATE_UNIT_ADDED", "nameplate2") end
+	local bob = badgeOf("nameplate2")
+	Eq(bob.side, "top", "above the name by default")
+	Eq(bob.anchorKind, "name", "on the name")
+	Eq(bob.point[1], "BOTTOM", "centred over it")
+	Eq(bob.point[2], uf.name, "the name's top")
+	Check(bob:GetFrameLevel() > uf:GetFrameLevel(), "over the game's plate")
+	Eq(bob.bar.shown, false, "a one-off objective (0/1): no progress bar")
+	uf.name:Hide()
+	QL.UpdatePlate("nameplate2")
+	Eq(bob.anchorKind, "bar", "no name shown: above the health bar")
+	uf.healthBar:Hide()
+	QL.UpdatePlate("nameplate2")
+	Eq(bob.anchorKind, "plate", "neither: a little above the plate's middle")
+	uf.name:Show(); uf.healthBar:Show()
+	-- a counted objective (Bob's row made 1/4 for the test): the bar, a quarter full
+	local brow = QL.PlateIndex()[100][1][2]
+	local oldHave, oldNeed = brow.have, brow.need
+	brow.have, brow.need = 1, 4
+	QL.UpdatePlate("nameplate2")
+	Eq(bob.bar.shown, true, "a counted objective: the progress bar")
+	Eq(bob.bar.share, 0.25, "a quarter")
+	Eq(bob.text.text, "1/4", "and the counter")
+	QL.Set("plateBar", false)
+	Eq(bob.bar.shown, false, "the setting hides the bar")
+	QL.Set("plateBar", true)
+	brow.have, brow.need = oldHave, oldNeed
+	QL.UpdatePlate("nameplate2")
+	Check(QL.plateWatcher, "shown badges are placed again while the plate changes")
+	-- settings
+	QuestLineagePlateSide3.scripts.OnClick(QuestLineagePlateSide3)
+	Eq(QL.DB().plateSide, "right", "right from the settings")
+	Eq(bob.anchorKind, "right", "beside the health bar")
+	QuestLineagePlateSide2.scripts.OnClick(QuestLineagePlateSide2)
+	Eq(bob.anchorKind, "left", "left of it")
+	QuestLineagePlateSide1.scripts.OnClick(QuestLineagePlateSide1)
+	Eq(bob.anchorKind, "name", "back above the name")
+	QuestLineagePlateScale.scripts.OnValueChanged(QuestLineagePlateScale, 1.5)
+	Eq(bob.scale, 1.5, "badge size")
+	QuestLineagePlateOffset.scripts.OnValueChanged(QuestLineagePlateOffset, -12.4)
+	Eq(QL.DB().plateOffsetX, -12, "shift in whole pixels")
+	Eq(bob.dx, -12, "the badge moved left")
+	Eq(bob.point[4], -12, "anchored 12 px further left")
+	QuestLineagePlateOffset.scripts.OnValueChanged(QuestLineagePlateOffset, 99)
+	Eq(QL.DB().plateOffsetX, 40, "capped at +40")
+	QuestLineagePlateOffset.scripts.OnValueChanged(QuestLineagePlateOffset, 0)
+	QuestLineagePlateColor3.scripts.OnClick(QuestLineagePlateColor3)
+	local _, dc = QL.QuestDifficulty(5, 5)
+	Eq(bob.icon.vertex[1], dc[1], "difficulty colour (The Gathering, level 5: normal)")
+	QuestLineagePlateCount.checked = false
+	QuestLineagePlateCount.scripts.OnClick(QuestLineagePlateCount)
+	Eq(bob.text.text, "", "counter hidden")
+	QuestLineagePlateCount.checked = true
+	QuestLineagePlateCount.scripts.OnClick(QuestLineagePlateCount)
+	QuestLineagePlatesOn.checked = false
+	QuestLineagePlatesOn.scripts.OnClick(QuestLineagePlatesOn)
+	Eq(bob.shown, false, "off from the settings page")
+	QuestLineagePlatesOn.checked = true
+	QuestLineagePlatesOn.scripts.OnClick(QuestLineagePlatesOn)
+	QuestLineagePlateColor1.scripts.OnClick(QuestLineagePlateColor1)
+	-- an old save on the old defaults moves to the new place once
+	local db = QL.DB()
+	db.plateLayoutV2, db.plateSide, db.plateOffsetX = nil, "left", -5
+	QL.MigratePlateLayout(db)
+	Eq(db.plateSide, "top", "an old save moves above the name")
+	Eq(db.plateOffsetX, 0, "without the old nudge")
+	db.plateSide = "left"
+	QL.MigratePlateLayout(db)
+	Eq(db.plateSide, "left", "a later choice stays")
+	db.plateSide = "top"
+	QL.RefreshPlates()
+end
 Eq(#QL.errors, 0, "current quest and plates without errors: " .. table.concat(QL.errors, " | "))
 C_QuestLog = savedLog
 QL.ResetContext()
@@ -2254,8 +2333,28 @@ QL.RefreshCorpse()
 cm, cx = QL.CorpsePosition()
 Eq(cx, 0.6, "the client's corpse position wins")
 Eq(QL.ArrowTarget().points[1].x, 0.6, "the arrow follows it")
--- the maps draw nothing of the way (the arrow is enough); the old path still works when asked for
-Eq(QL.corpseOnMinimap, nil, "no corpse path on the minimap")
+-- the maps show the tombstone and the way; the quest route's line steps aside (it went to the
+-- route's next stop while the arrow went to the corpse)
+Check(QL.corpseOnMinimap and QL.corpseOnMinimap.x > 0, "the tombstone on the minimap, east of you")
+do
+	local realActive, realInfo = QL.RouteActive, QL.RouteInfo
+	QL.RouteActive = function() return true end
+	QL.RouteInfo = function() return { index = 1, total = 2, next = 5, order = { 5, 2 }, spots = { { map = 1411, x = 0.3, y = 0.3 } } } end
+	Eq(#QL.MapRouteStops(), 0, "while the arrow leads to the corpse the route draws no line")
+	QL.ClearRouteLeg(true)
+	Eq(QL.RouteLeg(), nil, "and no leg")
+	QL.RouteActive, QL.RouteInfo = realActive, realInfo
+end
+-- another map's answer for the same corpse does not move it (it flipped between two maps' answers)
+do
+	local realDI = C_DeathInfo
+	local calls = 0
+	C_DeathInfo = { GetCorpseMapPosition = function(map) calls = calls + 1; return CreateVector2D(0.6, 0.4) end }
+	local m1, x1 = QL.CorpsePosition()
+	Eq(x1, 0.6, "held")
+	QL.CorpseWay()
+	C_DeathInfo = realDI
+end
 QL.corpseDrawPath = true
 QL.RefreshCorpse()
 Check(QL.corpseOnMinimap and QL.corpseOnMinimap.x > 0, "the corpse lies east on the minimap")

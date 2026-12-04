@@ -36,8 +36,15 @@ local _, QL = ...
 local L = QL.L
 
 local MEDIA = "Interface\\AddOns\\QuestLineage\\Media\\"
-local W, HERO_H, MAX_H = 360, 144, 640
-local FOOT_H, FOOT_SHORT = 96, 56
+-- the new look's sizes: a 420 wide rounded window; PAD the margin; the header row, the hero (the NPC,
+-- the title, its tags; it grows with the title), the footer; reward cards two to a row
+local W, MAX_H, PAD = 420, 700, 18
+local HEAD_ROW, HERO_MIN, PIC = 50, 112, 84
+local FOOT_H = 68
+local SECTION_W = W - 2 * (PAD - 4)
+local BOX_W = SECTION_W - 2 * PAD
+local TILE_W, TILE_H = math.floor((BOX_W - 8) / 2), 54
+local CONTENT_W = SECTION_W
 local ROW_H, HEAD_H = 44, 26
 local MAX_DOTS = 9
 local QUALITY = {
@@ -231,55 +238,78 @@ local function savePoint()
 	QL.DB().questCardPoint = { p, rp, x, y }
 end
 
+local function choiceCountOf() return tonumber(call(rawget(_G, "GetNumQuestChoices"))) or 0 end
+
 local function section(parent, title)
 	local T, C = QL.Theme, QL.Theme.C
 	local s = CreateFrame("Frame", nil, parent)
+	-- a rounded card behind the section (the new look's panels)
+	s.face = T.RoundCard(s, C.card, C.card, 12)
 	s.head = T.Text(s, 10, C.accent, nil, true)
-	s.head:SetPoint("TOPLEFT", 0, 0)
+	s.head:SetPoint("TOPLEFT", PAD, -14)
 	s.head:SetText(title)
-	s.body = T.Text(s, 12, C.text)
-	s.body:SetPoint("TOPLEFT", 0, -16)
-	s.body:SetPoint("RIGHT", s, "RIGHT", 0, 0)
+	s.body = T.Text(s, 13, C.text)
+	s.body:SetPoint("TOPLEFT", PAD, -34)
+	s.body:SetPoint("RIGHT", s, "RIGHT", -PAD, 0)
 	s.body:SetJustifyH("LEFT")
 	s.body:SetJustifyV("TOP")
 	if s.body.SetWordWrap then s.body:SetWordWrap(true) end
 	return s
 end
 
+-- the reward cards: the picked choice (reward screen) gets the gold edge
 local function paintChoices()
 	local C = QL.Theme.C
 	for _, t in ipairs(card.tiles) do
 		if t:IsShown() then
 			local q = QUALITY[t.quality or 1] or QUALITY[1]
-			if t.kind == "choice" and card.mode == "complete" and card.choice == t.index then
-				QL.Theme.Border(t, C.accent, 2)
-				t.glow:Show()
-			else
-				QL.Theme.Border(t, { q[1], q[2], q[3], 0.9 }, 1)
-				t.glow:Hide()
-			end
+			local picked = t.kind == "choice" and card.mode == "complete" and card.choice == t.index
+			t.face:SetLine(picked and C.accent or C.line)
+			t.edge:SetLine({ q[1], q[2], q[3], 1 })
+			t.glow:SetShown(picked)
 		end
 	end
 end
 
+-- A reward (or an item to hand in) as a small card: the icon in its quality's colour, the name, what it
+-- is ("One-hand, Dagger" / "x5"), and "▲" when it beats what you wear.
 local function rewardTile(i)
 	local T, C = QL.Theme, QL.Theme.C
 	local t = card.tiles[i]
 	if t then return t end
 	t = CreateFrame("Button", nil, card.rewards)
-	t:SetSize(36, 36)
-	t.glow = t:CreateTexture(nil, "BACKGROUND")
-	t.glow:SetTexture(MEDIA .. "arrow_glow")
-	t.glow:SetPoint("CENTER")
-	t.glow:SetSize(64, 64)
-	t.glow:SetVertexColor(C.accent[1], C.accent[2], C.accent[3], 0.5)
+	t:SetSize(TILE_W, TILE_H)
+	t.face = T.RoundCard(t, C.cardHover, C.line, 10)
+	t.glow = t:CreateTexture(nil, "BACKGROUND", nil, 2)
+	t.glow:SetTexture(T.WHITE)
+	t.glow:SetPoint("TOPLEFT", 3, -3); t.glow:SetPoint("BOTTOMRIGHT", -3, 3)
+	t.glow:SetVertexColor(C.accent[1], C.accent[2], C.accent[3], 0.10)
 	t.glow:Hide()
-	t.icon = t:CreateTexture(nil, "ARTWORK")
-	t.icon:SetPoint("TOPLEFT", 2, -2); t.icon:SetPoint("BOTTOMRIGHT", -2, 2)
+	local box = CreateFrame("Frame", nil, t)
+	box:SetSize(38, 38)
+	box:SetPoint("LEFT", 8, 0)
+	t.edge = T.RoundCard(box, { 0.06, 0.07, 0.1, 1 }, C.line, 7)
+	t.icon = box:CreateTexture(nil, "ARTWORK")
+	t.icon:SetPoint("TOPLEFT", 3, -3); t.icon:SetPoint("BOTTOMRIGHT", -3, 3)
 	t.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-	t.count = T.Text(t, 11, C.text, "OVERLAY", true)
+	t.count = T.Text(box, 11, C.text, "OVERLAY", true)
 	t.count:SetPoint("BOTTOMRIGHT", -2, 2)
+	t.name = T.Text(t, 12, C.text, nil, true)
+	t.name:SetPoint("TOPLEFT", 54, -9)
+	t.name:SetPoint("RIGHT", t, "RIGHT", -8, 0)
+	t.name:SetJustifyH("LEFT")
+	t.sub = T.Text(t, 10, C.muted)
+	t.sub:SetPoint("TOPLEFT", t.name, "BOTTOMLEFT", 0, -4)
+	t.sub:SetPoint("RIGHT", t, "RIGHT", -8, 0)
+	t.sub:SetJustifyH("LEFT")
+	t.up = T.Text(t, 10, { 0.29, 0.87, 0.5, 1 }, nil, true)
+	t.up:SetPoint("BOTTOMRIGHT", -8, 7)
 	t:SetScript("OnClick", function(self)
+		-- a modified click: link it / try it on, as on the game's window
+		if IsModifiedClick and self.link then
+			if IsModifiedClick("CHATLINK") and ChatEdit_InsertLink then pcall(ChatEdit_InsertLink, self.link); return end
+			if IsModifiedClick("DRESSUP") and DressUpItemLink then pcall(DressUpItemLink, self.link); return end
+		end
 		-- on the reward screen a click picks one of the choices
 		if self.kind == "choice" and card.mode == "complete" then
 			card.choice = self.index
@@ -288,13 +318,21 @@ local function rewardTile(i)
 		end
 	end)
 	t:SetScript("OnEnter", function(self)
+		if self.kind ~= "choice" or card.mode ~= "complete" or card.choice ~= self.index then self.face:SetLine(C.muted) end
 		if GameTooltip and GameTooltip.SetQuestItem then
 			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 			pcall(GameTooltip.SetQuestItem, GameTooltip, self.kind, self.index)
 			GameTooltip:Show()
+			-- what you wear, beside it
+			if self.kind ~= "required" and GameTooltip_ShowCompareItem then pcall(GameTooltip_ShowCompareItem, GameTooltip) end
 		end
 	end)
-	t:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+	t:SetScript("OnLeave", function()
+		paintChoices()
+		if GameTooltip then GameTooltip:Hide() end
+		if ShoppingTooltip1 and ShoppingTooltip1.Hide then pcall(ShoppingTooltip1.Hide, ShoppingTooltip1) end
+		if ShoppingTooltip2 and ShoppingTooltip2.Hide then pcall(ShoppingTooltip2.Hide, ShoppingTooltip2) end
+	end)
 	card.tiles[i] = t
 	return t
 end
@@ -379,6 +417,33 @@ local function listRow(i)
 	return r
 end
 
+-- a square button with a glyph (the footer's list and map buttons); .label keeps its name for the tip
+local function toolButton(parent, icon, tipText, onClick)
+	local T, C = QL.Theme, QL.Theme.C
+	local b = T.ModernButton(parent, 40, 40)
+	b.glyph = b:CreateTexture(nil, "OVERLAY")
+	b.glyph:SetTexture(MEDIA .. icon)
+	b.glyph:SetSize(18, 18)
+	b.glyph:SetPoint("CENTER")
+	b.glyph:SetVertexColor(C.muted[1], C.muted[2], C.muted[3], 1)
+	-- the name only in the tip: hidden (an alpha of 0 came back when the hover repainted its colour)
+	b.label:Hide()
+	b.tipText = tipText
+	b:SetScript("OnClick", onClick)
+	b:HookScript("OnEnter", function(self)
+		self.glyph:SetVertexColor(C.text[1], C.text[2], C.text[3], 1)
+		local tip = QL.Tip()
+		tip:SetOwner(self, "ANCHOR_TOP")
+		tip:AddLine(self.label:GetText() or self.tipText or "", 1, 1, 1)
+		tip:Show()
+	end)
+	b:HookScript("OnLeave", function(self)
+		self.glyph:SetVertexColor(C.muted[1], C.muted[2], C.muted[3], 1)
+		QL.Tip():Hide()
+	end)
+	return b
+end
+
 local function build()
 	local T, C = QL.Theme, QL.Theme.C
 	card = CreateFrame("Frame", "QuestLineageQuestCard", UIParent)
@@ -392,65 +457,75 @@ local function build()
 	card:RegisterForDrag("LeftButton")
 	card:SetScript("OnDragStart", function(self) self:StartMoving() end)
 	card:SetScript("OnDragStop", function(self) self:StopMovingOrSizing(); savePoint() end)
-	T.Fill(card, C.bg)
-	T.Border(card, C.line)
-	T.Glow(card, C.accent)
+	-- the new look: a rounded window, a gold line along the top
+	card.face = T.RoundCard(card, C.bg, C.line, 16)
+	local top = card:CreateTexture(nil, "ARTWORK")
+	top:SetTexture(T.WHITE)
+	top:SetPoint("TOPLEFT", 18, 0); top:SetPoint("TOPRIGHT", -18, 0)
+	top:SetHeight(3)
+	T.Color(top, C.accent)
+	QL.Theme.Glow(card, C.accent)
 
-	-- hero
+	-- the header row: what this is (a tag, with the chain), the speaker, close
+	card.kickerTag = CreateFrame("Frame", nil, card)
+	card.kickerTag:SetPoint("TOPLEFT", PAD, -16)
+	card.kickerTag:SetHeight(24)
+	card.kickerTag.face = T.RoundCard(card.kickerTag, { 0.25, 0.20, 0.10, 1 }, { 0.25, 0.20, 0.10, 1 }, 12)
+	card.kicker = T.Text(card.kickerTag, 10, C.accent, nil, true)
+	card.kicker:SetPoint("LEFT", 12, 0)
+	local close = T.CloseButton(card)
+	close:SetPoint("TOPRIGHT", -8, -10)
+	card.close = close
+
+	-- hero: the NPC (3D, or the quest mark), the title, who, and tags (level, XP, distance)
 	local hero = CreateFrame("Frame", nil, card)
-	hero:SetPoint("TOPLEFT"); hero:SetPoint("TOPRIGHT")
-	hero:SetHeight(HERO_H)
-	local bg = hero:CreateTexture(nil, "BACKGROUND")
-	bg:SetTexture(T.WHITE)
-	bg:SetAllPoints()
-	T.Gradient(bg, "VERTICAL", C.sidebar, C.heroTop)
-	local ok, model = pcall(CreateFrame, "PlayerModel", nil, hero)
+	hero:SetPoint("TOPLEFT", PAD - 4, -HEAD_ROW)
+	hero:SetPoint("RIGHT", card, "RIGHT", -(PAD - 4), 0)
+	hero:SetHeight(HERO_MIN)
+	hero.face = T.RoundCard(hero, C.card, C.card, 14)
+	card.hero = hero
+	local pic = CreateFrame("Frame", nil, hero)
+	pic:SetSize(PIC, PIC)
+	pic:SetPoint("TOPLEFT", 14, -14)
+	pic.face = T.RoundCard(pic, { 0.12, 0.10, 0.07, 1 }, C.accent, 14)
+	card.pic = pic
+	local ok, model = pcall(CreateFrame, "PlayerModel", nil, pic)
 	if ok and model then
-		model:SetPoint("TOPRIGHT", -6, -6)
-		model:SetSize(120, HERO_H - 6)
+		model:SetPoint("TOPLEFT", 3, -3); model:SetPoint("BOTTOMRIGHT", -3, 3)
 		card.model = model
 	end
-	card.mark = hero:CreateTexture(nil, "ARTWORK")
+	card.mark = pic:CreateTexture(nil, "ARTWORK")
 	card.mark:SetTexture(MEDIA .. "quest_mark")
-	card.mark:SetSize(54, 54)
-	card.mark:SetPoint("CENTER", hero, "RIGHT", -66, 0)
-	card.mark:SetVertexColor(C.accent[1], C.accent[2], C.accent[3], 0.85)
-	local shade = hero:CreateTexture(nil, "OVERLAY")
-	shade:SetTexture(T.WHITE)
-	shade:SetPoint("BOTTOMLEFT"); shade:SetPoint("BOTTOMRIGHT")
-	shade:SetHeight(1)
-	T.Color(shade, C.line)
-	card.kicker = T.Text(hero, 10, C.accent, nil, true)
-	card.kicker:SetPoint("TOPLEFT", 16, -16)
-	card.title = T.Text(hero, 16, C.text, nil, true)
-	card.title:SetPoint("TOPLEFT", card.kicker, "BOTTOMLEFT", 0, -6)
-	card.title:SetWidth(W - 160)
+	card.mark:SetSize(44, 44)
+	card.mark:SetPoint("CENTER")
+	card.mark:SetVertexColor(C.accent[1], C.accent[2], C.accent[3], 1)
+	local textX = 14 + PIC + 14
+	card.title = T.Text(hero, 17, C.text, nil, true)
+	card.title:SetPoint("TOPLEFT", textX, -14)
+	card.title:SetPoint("RIGHT", hero, "RIGHT", -14, 0)
 	card.title:SetJustifyH("LEFT")
 	if card.title.SetWordWrap then card.title:SetWordWrap(true) end
 	card.npc = T.Text(hero, 11, C.muted)
-	card.npc:SetPoint("TOPLEFT", card.title, "BOTTOMLEFT", 0, -4)
-	card.npc:SetWidth(W - 160)
+	card.npc:SetPoint("TOPLEFT", card.title, "BOTTOMLEFT", 0, -5)
+	card.npc:SetPoint("RIGHT", hero, "RIGHT", -14, 0)
 	card.npc:SetJustifyH("LEFT")
-	if card.npc.SetWordWrap then card.npc:SetWordWrap(false) end
+	if card.npc.SetWordWrap then card.npc:SetWordWrap(true) end
+	-- the list's line (counts); a quest page shows tags instead
 	card.meta = T.Text(hero, 11, C.muted)
-	card.meta:SetPoint("TOPLEFT", card.title, "BOTTOMLEFT", 0, -6)
-	card.meta:SetWidth(W - 160)
+	card.meta:SetPoint("TOPLEFT", card.npc, "BOTTOMLEFT", 0, -6)
+	card.meta:SetPoint("RIGHT", hero, "RIGHT", -14, 0)
 	card.meta:SetJustifyH("LEFT")
+	if card.meta.SetWordWrap then card.meta:SetWordWrap(true) end
 	card.xp = T.Text(hero, 12, C.accent, nil, true)
 	card.xp:SetPoint("TOPLEFT", card.meta, "BOTTOMLEFT", 0, -6)
-	card.xp:SetWidth(W - 160)
 	card.xp:SetJustifyH("LEFT")
-	local close = T.CloseButton(card)
-	close:SetPoint("TOPRIGHT", -2, -2)
-	close:SetFrameLevel(hero:GetFrameLevel() + 10)
-	card.close = close
-	QL.Theme.Glow(card, C.accent)
+	card.tags = {}
+	for i = 1, 3 do card.tags[i] = T.Pill(hero); card.tags[i]:Hide() end
 
-	-- the voice-over speaker
+	-- the voice-over speaker, beside the close button
 	local sp = CreateFrame("Button", "QuestLineageQuestCardSpeaker", card)
 	sp:SetSize(28, 28)
-	sp:SetPoint("TOPRIGHT", -36, -4)
-	sp:SetFrameLevel(hero:GetFrameLevel() + 10)
+	sp:SetPoint("RIGHT", close, "LEFT", -4, 0)
 	sp.bg = sp:CreateTexture(nil, "BACKGROUND")
 	sp.bg:SetTexture(MEDIA .. "disc")
 	sp.bg:SetAllPoints()
@@ -481,19 +556,31 @@ local function build()
 	sp:SetScript("OnLeave", function() QL.Tip():Hide() end)
 	sp:Hide()
 	card.speaker = sp
+	-- the speaker's state: looked at a few times a second while the card shows (it pulses while playing)
 	local tick, clock = 0, 0
 	card:SetScript("OnUpdate", function(_, elapsed)
 		elapsed = elapsed or 0
 		tick, clock = tick + elapsed, clock + elapsed
-		if tick < 0.05 then return end
+		if tick < (card.speaker.state == "playing" and 0.05 or 0.25) then return end
 		tick = 0
 		pcall(QL.UpdateCardSpeaker, clock)
 	end)
 
+	-- tabs (a quest on offer): the quest | its story
+	card.tabs = {}
+	for i, key in ipairs({ "quest", "story" }) do
+		local b = T.ModernButton(card, 104, 30)
+		b.key = key
+		b:SetScript("OnClick", function(self)
+			card.tab = self.key
+			if card.questId then QL.ShowQuestCardMode(card.mode, card.questId) end
+		end)
+		b:Hide()
+		card.tabs[i] = b
+	end
+
 	-- body (scrolls when long)
 	local sf = T.Scroll(card)
-	sf:SetPoint("TOPLEFT", 0, -HERO_H - 12)
-	sf:SetPoint("BOTTOMRIGHT", 0, FOOT_H)
 	card.scroll = sf
 	local body = sf.child
 	card.sections = {
@@ -505,68 +592,81 @@ local function build()
 		talk = section(body, ""),
 		story = section(body, L("STORY")),
 	}
-	card.sections.warn.head:SetTextColor(C.danger[1], C.danger[2], C.danger[3], 1)
 	card.sections.tasks.body:SetTextColor(C.muted[1], C.muted[2], C.muted[3], 1)
-	card.sections.story.body:SetTextColor(C.muted[1], C.muted[2], C.muted[3], 1)
 	card.sections.talk.body:SetTextColor(C.muted[1], C.muted[2], C.muted[3], 1)
+	-- "Add to route" on the note that a quest is not in the running route
+	card.routeBtn = T.ModernButton(card.sections.warn, 120, 26)
+	card.routeBtn:SetPoint("TOPRIGHT", -PAD + 4, -8)
+	card.routeBtn:SetScript("OnClick", function(self)
+		if card.questId and QL.AddRouteQuest and QL.AddRouteQuest(card.questId, QL.RouteToken and QL.RouteToken()) then
+			QL.Print(L("Added to the route."), "success")
+			QL.ShowQuestCardMode(card.mode, card.questId)
+		end
+	end)
+	card.routeBtn:Hide()
 	card.rewards = CreateFrame("Frame", nil, card.sections.rewards)
 	local box = CreateFrame("Frame", nil, card.sections.chain)
 	box:SetPoint("TOPLEFT", card.sections.chain.head, "BOTTOMLEFT", 0, -6)
-	box:SetWidth(W - 32)
-	box.bg = T.Fill(box, { C.accent2[1], C.accent2[2], C.accent2[3], 0.08 })
-	T.Border(box, { C.accent2[1], C.accent2[2], C.accent2[3], 0.45 })
-	box.edge = box:CreateTexture(nil, "ARTWORK")
-	box.edge:SetTexture(T.WHITE)
-	box.edge:SetPoint("TOPLEFT"); box.edge:SetPoint("BOTTOMLEFT")
-	box.edge:SetWidth(3)
-	T.Gradient(box.edge, "VERTICAL", C.accent2, C.accent)
+	box:SetWidth(CONTENT_W - 2 * PAD)
 	box.dots, box.links = {}, {}
 	box.line1 = T.Text(box, 12, C.text, nil, true)
-	box.line1:SetPoint("TOPLEFT", 14, -48)
-	box.line1:SetPoint("RIGHT", box, "RIGHT", -12, 0)
+	box.line1:SetPoint("TOPLEFT", 0, -44)
+	box.line1:SetPoint("RIGHT", box, "RIGHT", 0, 0)
 	box.line2 = T.Text(box, 11, C.muted)
 	box.line2:SetPoint("TOPLEFT", box.line1, "BOTTOMLEFT", 0, -5)
-	box.line2:SetPoint("RIGHT", box, "RIGHT", -12, 0)
+	box.line2:SetPoint("RIGHT", box, "RIGHT", 0, 0)
 	if box.line2.SetWordWrap then box.line2:SetWordWrap(true) end
 	card.chainBox = box
 	card.sections.chain.head:SetTextColor(C.accent2[1], C.accent2[2], C.accent2[3], 1)
 	card.tiles = {}
 	card.rows = {}
-	-- the story folds: its header toggles it
-	local fold = CreateFrame("Button", nil, card.sections.story)
-	fold:SetPoint("TOPLEFT", card.sections.story.head, "TOPLEFT", 0, 2)
-	fold:SetSize(W - 32, 16)
-	fold:SetScript("OnClick", function()
-		QL.Set("questCardStory", not QL.DB().questCardStory)
-		if card.questId then QL.ShowQuestCardMode(card.mode, card.questId) end
-	end)
 
-	-- footer
+	-- footer: the quest list and the map as icons on the left, the two answers on the right
 	local foot = CreateFrame("Frame", nil, card)
 	foot:SetPoint("BOTTOMLEFT"); foot:SetPoint("BOTTOMRIGHT")
 	foot:SetHeight(FOOT_H)
-	T.Fill(foot, C.header)
 	local line = foot:CreateTexture(nil, "BORDER")
 	line:SetTexture(T.WHITE)
-	line:SetPoint("TOPLEFT"); line:SetPoint("TOPRIGHT")
+	line:SetPoint("TOPLEFT", PAD, 0); line:SetPoint("TOPRIGHT", -PAD, 0)
 	line:SetHeight(1)
 	T.Color(line, C.line)
 	card.foot = foot
-	card.accept = T.Button(foot, 140, 32)
-	card.accept:SetPoint("BOTTOMRIGHT", -14, 12)
+	card.accept = T.ModernButton(foot, 160, 40, true)
+	card.accept:SetPoint("BOTTOMRIGHT", -PAD, 14)
 	card.accept:SetScript("OnClick", function() QL.CardPrimary() end)
-	card.decline = T.Button(foot, 96, 32)
-	card.decline:SetPoint("BOTTOMRIGHT", -162, 12)
+	card.decline = T.ModernButton(foot, 120, 40)
+	card.decline:SetPoint("RIGHT", card.accept, "LEFT", -10, 0)
 	card.decline:SetScript("OnClick", function() QL.CardSecondary() end)
 	-- the main window on this quest: its place in the quest list and its chain tree
-	card.showList = T.Button(foot, W - 28, 30)
-	card.showList:SetPoint("TOPLEFT", 14, -10)
-	card.showList:SetScript("OnClick", function() if card.questId then QL.Open(card.questId) end end)
+	card.showList = toolButton(foot, "nav_quests", nil, function() if card.questId then QL.Open(card.questId) end end)
+	card.showList:SetPoint("BOTTOMLEFT", PAD, 14)
 	card.chainButton = card.showList -- older name
-	-- the world map on the quest's work, the way mark on it (a quest on offer only)
-	card.mapBtn = T.Button(foot, 110, 30)
-	card.mapBtn:SetPoint("TOPRIGHT", -14, -10)
-	card.mapBtn:SetScript("OnClick", function() if card.questId then QL.ShowQuestOnMap(card.questId) end end)
+	-- the world map on the quest's work (a quest on offer)
+	card.mapBtn = toolButton(foot, "step_pin", nil, function() if card.questId then QL.ShowQuestOnMap(card.questId) end end)
+	card.mapBtn:SetPoint("LEFT", card.showList, "RIGHT", 8, 0)
+
+	-- Enter answers (Accept / Continue / Complete quest); 1-9 pick a reward on the reward screen.
+	-- Every other key goes on to the game (movement, chat); out of combat only (the game refuses the
+	-- key switch in combat: the keys then go on as usual).
+	if card.EnableKeyboard then
+		card:SetScript("OnKeyDown", function(self, key)
+			local take = false
+			if key == "ENTER" or key == "NUMPADENTER" then
+				take = self.mode ~= "list" and self.accept.ready ~= false
+			elseif self.mode == "complete" and tonumber(key) then
+				local n = tonumber(key)
+				take = n >= 1 and n <= choiceCountOf()
+				if take then self.choice = n; paintChoices(); QL.RefreshCardFooter() end
+			end
+			if take and self.SetPropagateKeyboardInput and not (InCombatLockdown and InCombatLockdown()) then
+				pcall(self.SetPropagateKeyboardInput, self, false)
+				if key == "ENTER" or key == "NUMPADENTER" then QL.CardPrimary() end
+			end
+		end)
+		card:SetScript("OnKeyUp", function(self)
+			if self.SetPropagateKeyboardInput and not (InCombatLockdown and InCombatLockdown()) then pcall(self.SetPropagateKeyboardInput, self, true) end
+		end)
+	end
 
 	-- closing the card while the game's window is hidden ends the conversation (nothing else
 	-- would be left on screen to answer the NPC)
@@ -628,48 +728,26 @@ function QL.CardSecondary()
 end
 
 function QL.RefreshCardFooter()
-	local T, C = QL.Theme, QL.Theme.C
 	local mode = card.mode
 	local quest = mode ~= "list"
 	card.showList:SetShown(quest)
 	card.accept:SetShown(quest)
-	-- a quest on offer also gets "Show on map", beside the list button (which then gives it room)
-	local onOffer = mode == "detail"
-	card.mapBtn:SetShown(onOffer)
-	card.showList:SetWidth(onOffer and (W - 28 - 118) or (W - 28))
-	card.foot:SetHeight(quest and FOOT_H or FOOT_SHORT)
-	card.scroll:ClearAllPoints()
-	card.scroll:SetPoint("TOPLEFT", 0, -HERO_H - 12)
-	card.scroll:SetPoint("BOTTOMRIGHT", 0, quest and FOOT_H or FOOT_SHORT)
+	-- a quest on offer also gets "Show on map"
+	card.mapBtn:SetShown(mode == "detail")
+	card.foot:SetHeight(FOOT_H)
 	local primary = mode == "detail" and L("Accept") or (mode == "progress" and L("Continue") or L("Complete quest"))
 	local ready = true
 	if mode == "progress" then ready = completable() end
 	if mode == "complete" then ready = choiceCount() <= 1 or card.choice ~= nil end
 	card.accept:SetLabel(primary)
-	card.accept:SetActive(ready)
 	card.accept.ready = ready
+	card.accept:SetAlpha(ready and 1 or 0.45)
 	card.decline:SetLabel(mode == "detail" and L("Decline") or L("Close"))
+	-- the list has only Close: it takes the place of the answers
+	card.decline:ClearAllPoints()
+	if quest then card.decline:SetPoint("RIGHT", card.accept, "LEFT", -10, 0) else card.decline:SetPoint("BOTTOMRIGHT", -PAD, 14) end
 	card.showList:SetLabel(L("Show the quest in the quest list"))
 	card.mapBtn:SetLabel(L("Show on map"))
-	for _, b in ipairs({ card.accept, card.decline, card.showList, card.mapBtn }) do
-		T.SetFont(b.label, 12, true)
-		b.label:SetTextColor(unpack(b == card.accept and (ready and C.text or C.dim) or C.muted))
-		b.label:Show()
-	end
-	-- the main button stands out: a solid accent fill with dark text when it can be pressed
-	if ready then
-		T.Color(card.accept.bg, C.accent)
-		card.accept.label:SetTextColor(0.04, 0.06, 0.08, 1)
-	end
-	-- the main one in white (dim while it cannot be pressed), the others in the game's gold
-	if card.accept.qlSkin then
-		local g = T.SKIN_GOLD
-		local a = ready and { 1, 1, 1, 1 } or C.dim
-		card.accept.label:SetTextColor(a[1], a[2], a[3], 1)
-		card.decline.label:SetTextColor(g[1], g[2], g[3], 1)
-		card.showList.label:SetTextColor(g[1], g[2], g[3], 1)
-		card.mapBtn.label:SetTextColor(g[1], g[2], g[3], 1)
-	end
 end
 
 -- Filling -------------------------------------------------------------------------------------------
@@ -708,30 +786,65 @@ local function setModel()
 end
 
 local function money(v)
-	return GetCoinTextureString and GetCoinTextureString(v) or (("%dg %ds %dc"):format(v / 10000, (v / 100) % 100, v % 100))
+	if QL.MoneyText then return QL.MoneyText(v) end
+	v = math.floor(tonumber(v) or 0)
+	local g, s, c = math.floor(v / 10000), math.floor(v / 100) % 100, v % 100
+	local parts = {}
+	if g > 0 then parts[#parts + 1] = g .. "g" end
+	if s > 0 then parts[#parts + 1] = s .. "s" end
+	if c > 0 then parts[#parts + 1] = c .. "c" end
+	return #parts > 0 and table.concat(parts, " ") or "0c"
 end
 
--- The item tiles of the page: rewards and choices, or (progress) what to hand in.
+local function itemIdOf(kind, i)
+	local link = call(rawget(_G, "GetQuestItemLink"), kind, i)
+	local id = type(link) == "string" and tonumber(link:match("item:(%d+)")) or nil
+	return id, link
+end
+
+-- The item cards of the page: rewards and choices, or (progress) what to hand in (with how many you
+-- have). Two to a row. Also the lines under them: money, reputation, how a choice is made.
 local function itemTiles(sec, mode)
 	local T, C = QL.Theme, QL.Theme.C
 	local n = 0
+	local ups = {}
+	if mode ~= "progress" and card.questId and QL.QuestExists(card.questId) and QL.GearOn and QL.GearOn() and QL.QuestGearUpgrades then
+		for _, u in ipairs(QL.QuestGearUpgrades(card.questId, QL.Context()) or {}) do if u.item then ups[u.item] = true end end
+	end
 	local function add(kind, count)
 		for i = 1, count do
-			local name, tex, num, quality = call(GetQuestItemInfo, kind, i)
+			local name, tex, num, quality, usable = call(GetQuestItemInfo, kind, i)
 			if name or tex then
 				n = n + 1
 				local t = rewardTile(n)
-				t.kind, t.index, t.quality = kind, i, quality
+				local item, link = itemIdOf(kind, i)
+				if type(quality) ~= "number" or quality < 0 then quality = item and QL.ItemQuality and QL.ItemQuality(item) or 1 end
+				t.kind, t.index, t.quality, t.link, t.item = kind, i, quality, link, item
 				t.icon:SetTexture(tex or "Interface\\Icons\\INV_Misc_QuestionMark")
+				t.icon:SetVertexColor(1, usable == false and 0.35 or 1, usable == false and 0.35 or 1, 1)
 				t.count:SetText((num and num > 1) and num or "")
+				local q = QUALITY[quality] or QUALITY[1]
+				t.name:SetText(name or "…")
+				t.name:SetTextColor(q[1], q[2], q[3], 1)
+				local sub
+				if kind == "required" then
+					local have = item and GetItemCount and tonumber(call(GetItemCount, item)) or nil
+					sub = have and (L("You have %d of %d")):format(have, num or 1) or (num and num > 1 and ("x" .. num) or "")
+				else
+					local facts = item and QL.ItemFacts and QL.ItemFacts(item)
+					sub = facts and QL.LootItemKind and QL.LootItemKind(facts) or ""
+					if usable == false then sub = hex(C.danger) .. L("You cannot use it") .. "|r" end
+				end
+				t.sub:SetText(sub or "")
+				t.up:SetText(item and ups[item] and ("▲ " .. L("Upgrade")) or "")
 				t:ClearAllPoints()
-				t:SetPoint("TOPLEFT", ((n - 1) % 7) * 42, -math.floor((n - 1) / 7) * 42)
+				t:SetPoint("TOPLEFT", ((n - 1) % 2) * (TILE_W + 8), -math.floor((n - 1) / 2) * (TILE_H + 8))
 				t:Show()
 			end
 		end
 	end
 	local lines = {}
-	local choices, firstChoice = 0, 0
+	local choices = 0
 	if mode == "progress" then
 		add("required", tonumber(call(rawget(_G, "GetNumQuestItems"))) or 0)
 		local need = tonumber(call(rawget(_G, "GetQuestMoneyToGet"))) or 0
@@ -739,29 +852,34 @@ local function itemTiles(sec, mode)
 	else
 		add("reward", tonumber(call(GetNumQuestRewards)) or 0)
 		choices = choiceCount()
-		firstChoice = n + 1
 		add("choice", choices)
 		local m = tonumber(call(GetRewardMoney)) or 0
 		if m > 0 then lines[#lines + 1] = money(m) end
+		if card.questId and QL.QuestExists(card.questId) and QL.QuestReputation then
+			for _, r in ipairs(QL.QuestReputation(card.questId)) do
+				if r[3] then lines[#lines + 1] = hex(C.muted) .. r[3] .. "|r  " .. (r[2] > 0 and ("+" .. r[2]) or tostring(r[2])) end
+			end
+		end
 		if choices > 1 then
 			if mode == "complete" then
 				lines[#lines + 1] = hex(C.accent) .. L("Click the reward you want (%d to choose from)"):format(choices) .. "|r"
 			else
-				lines[#lines + 1] = hex(C.muted) .. L("Choose one of %d when you hand it in (from tile %d)"):format(choices, firstChoice) .. "|r"
+				lines[#lines + 1] = hex(C.muted) .. L("Choose one of %d when you hand it in"):format(choices) .. "|r"
 			end
 		end
 	end
 	for i = n + 1, #card.tiles do card.tiles[i]:Hide() end
 	paintChoices()
-	local rows = math.ceil(n / 7)
+	local rows = math.ceil(n / 2)
+	local h = rows > 0 and (rows * (TILE_H + 8) - 8) or 0
 	card.rewards:ClearAllPoints()
-	card.rewards:SetPoint("TOPLEFT", sec.head, "BOTTOMLEFT", 0, -6)
-	card.rewards:SetSize(W - 32, rows * 42)
+	card.rewards:SetPoint("TOPLEFT", sec.head, "BOTTOMLEFT", 0, -10)
+	card.rewards:SetSize(2 * TILE_W + 8, math.max(1, h))
 	sec.body:ClearAllPoints()
-	sec.body:SetPoint("TOPLEFT", card.rewards, "BOTTOMLEFT", 0, rows > 0 and -4 or 0)
-	sec.body:SetPoint("RIGHT", sec, "RIGHT", 0, 0)
+	sec.body:SetPoint("TOPLEFT", card.rewards, "BOTTOMLEFT", 0, rows > 0 and -10 or 0)
+	sec.body:SetPoint("RIGHT", sec, "RIGHT", -PAD, 0)
 	sec.body:SetText(table.concat(lines, "\n"))
-	return n > 0 or #lines > 0, rows * 42 + (rows > 0 and 4 or 0)
+	return n > 0 or #lines > 0, h + (rows > 0 and 14 or 0)
 end
 
 -- Voice-over (WoWTR_Voices) ----------------------------------------------------------------------
@@ -858,7 +976,7 @@ function QL.DrawCardChain(id, ctx, summary)
 		last = first + MAX_DOTS - 1
 	end
 	local n = last - first + 1
-	local inner = W - 32 - 40
+	local inner = BOX_W - 40
 	local gap = n > 1 and inner / (n - 1) or 0
 	local done = T.STATUS.done
 	for _, d in ipairs(box.dots) do d.ring:Hide(); d.fill:Hide() end
@@ -885,7 +1003,7 @@ function QL.DrawCardChain(id, ctx, summary)
 			box.dots[k] = d
 		end
 		local x = 20 + (k - 1) * gap
-		if n == 1 then x = (W - 32) / 2 end
+		if n == 1 then x = BOX_W / 2 end
 		local size = status == "here" and 22 or 12
 		d.ring:SetSize(size, size)
 		d.ring:ClearAllPoints(); d.ring:SetPoint("CENTER", box, "TOPLEFT", x, -24)
@@ -940,9 +1058,9 @@ function QL.DrawCardChain(id, ctx, summary)
 	elseif summary.index == summary.total then
 		more[#more + 1] = hex(C.accent) .. L("The last link of the chain") .. "|r"
 	end
-	box.line2:SetWidth(W - 32 - 26)
+	box.line2:SetWidth(BOX_W)
 	box.line2:SetText(table.concat(more, "  ·  "))
-	local h = 48 + (box.line1:GetStringHeight() or 14) + 5 + ((#more > 0) and (box.line2:GetStringHeight() or 13) or 0) + 12
+	local h = 44 + (box.line1:GetStringHeight() or 14) + 5 + ((#more > 0) and (box.line2:GetStringHeight() or 13) or 0) + 12
 	box:SetHeight(h)
 	box:Show()
 	return h
@@ -1174,15 +1292,88 @@ local function ensure()
 	return true
 end
 
+-- The header's tag: what the page is (+ the chain), sized to its text.
+local function setKicker(text, color)
+	card.kicker:SetText(text)
+	card.kicker:SetTextColor(color[1], color[2], color[3], 1)
+	local w = card.kicker.GetStringWidth and card.kicker:GetStringWidth()
+	card.kickerTag:SetWidth(((type(w) == "number" and w > 0) and w or #tostring(text) * 6) + 24)
+end
+
+-- What some XP gives of your level: "+4% of a level" below a level, the level gain above it
+-- ("+0.0 levels" read as nothing for small quests).
+local function levelShare(xp)
+	local need = UnitXPMax and tonumber(call(UnitXPMax, "player")) or nil
+	if not need or need <= 0 then return "" end
+	local share = xp / need
+	if share >= 1 and QL.GainText and QL.LevelGain then return QL.GainText(QL.LevelGain(xp)) end
+	return L("+%d%% of a level"):format(math.max(1, math.floor(share * 100 + 0.5)))
+end
+
+-- The hero's tags: { {text, colour}, ... } in a row under the title (wrapping to a second row).
+local function setTags(list)
+	local x, row = 0, 0
+	local room = W - 2 * (PAD - 4) - (14 + PIC + 14) - 14
+	card.tagRows = 0
+	for i, t in ipairs(card.tags) do
+		local e = list[i]
+		if e then
+			t:SetText(e[1], e[2])
+			local w = t:GetWidth() or 60
+			if x > 0 and x + w > room then x, row = 0, row + 1 end
+			t.tx, t.ty = x, row
+			x = x + w + 6
+			t:Show()
+			card.tagRows = row + 1
+		else
+			t:Hide()
+		end
+	end
+end
+
+-- The hero's height follows its texts (a long title, the giver's line, the tags).
+local function layoutHero()
+	local function h(fs) local v = (fs:GetText() or "") ~= "" and fs.GetStringHeight and fs:GetStringHeight(); return type(v) == "number" and v or 0 end
+	local y = 14 + math.max(18, h(card.title)) + 5 + h(card.npc)
+	local listMode = card.mode == "list"
+	card.meta:SetShown(listMode)
+	card.xp:SetShown(listMode)
+	if listMode then
+		y = y + 6 + h(card.meta) + 6 + h(card.xp)
+	else
+		for _, t in ipairs(card.tags) do
+			if t:IsShown() then
+				t:ClearAllPoints()
+				t:SetPoint("TOPLEFT", card.hero, "TOPLEFT", 14 + PIC + 14 + t.tx, -(y + 10 + t.ty * 26))
+			end
+		end
+		y = y + ((card.tagRows or 0) > 0 and (10 + card.tagRows * 26) or 0)
+	end
+	card.heroH = math.max(HERO_MIN, math.ceil(y + 14))
+	card.hero:SetHeight(card.heroH)
+end
+
+-- Enter and 1-9 (the card's keys) are taken only out of combat; in combat every key goes on to the game.
+local function armKeys()
+	if not card.EnableKeyboard then return end
+	local fight = InCombatLockdown and InCombatLockdown()
+	pcall(card.EnableKeyboard, card, not fight)
+	if not fight and card.SetPropagateKeyboardInput then pcall(card.SetPropagateKeyboardInput, card, true) end
+end
+
 local function finishShow(contentH)
 	card.scroll.child:SetWidth(W)
 	card.scroll:SetContentHeight(contentH)
-	local foot = card.mode == "list" and FOOT_SHORT or FOOT_H
-	card:SetHeight(math.min(MAX_H, HERO_H + 12 + contentH + foot))
+	if card.scroll.SetVerticalScroll and card.shownFor ~= tostring(card.mode) .. ":" .. tostring(card.questId) then
+		pcall(card.scroll.SetVerticalScroll, card.scroll, 0) -- a new page starts at the top
+	end
+	card.shownFor = tostring(card.mode) .. ":" .. tostring(card.questId)
+	card:SetHeight(math.min(MAX_H, (card.bodyTop or (HEAD_ROW + HERO_MIN + 14)) + contentH + FOOT_H + 8))
 	if QL.DB().hideGameQuestFrame then hideGameFrame() else restoreGameFrame() end
 	placeCard()
 	card.closing = false
 	card:Show()
+	armKeys()
 	pcall(guardAutoplay)
 	pcall(QL.UpdateCardSpeaker)
 end
@@ -1196,6 +1387,7 @@ function QL.ShowQuestCardMode(mode, id)
 	if card.questId ~= id or card.mode ~= mode or not card:IsShown() then
 		card.voiceAsked = nil
 		card.choice = nil
+		if card.questId ~= id then card.tab = nil end -- a new quest opens on its Quest tab
 	end
 	if card.host == "gossip" and card.mode == "list" then restoreGameFrame() end
 	card.host = "quest"
@@ -1206,89 +1398,126 @@ function QL.ShowQuestCardMode(mode, id)
 
 	-- hero
 	local summary = known and QL.ChainSummary(id, ctx)
-	card.kicker:SetText(L(MODES[mode].kicker) .. (summary and ("  " .. hex(C.accent2) .. "·  " .. L("CHAIN %d/%d"):format(summary.index, summary.total) .. "|r") or ""))
-	local kc = mode == "complete" and T.STATUS.done or C.accent
-	card.kicker:SetTextColor(kc[1], kc[2], kc[3], 1)
+	setKicker(L(MODES[mode].kicker) .. (summary and ("  " .. hex(C.accent2) .. "·  " .. L("CHAIN %d/%d"):format(summary.index, summary.total) .. "|r") or ""),
+		mode == "complete" and T.STATUS.done or C.accent)
 	local title = known and QL.QuestTitle(id) or (call(GetTitleText) or "?")
 	card.title:SetText(title)
-	card.title:SetTextColor(unpack(known and (QL.TitleColor(id, ctx) or C.text) or C.text))
-	local meta = {}
-	if known then
-		meta[#meta + 1] = QL.LevelMarkup(id, ctx)
-		local dungeon = QL.DungeonMarkup(id, true)
-		if dungeon then meta[#meta + 1] = dungeon end
-	end
+	card.title:SetTextColor(C.text[1], C.text[2], C.text[3], 1) -- white: the difficulty is on its tag
+	-- who we are talking to: the game's name for the NPC (or the object), else the database's
+	-- giver (offer) or the one it is handed in to
 	local npc = UnitName and call(UnitName, "npc")
-	-- who we are talking to: the game's name for the NPC, else the database's giver/receiver
-	local who = npc
-	if not who and known then
-		local p = mode == "detail" and QL.QuestStarter and QL.QuestStarter(id) or QL.QuestEnder and QL.QuestEnder(id)
-		who = type(p) == "table" and p.name or (type(p) == "string" and p) or nil
+	local p = known and (mode == "detail" and QL.QuestStarter and QL.QuestStarter(id) or (QL.QuestFinisher and QL.QuestFinisher(id))) or nil
+	local who = npc or (type(p) == "table" and p.name) or nil
+	local whoLine = {}
+	if who then
+		local what = (type(p) == "table" and p.kind == "object") and (" " .. hex(C.muted) .. "(" .. L("an object") .. ")|r") or ""
+		whoLine[1] = hex(C.muted) .. L(mode == "detail" and "From" or "Hand in to:") .. " |r" .. hex(C.text) .. who .. "|r" .. what
 	end
-	-- its own line under the title (a long name does not fit the meta line)
-	card.npc:SetText(who and (hex(C.muted) .. L("From") .. " |r" .. hex(C.text) .. who .. "|r") or "")
-	card.meta:ClearAllPoints()
-	card.meta:SetPoint("TOPLEFT", who and card.npc or card.title, "BOTTOMLEFT", 0, who and -3 or -6)
-	-- a quest on offer: how far its work is from you (straight line)
-	local away = mode == "detail" and known and workDistance(id)
-	if away then meta[#meta + 1] = hex(C.accent) .. away .. "|r" end
-	card.meta:SetText(table.concat(meta, "  ·  "))
-	local xp = (mode == "complete" and tonumber(call(rawget(_G, "GetRewardXP")))) or (known and QL.QuestXPAt(id, ctx.level))
+	local zoneName = type(p) == "table" and (p.kind == "npc" or p.kind == "object") and QL.QuestPlace and QL.QuestPlace(p.kind, p.id)
+	if zoneName then whoLine[#whoLine + 1] = zoneName end
+	local dungeon = known and QL.DungeonMarkup(id, true)
+	if dungeon then whoLine[#whoLine + 1] = dungeon end
+	card.npc:SetText(table.concat(whoLine, "  ·  "))
+	-- tags: level (in its difficulty colour), XP and what it gives of your level, the distance
+	-- the game's own number first (it knows the reduction for your level), else the database's
+	local xp = tonumber(call(rawget(_G, "GetRewardXP")))
+	if not xp or xp <= 0 then xp = known and QL.QuestXPAt(id, ctx.level) or nil end
 	if xp and xp <= 0 then xp = nil end
-	card.xp:SetText(xp and (QL.XPText(xp) .. "  " .. hex(C.muted) .. QL.GainText(QL.LevelGain(xp)) .. "|r") or "")
+	card.xp:SetText(xp and (QL.XPText(xp) .. "  " .. levelShare(xp)) or "")
+	local tags = {}
+	local level = known and QL.QuestLevel(id)
+	if level then
+		local key, dc = QL.QuestDifficulty(level, ctx.level)
+		local word = dc and dc[4] and L(dc[4]) or nil
+		tags[#tags + 1] = { L("Lv %d"):format(level) .. (word and ("  ·  " .. word) or ""), dc and { dc[1], dc[2], dc[3] } or C.muted }
+	end
+	if xp then tags[#tags + 1] = { QL.XPText(xp) .. "  ·  " .. levelShare(xp), C.accent } end
+	local away = mode == "detail" and known and workDistance(id)
+	if away then tags[#tags + 1] = { away, C.muted } end
+	setTags(tags)
+	-- the same words as one line (hidden on a quest page; /ql kart and the tests read it)
+	local words = {}
+	for _, e in ipairs(tags) do words[#words + 1] = e[1] end
+	card.meta:SetText(table.concat(words, "  ·  "))
 	setModel()
+	layoutHero()
 
-	-- sections, stacked
+	-- tabs: a quest on offer with a story gets "Quest | Story"
+	local story = mode == "detail" and ((known and QL.QuestDescription(id)) or call(GetQuestText)) or nil
+	if story == "" then story = nil end
+	if mode ~= "detail" or not story then card.tab = "quest" end
+	local tab = card.tab or "quest"
+	local showTabs = story ~= nil
+	for i, b in ipairs(card.tabs) do
+		b:SetShown(showTabs)
+		b:SetLabel(L(b.key == "quest" and "Quest" or "Story"))
+		b:SetActive(b.key == tab)
+		b:ClearAllPoints()
+		b:SetPoint("TOPLEFT", card.hero, "BOTTOMLEFT", 4 + (i - 1) * 112, -12)
+	end
+	local bodyTop = card.heroH + HEAD_ROW + (showTabs and 54 or 14)
+	card.scroll:ClearAllPoints()
+	card.scroll:SetPoint("TOPLEFT", 0, -bodyTop)
+	card.scroll:SetPoint("BOTTOMRIGHT", 0, FOOT_H + 4)
+	card.bodyTop = bodyTop
+
+	-- sections, stacked, each on its rounded card
 	local y = 0
-	local width = W - 32
+	local width = W - 2 * (PAD - 4)
 	local s = card.sections
 	for _, sec in pairs(s) do sec:Hide() end
+	card.routeBtn:Hide()
 	local function place(sec, text, extra)
 		if not text or text == "" then sec:Hide(); return end
 		sec:ClearAllPoints()
-		sec:SetPoint("TOPLEFT", 16, -y)
+		sec:SetPoint("TOPLEFT", PAD - 4, -y)
 		sec:SetWidth(width)
-		if sec ~= s.rewards then sec.body:SetWidth(width) end
+		sec.body:SetWidth(width - 2 * PAD)
 		if text ~= true then sec.body:SetText(text) end
-		local h = 16 + (extra or 0) + ((sec.body:GetText() or "") ~= "" and (sec.body:GetStringHeight() or 12) or 0)
+		local bodyH = (sec.body:GetText() or "") ~= "" and (sec.body:GetStringHeight() or 12) or 0
+		local h = 34 + (extra or 0) + bodyH + 14
 		sec:SetHeight(h)
 		sec:Show()
-		y = y + h + 14
+		y = y + h + 10
 	end
 	local function items(head)
 		s.rewards.head:SetText(L(head))
 		local any, extra = itemTiles(s.rewards, mode)
-		if any then
-			s.rewards.body:SetWidth(width)
-			place(s.rewards, true, extra)
-		end
+		if any then place(s.rewards, true, extra) end
 	end
 	local function talk(text)
 		s.talk.head:SetText(npc and L("%s SAYS"):format(npc:upper()) or L("THE NPC SAYS"))
 		place(s.talk, text)
 	end
 
-	if mode == "detail" then
-		local warns = {}
+	if mode == "detail" and tab == "story" then
+		s.story.head:SetText(L("STORY"))
+		s.story.body:SetTextColor(C.text[1], C.text[2], C.text[3], 1)
+		place(s.story, story)
+	elseif mode == "detail" then
+		-- notes: only what matters (a danger in red, good news in green); "not in your route" with a
+		-- button to add it
+		local warns, danger, offerRoute = {}, false, false
 		for _, w in ipairs(QL.OfferWarnings(id, ctx)) do
-			warns[#warns + 1] = (w.danger and hex(C.danger) or w.good and "|cff4ade80" or hex(C.text)) .. w.text .. "|r"
+			if w.danger then danger = true end
+			if w.route and not w.good and not (QL.PendingRouteChain and QL.PendingRouteChain(id)) and QL.AddRouteQuest and known then offerRoute = true end
+			warns[#warns + 1] = (w.danger and hex(C.danger) or w.good and "|cff4ade80" or hex(C.muted)) .. w.text .. "|r"
 		end
+		s.warn.head:SetText(L(danger and "WARNING" or "NOTE"))
+		local hc = danger and C.danger or C.muted
+		s.warn.head:SetTextColor(hc[1], hc[2], hc[3], 1)
 		place(s.warn, table.concat(warns, "\n"))
-	end
-	if summary then place(s.chain, true, QL.DrawCardChain(id, ctx, summary) + 6) end
-	if mode == "detail" then
+		if offerRoute and s.warn:IsShown() then
+			card.routeBtn:SetLabel(L("Add to route"))
+			card.routeBtn:Show()
+		end
 		place(s.objective, (known and QL.UseTurkish() and QL.QuestObjectives(id)) or call(GetObjectiveText) or (known and QL.QuestObjectives(id)))
 		s.tasks.head:SetText(L("WHAT TO DO"))
 		place(s.tasks, QL.CardTasks(id, known))
 		items("REWARDS")
-		local story = (known and QL.QuestDescription(id)) or call(GetQuestText)
-		if story and story ~= "" then
-			local open = QL.DB().questCardStory
-			s.story.head:SetText(L("STORY") .. "  " .. hex(C.muted) .. (open and "–" or "+") .. "|r")
-			s.story.body:SetText(open and story or "")
-			place(s.story, true)
-		end
+		if summary then place(s.chain, true, QL.DrawCardChain(id, ctx, summary) + 6) end
 	elseif mode == "progress" then
+		if summary then place(s.chain, true, QL.DrawCardChain(id, ctx, summary) + 6) end
 		s.tasks.head:SetText(L("OBJECTIVES"))
 		place(s.tasks, liveTasks(id, ctx))
 		items("TO HAND IN")
@@ -1297,6 +1526,7 @@ function QL.ShowQuestCardMode(mode, id)
 	else
 		items("REWARDS")
 		talk((known and QL.QuestText(id, "Completion")) or call(rawget(_G, "GetRewardText")))
+		if summary then place(s.chain, true, QL.DrawCardChain(id, ctx, summary) + 6) end
 	end
 
 	QL.RefreshCardFooter()
@@ -1331,11 +1561,11 @@ function QL.ShowNpcQuestList(host)
 	card.answered = false
 	for _, sec in pairs(card.sections) do sec:Hide() end
 	local npc = UnitName and call(UnitName, "npc")
-	card.kicker:SetText(L("QUESTS"))
-	card.kicker:SetTextColor(C.accent[1], C.accent[2], C.accent[3], 1)
+	setKicker(L("QUESTS"), C.accent)
 	card.npc:SetText("")
-	card.meta:ClearAllPoints()
-	card.meta:SetPoint("TOPLEFT", card.title, "BOTTOMLEFT", 0, -6)
+	for _, b in ipairs(card.tabs) do b:Hide() end
+	card.routeBtn:Hide()
+	setTags({})
 	card.title:SetText(npc or L("Quests"))
 	card.title:SetTextColor(C.text[1], C.text[2], C.text[3], 1)
 	local meta = {}
@@ -1349,6 +1579,11 @@ function QL.ShowNpcQuestList(host)
 	end
 	card.xp:SetText(total > 0 and (L("Together: ") .. QL.XPText(total)) or "")
 	setModel()
+	layoutHero()
+	card.bodyTop = card.heroH + HEAD_ROW + 14
+	card.scroll:ClearAllPoints()
+	card.scroll:SetPoint("TOPLEFT", 0, -card.bodyTop)
+	card.scroll:SetPoint("BOTTOMRIGHT", 0, FOOT_H + 4)
 	local h = drawList(entries, ctx)
 	QL.RefreshCardFooter()
 	finishShow(h)

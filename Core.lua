@@ -187,11 +187,12 @@ QL.defaults = {
 	voiceAutoplay = false, -- the quest card starts WoWTR Voices' Turkish reading by itself
 	corpseRoute = true,   -- while dead: a path to the corpse on the minimap and world map, and the arrow
 	nameplates = true,    -- quest badges and counters on objective creatures' nameplates
-	plateSide = "left",   -- where the badge sits: "left" | "right" | "top"
+	plateSide = "top",    -- where the badge sits: "top" (above the name) | "left" | "right" (beside the health bar)
 	plateColorMode = "difficulty", -- "status" (current quest green, others amber) | "accent" | "difficulty" | "custom"
 	plateColor = { 0.984, 0.749, 0.141 }, -- the custom colour
 	plateScale = 1,
-	plateOffsetX = -5,     -- the badge nudged left (-) or right (+), in pixels
+	plateOffsetX = 0,      -- the badge nudged left (-) or right (+), in pixels
+	plateBar = true,      -- the objective's progress as a thin bar under the health bar
 	plateCount = true,    -- the "3/8" counter beside the badge
 	plateDroppers = true, -- also creatures that drop an item an objective collects
 }

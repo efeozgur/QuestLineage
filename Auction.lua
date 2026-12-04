@@ -100,10 +100,13 @@ local function money(v)
 		local ok, s = pcall(f, v)
 		if ok and s then return s end
 	end
+	-- without the game's coin text: the parts that are not zero ("18s", "1g 5c", "0c" for nothing)
 	local g, s, c = math.floor(v / 10000), math.floor(v / 100) % 100, v % 100
-	if g > 0 then return ("%dg %ds"):format(g, s) end
-	if s > 0 then return ("%ds %dc"):format(s, c) end
-	return ("%dc"):format(c)
+	local parts = {}
+	if g > 0 then parts[#parts + 1] = g .. "g" end
+	if s > 0 then parts[#parts + 1] = s .. "s" end
+	if c > 0 then parts[#parts + 1] = c .. "c" end
+	return #parts > 0 and table.concat(parts, " ") or "0c"
 end
 QL.MoneyText = money
 

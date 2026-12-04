@@ -159,6 +159,10 @@ function QL.MapRouteStops()
 		if ps then return ps, pinfo end
 	end
 	local stops = {}
+	-- while the arrow leads to your corpse the route's line steps aside: the corpse's own way and
+	-- tombstone are on the maps (Corpse.lua), and two lines to two places told two ways
+	local at = QL.ArrowTarget and QL.ArrowTarget()
+	if at and at.corpse then return stops, nil end
 	local info = QL.RouteInfo and QL.RouteInfo()
 	-- a route that waits (the arrow pointed elsewhere by hand: "Go" on a quest card, a list click): the
 	-- line goes where the arrow goes, as for a stop on the way; Back to route brings it back
