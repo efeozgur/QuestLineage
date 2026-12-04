@@ -443,6 +443,16 @@ do
 		Check(pin.x >= 0 and pin.x <= 1 and pin.y >= 0 and pin.y <= 1, "pin inside the map")
 	end
 	Check(f.zoneMap.shownPins >= 1 and f.zoneMap.shownPins <= #pins, "pins drawn: " .. f.zoneMap.shownPins)
+	-- quests of the zone with no known place on this map are said so under it, not left out silently
+	do
+		local _, _, counts = QL.ZoneMapPins(14, QL.Context(), { hidden = QL.ZoneMapHidden() })
+		local foot = f.zoneMap.foot.text or ""
+		if (counts.unplaced or 0) > 0 then
+			Check(foot:find("no known place", 1, true), "the footer counts them: " .. foot)
+		else
+			Check(not foot:find("no known place", 1, true), "nothing unplaced, nothing said: " .. foot)
+		end
+	end
 	-- "level too low" is hidden until its switch is clicked
 	local before = f.zoneMap.shownPins
 	Check(f.zoneMap.switches.toolow.text.text:find("Level too low", 1, true), "switch label: " .. f.zoneMap.switches.toolow.text.text)
@@ -2284,6 +2294,17 @@ Eq(moved, 2, "moves again")
 cur.StartMoving = nil
 Eq(cur.title.text, "The Gathering", "the arrow's quest is current")
 Check(cur.state.text:find("In your log", 1, true), "its stage: " .. cur.state.text)
+-- a quest that cannot be taken yet is never "Pick up" here, and one in the log is never "Turn in"
+do
+	local keepQuest = QL.ArrowQuest()
+	QL.SetArrowTarget(6)
+	QL.RefreshCurrent()
+	Check(not cur.state.text:find("Pick up", 1, true), "a locked quest does not say Pick up: " .. cur.state.text)
+	Check(cur.state.text:find("Locked", 1, true), "it says Locked: " .. cur.state.text)
+	QL.SetArrowTarget(keepQuest)
+	QL.RefreshCurrent()
+	Check(not cur.state.text:find("Turn in", 1, true), "a quest with work left is not a hand-in: " .. cur.state.text)
+end
 Eq(cur.rows[1].count.text, "0/1", "first objective counter")
 Eq(cur.rows[2].count.text, "2/5", "ribs 2 of 5")
 Check(cur.rows[2].text.text:find("Boar Ribs", 1, true), "objective text")

@@ -56,7 +56,7 @@ function QL.ZoneMapPins(area, ctx, opts)
 		if PIN_ORDER[row.status] and (not keep or keep(row)) then
 			local ok, target = pcall(QL.QuestTarget, row.id, ctx)
 			local p = ok and spotOn(target, uiMap) or nil
-			if p then counts[row.status] = counts[row.status] + 1 end
+			if p then counts[row.status] = counts[row.status] + 1 elseif not hidden[row.status] then counts.unplaced = (counts.unplaced or 0) + 1 end
 			if p and not hidden[row.status] then
 				local into
 				for _, pin in ipairs(pins) do
@@ -680,7 +680,15 @@ function Map:Show(area, ctx, focusId, animate)
 		b:SetWidth(6 + 8 + 6 + (b.text:GetStringWidth() or 60) + 10)
 	end
 	local placed = counts.ready + counts.active + counts.available + counts.toolow
-	self.foot:SetText(placed == 0 and L("No quests to place on this map right now.") or "")
+	-- a quest of the zone with no known place on this map is said so, not left out silently
+	local unplaced = counts.unplaced or 0
+	if placed == 0 then
+		self.foot:SetText(L("No quests to place on this map right now.") .. (unplaced > 0 and ("  " .. L("%d have no known place."):format(unplaced)) or ""))
+	elseif unplaced > 0 then
+		self.foot:SetText(L("%d more have no known place on this map."):format(unplaced))
+	else
+		self.foot:SetText("")
+	end
 
 	if animate then
 		self.clockReset()

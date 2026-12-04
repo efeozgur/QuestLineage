@@ -794,7 +794,9 @@ end
 local function whereLine(id, ctx, ready)
 	local parts = {}
 	local rows = QL.ObjectiveRows(id, ctx)
-	if ready or rows[1] == nil then
+	-- "Turn in" only for a quest that is ready: one in the log with objectives the database does not
+	-- know is not a hand-in (its objective lines below are the quest's own)
+	if ready then
 		local who = QL.QuestFinisher(id)
 		if who then
 			local zone = QL.QuestPlace(who.kind, who.id)
@@ -2167,12 +2169,15 @@ function QL.RefreshCurrent(flashes)
 	local status = QL.NodeStatus(id, ctx)
 	local s = T.STATUS[status] or T.STATUS.available
 	frame.stateDot:SetVertexColor(s[1], s[2], s[3], 1)
-	local stage = L(STAGE[status] or s[4])
-	-- who to see, for the stages that are about a person
-	if status == "ready" or (status == "active" and QL.ObjectiveRows(id, ctx)[1] == nil) then
+	-- what the state is, said as it is: "Locked", "Level too low", "Needs Mining 150", "In your log" ...
+	local stage = QL.StatusLabel(id, status, ctx)
+	-- who to see, only where the quest really is at that stage: the hand-in once it is complete,
+	-- the giver while it can be taken now. A quest in the log with work left is never "Turn in",
+	-- and one that cannot be taken yet is never "Pick up".
+	if status == "ready" then
 		local who = QL.QuestFinisher(id)
 		if who then stage = L("Turn in: ") .. who.name end
-	elseif status ~= "active" then
+	elseif status == "available" then
 		local who = QL.QuestStarter(id)
 		if who then stage = L("Pick up: ") .. who.name end
 	end
