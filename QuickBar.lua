@@ -984,6 +984,8 @@ function fillModern()
 	local rows = view == "cards" and math.ceil(#shown / 2) or #shown
 	panel.scroll:SetContentHeight(math.max(40, rows * step + 12))
 	fillDetail()
+	-- under the bar (or beside it): a frame with no place is not drawn at all
+	QL.PlaceQuickPanel()
 end
 
 -- the bar's icon opened the panel on its category (setting quickBarPick, on): the category's places at once

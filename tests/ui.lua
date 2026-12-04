@@ -5741,6 +5741,7 @@ end)()
 			Check(qb, "the bar is built")
 			QL.ToggleQuickPanel()
 			local qp = _G.QuestLineageQuickPanel
+			Check(qp.point ~= nil, "the panel has a place under the bar (a frame without one is never drawn)")
 			Check(qp and qp.cards and qp.groupButtons and #qp.groupButtons == 4, "the new panel has four groups")
 			Check(qp:IsShown(), "the panel opens")
 			for _, b in ipairs(qp.groupButtons) do b.scripts.OnClick(b) end
