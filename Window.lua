@@ -2594,10 +2594,15 @@ function QL.RenderWindow(animate)
 	QL.windowRenders = (QL.windowRenders or 0) + 1 -- the half-second repaint skips when one came since
 	if not win or not win:IsShown() then return end
 	local page = QL.DB().page or "quests"
+	-- the new interface has no zone list of its own: the list of regions is Home's Browse tab
+	if page == "zones" and win.homeTab and type(QL.DB().zonesArea) ~= "number" then
+		QL.DB().page, QL.DB().homeTab, QL.DB().homeCat = "home", "browse", "all"
+		page = "home"
+	end
 	-- the new interface: a flat rail with Home and Settings; the classic one has three places and small tabs
 	if win.homeTab then
 		win.homeTab:SetLabel(L("Home"))
-		win.homeTab:SetActive(page == "home")
+		win.homeTab:SetActive(page == "home" or page == "zones")
 		win.settingsTab:SetLabel(L("Settings"))
 		win.homePage:SetShown(page == "home")
 	end
@@ -2613,7 +2618,7 @@ function QL.RenderWindow(animate)
 	end
 	for key, meta in pairs(QL.PAGE_TABS) do
 		local chip = win[meta[1]]
-		if chip then chip:SetShown(win.homeTab ~= nil or (group ~= nil and chip.group == group)) end
+		if chip then chip:SetShown((win.homeTab ~= nil and key ~= "zones") or (group ~= nil and chip.group == group)) end
 	end
 	win.questsTab:SetLabel(L("Quests"))
 	win.zoneTab:SetLabel(L("Chains"))
@@ -3033,7 +3038,8 @@ local function createWindow()
 			if key == "dungeons" and QL.NewDot then QL.NewDot(b, "dungeonsRail", b, "TOPRIGHT", -12, -8) end
 			if key == "loot" and QL.NewDot then QL.NewDot(b, "lootRail", b, "TOPRIGHT", -12, -8) end
 			f[item[1]] = b
-			ry = ry - 52
+			-- Zones is Home's Browse tab now: the button stays out of the rail (the page remains as one region's detail)
+			if key == "zones" then b:Hide() else ry = ry - 52 end
 		end
 		f.settingsTab = T.RailButton(rail, MEDIA .. "gear", RAIL_W - 1, 52)
 		f.settingsTab:SetPoint("BOTTOMLEFT", 0, 34)

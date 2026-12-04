@@ -5725,12 +5725,24 @@ end)()
 		QL.ZoneMapArt = function() return nil end
 		Check(not pic:Set(5, 400, 200), "no art, no picture (the card stays plain)")
 		QL.AreaUiMap, QL.ZoneMapArt = realUi, realArt
+		-- the zone list is Home's Browse tab: no Zones button, the page without a zone goes there
+		Check(not w.zonesTab:IsShown(), "the rail has no Zones button")
+		QL.DB().zonesArea = nil
+		QL.ShowPage("zones")
+		Eq(QL.DB().page, "home", "Zones with no zone is Home")
+		Eq(QL.DB().homeTab, "browse", "on the Browse tab")
+		Eq(QL.DB().homeCat, "all", "listing all regions")
+		QL.DB().zonesArea = 5
+		QL.ShowPage("zones")
+		Eq(QL.DB().page, "zones", "one region's page stays")
+		QL.DB().zonesArea = nil
+		QL.ShowPage("home")
 		QL.DB().homeTab, QL.DB().homeCat = nil, nil
 		QL.RenderHome()
 	end
 	-- every rail button opens its page
 	for _, pair in ipairs({
-		{ "adventureTab", "adventure" }, { "questsTab", "quests" }, { "zoneTab", "zone" }, { "zonesTab", "zones" },
+		{ "adventureTab", "adventure" }, { "questsTab", "quests" }, { "zoneTab", "zone" },
 		{ "classTab", "class" }, { "dungeonsTab", "dungeons" }, { "lootTab", "loot" }, { "searchTab", "search" }, { "homeTab", "home" },
 	}) do
 		w[pair[1]].scripts.OnClick(w[pair[1]])
