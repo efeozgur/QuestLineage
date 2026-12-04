@@ -2617,6 +2617,8 @@ function QL.RenderWindow(animate)
 		QL.DB().page, QL.DB().homeTab, QL.DB().homeCat = "home", "browse", "all"
 		page = "home"
 	end
+	-- a task's places: over every page of the new interface (Spots.lua)
+	if win.spotsView then safe("spots", QL.RenderSpotsPage, spotView) end
 	-- the class chains are the Chains page's "My class" switch in the new interface
 	if page == "class" and win.chainsView then
 		QL.DB().page, QL.DB().chainsScope = "zone", "class"
@@ -2672,7 +2674,8 @@ function QL.RenderWindow(animate)
 	win.lootPage:SetShown(page == "loot" and not win.lootListView)
 	if win.lootListView then win.lootListView:SetShown(page == "loot" and not lootOpen) end
 	if win.lootView then win.lootView:SetShown(page == "loot" and lootOpen) end
-	win.searchPage:SetShown(page == "search")
+	win.searchPage:SetShown(page == "search" and not win.searchView)
+	if win.searchView then win.searchView:SetShown(page == "search") end
 	win.headerSub:SetText(L("Quest chains"))
 	if win.brand then win.brand:Refresh() end
 	if win.newsBadge then
@@ -2737,7 +2740,10 @@ function QL.RenderWindow(animate)
 			return
 		end
 		safe("loot", renderLootPage)
-	else safe("search", renderSearch) end
+	else
+		if win.searchView then safe("search", QL.RenderSearchPage); return end
+		safe("search", renderSearch)
+	end
 	if animate == nil then animate = win.shownFocus ~= focusId end
 	win.shownFocus = focusId
 	safe("tree", renderMain, animate)
@@ -3631,6 +3637,9 @@ local function createWindow()
 	if newShell and QL.BuildDungeonsPage then QL.BuildDungeonsPage(f, RAIL_W, HEADER_H) end
 	if newShell and QL.BuildDungeonPage then QL.BuildDungeonPage(f, RAIL_W, HEADER_H) end
 	-- the chain list of the new interface (Chains.lua): the sidebar's place, the tree and details stay
+	if newShell and QL.BuildSearchPage then QL.BuildSearchPage(f, RAIL_W, HEADER_H) end
+	-- last, over the others: a task's places on the map
+	if newShell and QL.BuildSpotsPage then QL.BuildSpotsPage(f, RAIL_W, HEADER_H) end
 	if newShell and QL.BuildLootListPage then QL.BuildLootListPage(f, RAIL_W, HEADER_H) end
 	if newShell and QL.BuildLootPage then QL.BuildLootPage(f, RAIL_W, HEADER_H) end
 	if newShell and QL.BuildChainsPage then QL.BuildChainsPage(f, RAIL_W, HEADER_H) end
@@ -3702,6 +3711,11 @@ function QL.ShowTaskSources(kind, id, name, questId)
 end
 
 function QL.TaskSourcesShown() return spotView end
+-- back from a task's places (the new interface's overlay)
+function QL.ClearTaskSources()
+	spotView = nil
+	if win and win:IsShown() then QL.RenderWindow(true) end
+end
 
 -- the quest the window was last asked to show (QL.Open): the new quest list picks it up
 function QL.WindowFocus() return focusId end

@@ -36,6 +36,8 @@ Dungeons.lua
 Dungeon.lua
 Chains.lua
 Loot.lua
+Search.lua
+Spots.lua
 Arrow.lua
 Route.lua
 Plan.lua
