@@ -1725,6 +1725,24 @@ local function lootSummary(area, ctx)
 	return summaryCache(ctx).areas[area]
 end
 
+-- what the new interface's loot pages (Loot.lua) borrow from the classic ones
+function QL.LootData(page, area, ctx) return lootData(page, area, ctx) end
+QL.LootBossFace = bossFace
+QL.LootBuildPanel = buildLootPanel
+QL.LootShowPanel = showLootPanel
+QL.LootShowSide = showLootSide
+QL.LootSummary = lootSummary
+QL.LootComputeSummaries = computeSummaries
+function QL.LootPick(area, n) lootPick[area] = n end
+function QL.LootBuildSide(parent)
+	-- built to sit in the window's right column: made to fill a frame of the new page instead
+	local had = parent.inspector
+	parent.inspector = { frame = parent }
+	local side = buildLootSide(parent)
+	parent.inspector = had
+	return side
+end
+
 local function renderLootList(page, ctx)
 	local T, C = QL.Theme, QL.Theme.C
 	local list = page.list
@@ -2650,7 +2668,10 @@ function QL.RenderWindow(animate)
 	win.dungeonsPage:SetShown(page == "dungeons" and ((dungeonOpen and not win.dungeonView) or (not dungeonOpen and not win.dungeonsView)))
 	if win.dungeonsView then win.dungeonsView:SetShown(page == "dungeons" and not dungeonOpen) end
 	if win.dungeonView then win.dungeonView:SetShown(page == "dungeons" and dungeonOpen) end
-	win.lootPage:SetShown(page == "loot")
+	local lootOpen = type(QL.DB().lootArea) == "number"
+	win.lootPage:SetShown(page == "loot" and not win.lootListView)
+	if win.lootListView then win.lootListView:SetShown(page == "loot" and not lootOpen) end
+	if win.lootView then win.lootView:SetShown(page == "loot" and lootOpen) end
 	win.searchPage:SetShown(page == "search")
 	win.headerSub:SetText(L("Quest chains"))
 	if win.brand then win.brand:Refresh() end
@@ -2706,7 +2727,16 @@ function QL.RenderWindow(animate)
 			return
 		end
 		safe("dungeons", renderDungeons)
-	elseif page == "loot" then safe("loot", renderLootPage)
+	elseif page == "loot" then
+		if win.lootListView then
+			-- the new interface: the list of dungeons with loot, or one dungeon's loot
+			win.zoneMap:Hide()
+			win.lootPanel:Hide()
+			if win.lootSide:IsShown() then win.lootSide:Hide(); win.inspector.frame:Show() end
+			if type(QL.DB().lootArea) == "number" then safe("loot", QL.RenderLootPage) else safe("loot list", QL.RenderLootListPage) end
+			return
+		end
+		safe("loot", renderLootPage)
 	else safe("search", renderSearch) end
 	if animate == nil then animate = win.shownFocus ~= focusId end
 	win.shownFocus = focusId
@@ -3601,6 +3631,8 @@ local function createWindow()
 	if newShell and QL.BuildDungeonsPage then QL.BuildDungeonsPage(f, RAIL_W, HEADER_H) end
 	if newShell and QL.BuildDungeonPage then QL.BuildDungeonPage(f, RAIL_W, HEADER_H) end
 	-- the chain list of the new interface (Chains.lua): the sidebar's place, the tree and details stay
+	if newShell and QL.BuildLootListPage then QL.BuildLootListPage(f, RAIL_W, HEADER_H) end
+	if newShell and QL.BuildLootPage then QL.BuildLootPage(f, RAIL_W, HEADER_H) end
 	if newShell and QL.BuildChainsPage then QL.BuildChainsPage(f, RAIL_W, HEADER_H) end
 
 	f:SetScript("OnShow", function() f.errorFlag:Hide(); QL.RenderWindow() end)
