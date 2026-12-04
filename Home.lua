@@ -10,7 +10,7 @@ QL = QL or {}
 
 local function L(s) return QL.L and QL.L(s) or s end
 
-local CARD_W = 700
+local PANEL_W = 400 -- the detail panel on the right
 local OTHERS_MAX = 4
 
 -- the data -----------------------------------------------------------------------------------------
@@ -51,13 +51,15 @@ QL.HomeRegionLine = regionLine
 -- the page ------------------------------------------------------------------------------------------
 
 local page
+local function T_Hex(c) return QL.Theme.Hex(c) end
 
 -- a rounded card: the kicker (small, gold), the title and a line under it
 local function card(parent, y, h, edge)
 	local T, C = QL.Theme, QL.Theme.C
 	local c = CreateFrame("Frame", nil, parent)
 	c:SetPoint("TOPLEFT", 32, y)
-	c:SetSize(CARD_W, h)
+	c:SetPoint("TOPRIGHT", page, "TOPRIGHT", -(PANEL_W + 48), y)
+	c:SetHeight(h)
 	c.face = T.RoundCard(c, C.card, C.line, 10)
 	if edge then
 		-- a short gold bar inside the corners marks the suggestion
@@ -130,7 +132,8 @@ function QL.BuildHome(f, left, top)
 	for i = 1, OTHERS_MAX do
 		local r = CreateFrame("Button", nil, page)
 		r:SetPoint("TOPLEFT", 32, -446 - (i - 1) * 46)
-		r:SetSize(CARD_W, 40)
+		r:SetPoint("TOPRIGHT", page, "TOPRIGHT", -(PANEL_W + 48), -446 - (i - 1) * 46)
+		r:SetHeight(40)
 		r.face = T.RoundCard(r, C.card, C.line, 8)
 		r.name = T.Text(r, 13, C.text, nil, true)
 		r.name:SetPoint("LEFT", 18, 0)
@@ -139,9 +142,49 @@ function QL.BuildHome(f, left, top)
 		r.info:SetJustifyH("RIGHT")
 		r:SetScript("OnEnter", function(self) self.face:SetFill(C.cardHover); self.face:SetLine(C.muted) end)
 		r:SetScript("OnLeave", function(self) self.face:SetFill(C.card); self.face:SetLine(C.line) end)
-		r:SetScript("OnClick", function(self) if self.region and QL.OpenRecommendedZone then QL.OpenRecommendedZone(self.region) end end)
+		r:SetScript("OnClick", function(self) if self.region then page.picked = self.region; QL.RenderHome() end end)
 		page.others[i] = r
 	end
+	-- the detail panel: the picked region (the suggestion until another is clicked)
+	local d = CreateFrame("Frame", nil, page)
+	d:SetPoint("TOPRIGHT", -24, -112)
+	d:SetPoint("BOTTOMRIGHT", -24, 24)
+	d:SetWidth(PANEL_W)
+	d.face = T.RoundCard(d, C.card, C.line, 10)
+	d.hero = d:CreateTexture(nil, "ARTWORK")
+	d.hero:SetTexture(T.WHITE)
+	d.hero:SetPoint("TOPLEFT", 2, -2); d.hero:SetPoint("TOPRIGHT", -2, -2)
+	d.hero:SetHeight(110)
+	T.Gradient(d.hero, "VERTICAL", C.card, C.heroTop)
+	d.kicker = T.Text(d, 10, C.accent, nil, true)
+	d.kicker:SetPoint("TOPLEFT", 24, -22)
+	d.name = T.Text(d, 22, C.text, nil, true)
+	d.name:SetPoint("TOPLEFT", 24, -42)
+	d.name:SetWidth(PANEL_W - 48)
+	d.pills = {}
+	for i = 1, 3 do local p = T.Pill(d); p:Hide(); d.pills[i] = p end
+	d.facts = {}
+	for i = 1, 4 do
+		local k = T.Text(d, 12, C.muted); k:SetPoint("TOPLEFT", 24, -150 - (i - 1) * 24)
+		local v = T.Text(d, 12, C.text, nil, true); v:SetPoint("TOPRIGHT", -24, -150 - (i - 1) * 24); v:SetJustifyH("RIGHT")
+		d.facts[i] = { k = k, v = v }
+	end
+	d.listHead = T.Text(d, 10, C.dim, nil, true)
+	d.listHead:SetPoint("TOPLEFT", 24, -262)
+	d.lines = {}
+	for i = 1, 6 do
+		local t = T.Text(d, 12, C.text)
+		t:SetPoint("TOPLEFT", 24, -284 - (i - 1) * 22)
+		t:SetWidth(PANEL_W - 48)
+		d.lines[i] = t
+	end
+	d.open = T.ModernButton(d, PANEL_W - 48, 38, true)
+	d.open:SetPoint("BOTTOMLEFT", 24, 66)
+	d.open:SetScript("OnClick", function(self) if self.region and QL.OpenRecommendedZone then QL.OpenRecommendedZone(self.region) end end)
+	d.plan = T.ModernButton(d, PANEL_W - 48, 34)
+	d.plan:SetPoint("BOTTOMLEFT", 24, 22)
+	d.plan:SetScript("OnClick", function() QL.ShowPage("adventure") end)
+	page.detail = d
 	page:Hide()
 	f.homePage = page
 	return page
@@ -217,6 +260,54 @@ function QL.RenderHome()
 		n.title:SetText(L("Nothing suggested yet"))
 		n.line:SetText(L("No suitable regions with known locations."))
 		n.go:Hide()
+	end
+	-- the detail panel
+	local d = page.detail
+	local pick = page.picked
+	if pick then -- forget a pick that is no longer offered
+		local still = data.next and data.next.area == pick.area
+		for _, o in ipairs(data.others) do if o.area == pick.area then pick = o; still = true end end
+		if data.next and data.next.area == pick.area then pick = data.next end
+		if not still then pick = nil; page.picked = nil end
+	end
+	pick = pick or data.next
+	for _, p in ipairs(d.pills) do p:Hide() end
+	for _, f in ipairs(d.facts) do f.k:SetText(""); f.v:SetText("") end
+	for _, t in ipairs(d.lines) do t:SetText("") end
+	d.region = pick
+	d.open.region = pick
+	if pick then
+		d.kicker:SetText(pick == data.next and L("SUGGESTED NEXT") or L("REGION"))
+		d.name:SetText(QL.AreaName(pick.area) or ("#" .. pick.area))
+		local x = 24
+		local tags = {}
+		if pick.lo then tags[#tags + 1] = { pick.lo == pick.hi and L("Lv %d"):format(pick.lo) or L("Lv %d–%d"):format(pick.lo, pick.hi), nil } end
+		if (pick.xp or 0) > 0 then tags[#tags + 1] = { QL.XPText(pick.xp) .. ((pick.xpMissing or 0) > 0 and " +?" or ""), C.accent } end
+		for i, tag in ipairs(tags) do
+			local p = d.pills[i]
+			p:SetText(tag[1], tag[2])
+			p:ClearAllPoints(); p:SetPoint("TOPLEFT", x, -88); p:Show()
+			x = x + p:GetWidth() + 8
+		end
+		local facts = { { L("Nearby quests"), tostring(#pick.quests) } }
+		if pick.lo then facts[#facts + 1] = { L("Level range"), pick.lo == pick.hi and tostring(pick.lo) or (pick.lo .. "–" .. pick.hi) } end
+		if (pick.xp or 0) > 0 then facts[#facts + 1] = { L("Known XP"), QL.XPText(pick.xp) .. ((pick.xpMissing or 0) > 0 and " +?" or "") } end
+		facts[#facts + 1] = { L("Where"), pick.here and L("You are here") or L("Another region") }
+		for i, fct in ipairs(facts) do d.facts[i].k:SetText(fct[1]); d.facts[i].v:SetText(fct[2]) end
+		d.listHead:SetText(L("QUESTS HERE"))
+		for i = 1, math.min(#pick.quests, #d.lines) do
+			local id = pick.quests[i]
+			if type(id) == "table" then id = id.id end
+			local lv = QL.QuestLevel and QL.QuestLevel(id)
+			d.lines[i]:SetText((lv and (T_Hex(C.muted) .. lv .. "|r  ") or "") .. (QL.QuestTitle and QL.QuestTitle(id) or tostring(id)))
+		end
+		d.open:SetLabel(L("Open region")); d.open:Show()
+		d.plan:SetLabel(L("Plan a guide")); d.plan:Show()
+	else
+		d.kicker:SetText(L("REGION"))
+		d.name:SetText(L("Nothing suggested yet"))
+		d.listHead:SetText("")
+		d.open:Hide(); d.plan:Show(); d.plan:SetLabel(L("Plan a guide"))
 	end
 	-- other regions for your level
 	page.othersHead:SetText(L("ALSO FOR YOUR LEVEL"))
