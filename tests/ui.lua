@@ -3694,6 +3694,9 @@ do
 	Check(ap.rows[1].title.text:find('Do:', 1, true) and ap.rows[1].title.text:find('The Gathering', 1, true), 'stop 1 names the step: ' .. ap.rows[1].title.text)
 	Check(ap.rows[3].title.text:find('Turn in:', 1, true), 'stop 3 is the shared turn-in: ' .. ap.rows[3].title.text)
 	Check(ap.rows[1].sub.text:find('~100 yd', 1, true), 'straight-line distance shown as an estimate: ' .. ap.rows[1].sub.text)
+	Check(ap.rows[1].sub.text:find('Distance', 1, true) and ap.rows[1].sub.text:find('straight line', 1, true), 'the first leg is from you and says straight line: ' .. ap.rows[1].sub.text)
+	Check(ap.rows[2].sub.text:find('From the previous stop', 1, true), 'the next legs say they start at the stop before: ' .. ap.rows[2].sub.text)
+	Check(ap.rows[3].sub2.text:find('Ann', 1, true) and not ap.rows[3].sub2.text:find('Turn in:', 1, true), 'the person line names the person, not the verb: ' .. ap.rows[3].sub2.text)
 	Check(ap.message.text:find('3 quests', 1, true) and ap.message.text:find('3 stops', 1, true), 'summary: ' .. ap.message.text)
 	-- steps without a known spot are listed apart
 	Eq(ap.unplacedHead.shown, true, 'a heading for steps without a known spot')

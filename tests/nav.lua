@@ -16,6 +16,17 @@ Eq(#t.points, 1, "Bob's one spawn")
 Eq(t.points[1].map, 1411, "on Durotar's map")
 Check(math.abs(t.points[1].x - 0.452) < 1e-9 and math.abs(t.points[1].y - 0.631) < 1e-9, "percent -> 0-1")
 
+-- a quest that cannot be taken now still points at its giver, but does not say "Pick up"
+do
+	local locked = QL.QuestTarget(3, QL.TestContext({ level = 20 }))
+	Eq(locked.kind, "pickup", "a locked quest still points at its giver")
+	Check(locked.label:find("Not available yet", 1, true), "but says it is not available yet: " .. locked.label)
+	Check(not locked.label:find("Pick up", 1, true), "never 'Pick up' for it")
+	local low = QL.QuestTarget(4, QL.TestContext({ level = 1 }))
+	Check(low.label:find("Level 6 needed", 1, true), "too low: the level it needs is named: " .. low.label)
+	Check(low.label:find("unknown", 1, true), "a giver not in the database is called unknown, not '?': " .. low.label)
+end
+
 -- in the log: the objectives' creatures (Bob; the ribs' boar has no spawns)
 t = QL.QuestTarget(3, QL.TestContext({ log = { [3] = true } }))
 Eq(t.kind, "objective", "objectives while in the log")

@@ -361,6 +361,25 @@ function QL.HasOpenObjectives(id)
 	return #pts > 0 or text ~= nil
 end
 
+-- What the arrow says for a quest not in your log: "Pick up" only when it can be taken now. A quest
+-- that cannot (a quest before it is not done, your level is too low, it is closed or not for your
+-- character) still points at its giver, but says so.
+local function pickupLabel(status, id, name)
+	local L = QL.L
+	name = name or L("unknown")
+	if status == "toolow" then
+		local req = tonumber(QL.Q(id, "requiredLevel"))
+		return (req and L("Level %d needed: "):format(req) or L("Level too low: ")) .. name
+	elseif status == "locked" then
+		return L("Not available yet: ") .. name
+	elseif status == "closed" then
+		return L("No longer available: ") .. name
+	elseif status == "other" then
+		return L("Not for your character: ") .. name
+	end
+	return L("Pick up: ") .. name
+end
+
 function QL.QuestTarget(id, ctx)
 	local L = QL.L
 	ctx = ctx or QL.Context()
@@ -369,7 +388,7 @@ function QL.QuestTarget(id, ctx)
 	-- a timed quest whose time ran out cannot be finished: it has to be taken again from its giver
 	if ctx.failed and ctx.failed[id] then
 		local points, name = personPoints("startedBy", id)
-		return { kind = "pickup", label = L("Time ran out, take it again: ") .. (name or "?"), points = points, questId = id }
+		return { kind = "pickup", label = L("Time ran out, take it again: ") .. (name or L("unknown")), points = points, questId = id }
 	end
 	if s == "active" then
 		local points, label = objectivePoints(id)
@@ -382,10 +401,10 @@ function QL.QuestTarget(id, ctx)
 	end
 	if s == "active" or s == "ready" then
 		local points, name = personPoints("finishedBy", id)
-		return { kind = "turnin", label = L("Turn in: ") .. (name or "?"), points = points, questId = id }
+		return { kind = "turnin", label = L("Turn in: ") .. (name or L("unknown")), points = points, questId = id }
 	end
 	local points, name = personPoints("startedBy", id)
-	return { kind = "pickup", label = L("Pick up: ") .. (name or "?"), points = points, questId = id }
+	return { kind = "pickup", label = pickupLabel(s, id, name), points = points, questId = id }
 end
 
 -- Where one stage of a quest happens, whatever its state now: "pickup" (the giver), "objective" (the
@@ -399,10 +418,10 @@ function QL.QuestStageTarget(id, stage)
 		return { kind = "objective", label = label, points = points, questId = id }
 	elseif stage == "turnin" then
 		local points, name = personPoints("finishedBy", id)
-		return { kind = "turnin", label = L("Turn in: ") .. (name or "?"), points = points, questId = id, who = name }
+		return { kind = "turnin", label = L("Turn in: ") .. (name or L("unknown")), points = points, questId = id, who = name }
 	end
 	local points, name = personPoints("startedBy", id)
-	return { kind = "pickup", label = L("Pick up: ") .. (name or "?"), points = points, questId = id, who = name }
+	return { kind = "pickup", label = L("Pick up: ") .. (name or L("unknown")), points = points, questId = id, who = name }
 end
 
 -- Position and geometry ------------------------------------------------------------------------

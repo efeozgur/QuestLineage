@@ -70,6 +70,23 @@ local function stopHeadline(stop)
 	return table.concat(parts, "  ·  ")
 end
 
+-- The names in a step label, without the verbs: "Slay: Boar · Collect: Tusk" -> "Boar, Tusk" (the
+-- title above already says what is done; the verbs of the other segments were English only)
+local SEP = " \194\183 "
+local function whoNames(label)
+	local names = {}
+	local pos = 1
+	while pos <= #label do
+		local from, to = label:find(SEP, pos, true)
+		local part = label:sub(pos, (from or #label + 1) - 1)
+		local name = part:match("^[^:]+:%s*(.+)$") or part
+		if name ~= "" then names[#names + 1] = name end
+		if not from then break end
+		pos = to + 1
+	end
+	return table.concat(names, ", ")
+end
+
 -- where it happens: the step labels (giver, objective, finisher), each once
 local function stopPlace(stop)
 	local seen, out = {}, {}
@@ -1074,7 +1091,10 @@ local function drawTimeline(plan, ctx)
 		local function line(label, value, valueColor)
 			lines[#lines + 1] = T.Hex(C.dim) .. L(label) .. " : |r" .. T.Hex(valueColor or C.text) .. value .. "|r"
 		end
-		line("Distance", stop.dist and ("~" .. QL.FormatDistance(stop.dist)) or L("distance unknown"))
+		-- the leg's length as the crow flies: from you for the first stop, from the stop before for the
+		-- others, and said so (an estimate, never presented as the walk)
+		line(i == 1 and "Distance" or "From the previous stop",
+			stop.dist and ("~" .. QL.FormatDistance(stop.dist) .. " " .. L("straight line")) or L("distance unknown"))
 		local firstLine = lines[1]
 		lines = {}
 		-- who or what: the name alone, under a word for the stage ("Person" to pick up or hand in
@@ -1083,7 +1103,7 @@ local function drawTimeline(plan, ctx)
 		for _, st in ipairs(stop.steps) do
 			local label = st.label
 			if label and label ~= "" then
-				local name = label:match(":%s*(.+)$") or label
+				local name = whoNames(label)
 				local word = st.stage == "objective" and "Objective" or "Person"
 				local key = word .. "|" .. name
 				if not seenWho[key] then seenWho[key] = true; line(word, name) end
@@ -1297,7 +1317,7 @@ function QL.RenderAdventure()
 		{ tostring(nq), L("quests") },
 		{ tostring(#plan.stops), L("stops") },
 		{ #plan.stops > 0 and ("~" .. QL.FormatDistance(plan.total or 0)) or "—", L("in all, straight line") },
-		{ xpText, L("quest XP at your level") },
+		{ xpText, L("XP at your level") },
 	}
 	for i, t in ipairs(page.tiles) do
 		t.value:SetText(tiles[i][1])
