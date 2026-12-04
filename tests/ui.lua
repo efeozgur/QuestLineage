@@ -5670,6 +5670,64 @@ end)()
 	Eq(w.homePage.title.text, "Home", "its title")
 	Eq(w.homePage.active.title.text, "No guide yet", "no route: it says so")
 	Check(w.homePage.active.go.action ~= nil, "a button to plan one")
+	-- the Polestar-like Home: categories with counts, tabs, a detail panel, favourites and recent regions
+	do
+		local hp = w.homePage
+		Eq(#hp.cat.rows, 5, "five categories")
+		Eq(#hp.tabs, 4, "four tabs")
+		Check(hp.detail ~= nil and hp.detail.open ~= nil, "a detail panel")
+		local cats = QL.HomeCategories(QL.Context())
+		Check(#cats.byCat.all >= 0 and cats.byCat.level ~= nil, "the categories are lists")
+		-- the browse tab lists the picked category and a click on a row picks the region for the panel
+		hp.cat.rows[2].scripts.OnClick(hp.cat.rows[2])
+		Eq(QL.DB().homeTab, "browse", "a category opens the browse tab")
+		Eq(QL.DB().homeCat, "all", "and keeps the category")
+		local row = hp.rowsPool[1]
+		if row and row:IsShown() and row.region then
+			row.scripts.OnClick(row)
+			Eq(hp.detail.open.region.area, row.region.area, "a click on a row fills the panel")
+			-- favourites
+			hp.detail.fav.scripts.OnClick(hp.detail.fav)
+			Check(QL.HomeIsFavourite(row.region.area), "the star marks a favourite")
+			Eq(#QL.HomeRegions(QL.Context(), "fav"), 1, "and it lists under Favourites")
+			hp.detail.fav.scripts.OnClick(hp.detail.fav)
+			Check(not QL.HomeIsFavourite(row.region.area), "and takes it away again")
+		end
+		-- the recent list keeps eight, latest first, no repeats
+		for i = 1, 10 do QL.HomeRemember(100 + i) end
+		QL.HomeRemember(105)
+		Eq(#QL.DB().homeRecent, 8, "recent keeps eight")
+		Eq(QL.DB().homeRecent[1], 105, "the latest first")
+		QL.DB().homeRecent = nil
+		-- tabs
+		for _, t in ipairs(hp.tabs) do t.scripts.OnClick(t); Eq(QL.DB().homeTab, t.key, "tab " .. t.key) end
+		-- a narrow page leaves the category column out
+		hp.GetWidth = function() return 1000 end
+		QL.RenderHome()
+		Check(not hp.cat:IsShown(), "narrow: no category column")
+		hp.GetWidth = nil
+		-- a search that matches nothing
+		hp.cat.search:SetText("zzzzzz"); hp.cat.search.scripts.OnTextChanged(hp.cat.search, true)
+		hp.cat.search:SetText(""); hp.cat.search.scripts.OnTextChanged(hp.cat.search, true)
+		-- the map picture: tiles cover the box when there is art, nothing (false) when there is none
+		local realUi, realArt = QL.AreaUiMap, QL.ZoneMapArt
+		QL.AreaUiMap = function() return 1 end
+		QL.ZoneMapArt = function()
+			local files = {}
+			for i = 1, 12 do files[i] = "tile" .. i end
+			return { layerWidth = 1002, layerHeight = 668, tileWidth = 256, tileHeight = 256 }, files
+		end
+		local pic = QL.MapPicture(w)
+		Check(pic:Set(5, 400, 200), "a map with art draws")
+		Check(#pic.tiles > 0, "tiles were made")
+		Check(not pic:Set(nil, 400, 200), "no area, no picture")
+		Check(not pic:Set(5, 0, 0), "no size, no picture")
+		QL.ZoneMapArt = function() return nil end
+		Check(not pic:Set(5, 400, 200), "no art, no picture (the card stays plain)")
+		QL.AreaUiMap, QL.ZoneMapArt = realUi, realArt
+		QL.DB().homeTab, QL.DB().homeCat = nil, nil
+		QL.RenderHome()
+	end
 	-- every rail button opens its page
 	for _, pair in ipairs({
 		{ "adventureTab", "adventure" }, { "questsTab", "quests" }, { "zoneTab", "zone" }, { "zonesTab", "zones" },

@@ -349,6 +349,61 @@ function QL.ZoneMapArt(uiMap)
 	return CLASSIC_LAYER, files, "path"
 end
 
+-- A zone's map as a picture that covers a box (Home's cards and the detail panel's header): only the
+-- base tiles, scaled to cover the box and cut to it from the middle. Everything is guarded: no art
+-- (or no client) draws nothing and :Set returns false, so the text on top stays readable on a plain card.
+--   local pic = QL.MapPicture(parent); pic.frame:SetPoint(...)
+--   pic:Set(area, w, h) -> hasArt      (sizes the frame; w and h are the box in pixels)
+local Pic = {}
+Pic.__index = Pic
+
+function QL.MapPicture(parent)
+	local self = setmetatable({ tiles = {} }, Pic)
+	local f = CreateFrame("Frame", nil, parent)
+	if f.SetClipsChildren then pcall(f.SetClipsChildren, f, true) end
+	self.frame = f
+	return self
+end
+
+function Pic:Set(area, w, h)
+	for _, t in ipairs(self.tiles) do t:Hide() end
+	self.area = area
+	if type(w) ~= "number" or type(h) ~= "number" or w <= 0 or h <= 0 then return false end
+	self.frame:SetSize(w, h)
+	local uiMap = area and QL.AreaUiMap and QL.AreaUiMap(area)
+	if not uiMap or not QL.ZoneMapArt then return false end
+	local ok, layer, files = pcall(QL.ZoneMapArt, uiMap)
+	if not ok or type(files) ~= "table" or type(layer) ~= "table" then return false end
+	local lw, lh, tw, th = layer.layerWidth, layer.layerHeight, layer.tileWidth, layer.tileHeight
+	if not (lw and lh and tw and th) or lw <= 0 or lh <= 0 or tw <= 0 or th <= 0 then return false end
+	local sc = math.max(w / lw, h / lh)
+	local ox, oy = (w - lw * sc) / 2, (h - lh * sc) / 2
+	local cols, rows = math.ceil(lw / tw), math.ceil(lh / th)
+	local n = 0
+	for r = 1, rows do
+		for c = 1, cols do
+			local file = files[(r - 1) * cols + c]
+			local x, y = ox + (c - 1) * tw * sc, oy + (r - 1) * th * sc
+			-- tiles wholly outside the box are not drawn
+			if file and x < w and y < h and x + tw * sc > 0 and y + th * sc > 0 then
+				n = n + 1
+				local t = self.tiles[n]
+				if not t then
+					t = self.frame:CreateTexture(nil, "ARTWORK")
+					self.tiles[n] = t
+				end
+				t:ClearAllPoints()
+				t:SetTexture(file)
+				t:SetTexCoord(0, 1, 0, 1)
+				t:SetSize(tw * sc, th * sc)
+				t:SetPoint("TOPLEFT", self.frame, "TOPLEFT", x, -y)
+				t:Show()
+			end
+		end
+	end
+	return n > 0
+end
+
 -- Draws the map's art scaled to the box. Returns true when there was any.
 function Map:DrawArt(uiMap, w, h)
 	for _, t in ipairs(self.tiles) do t:Hide() end
