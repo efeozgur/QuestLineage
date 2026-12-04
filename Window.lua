@@ -2248,10 +2248,11 @@ local function renderSearch()
 	end
 	local ids = QL.SearchQuests(text)
 	local npcs = tonumber(text) and {} or QL.SearchNpcs(text)
-	if #ids == 0 and #npcs == 0 then
+	local items = tonumber(text) and {} or QL.SearchItems(text)
+	if #ids == 0 and #npcs == 0 and #items == 0 then
 		page.sub:SetText(L("Nothing found."))
 	else
-		page.sub:SetText(L("%d quests found"):format(#ids) .. (#npcs > 0 and ("  ·  " .. L("%d creatures"):format(#npcs)) or ""))
+		page.sub:SetText(L("%d quests found"):format(#ids) .. (#npcs > 0 and ("  ·  " .. L("%d creatures"):format(#npcs)) or "") .. (#items > 0 and ("  ·  " .. L("%d items"):format(#items)) or ""))
 	end
 	local ctx = QL.Context()
 	local y = 0
@@ -2332,6 +2333,45 @@ local function renderSearch()
 			r.chip:SetText("#" .. npc.id)
 			r.chip:SetTextColor(unpack(C.dim))
 			selectRow(r, shownView ~= nil and shownView.kind == "npc" and shownView.id == npc.id)
+		end
+	end
+	-- quest items by name: which quests ask for them, and where they drop (sold one by mistake? find it again)
+	if #items > 0 then
+		local shownView = QL.TaskSourcesShown and QL.TaskSourcesShown()
+		i = i + 1
+		local h = placeRow(list, i, y, ZONES_HEAD_H)
+		h.isHeader = true
+		h.title:SetPoint("TOPLEFT", 18, -12)
+		h.title:SetText(L("Quest items"):upper())
+		h.title:SetTextColor(unpack(C.dim))
+		h.sub:Hide(); h.sep:Hide()
+		selectRow(h, false)
+		T.Color(h.bg, C.sidebar)
+		y = y + ZONES_HEAD_H
+		for _, it in ipairs(items) do
+			i = i + 1
+			local r = placeRow(list, i, y, SEARCH_ROW_H)
+			y = y + SEARCH_ROW_H
+			local item = it
+			r.onClick = function() QL.ShowTaskSources("item", item.id, item.name, item.quests[1]) end
+			r.tipFn = function(_, tip)
+				tip:AddLine(item.name, 1, 1, 1)
+				for qi, q in ipairs(item.quests) do
+					if qi > 6 then tip:AddLine(L("+%d more"):format(#item.quests - 6), 0.6, 0.6, 0.6); break end
+					local logged = ctx.log and ctx.log[q]
+					tip:AddLine(QL.QuestTitle(q) .. "  " .. T.Hex(C.dim) .. (logged and L("In your log") or L("Not taken yet")) .. "|r", 0.85, 0.85, 0.85, true)
+				end
+				if item.drops == 0 then tip:AddLine(L("No known places for this in the database."), 0.95, 0.8, 0.35, true) end
+				tip:AddLine(L("Click: show where it drops on the map"), 0.5, 0.55, 0.6)
+			end
+			r.title:SetText(item.name)
+			r.title:SetTextColor(unpack(C.text))
+			local firstQuest = item.quests[1] and QL.QuestTitle(item.quests[1])
+			local needed = firstQuest and (L("Needed by: ") .. firstQuest .. (#item.quests > 1 and ("  " .. T.Hex(C.dim) .. L("+%d more"):format(#item.quests - 1) .. "|r") or "")) or L("No open quest needs it")
+			r.sub:SetText(needed .. "  ·  " .. (item.drops > 0 and L("%d sources"):format(item.drops) or (T.Hex(T.STATUS.toolow) .. L("no known place") .. "|r")))
+			r.chip:SetText("#" .. item.id)
+			r.chip:SetTextColor(unpack(C.dim))
+			selectRow(r, shownView ~= nil and shownView.kind == "item" and shownView.id == item.id)
 		end
 	end
 	hideRows(list, i + 1)
@@ -3491,6 +3531,19 @@ function QL.ShowTaskSources(kind, id, name, questId)
 end
 
 function QL.TaskSourcesShown() return spotView end
+
+-- A zone's map in the main window: the Zones tab with that zone open (a link on a zone name)
+function QL.OpenZoneMap(area)
+	if type(area) ~= "number" then return false end
+	if not ensureWindow() then return false end
+	local zs = win.zonesPage
+	if zs then zs.recommendedArea, zs.recommendedQuests = nil, nil end
+	QL.DB().zonesArea = area
+	mapMode, focusId, spotView = true, nil, nil
+	if not win:IsShown() then win:Show() end
+	QL.ShowPage("zones")
+	return true
+end
 
 -- the open dungeon from elsewhere (the current quest window's side tab): the Dungeons page, on the
 -- dungeon of the current quest when it is a dungeon quest

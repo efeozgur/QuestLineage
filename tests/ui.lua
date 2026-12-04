@@ -156,7 +156,7 @@ Settings = { RegisterCanvasLayoutCategory = function() return { GetID = function
 -- Load ------------------------------------------------------------------------------
 QuestLineageDB = nil
 local QL = {}
-for _, file in ipairs({ "Core.lua", "Locale.lua", "Data.lua", "Zone.lua", "State.lua", "Chain.lua", "Details.lua", "Nav.lua", "Theme.lua", "Brand.lua", "Tree.lua", "Inspector.lua", "ZoneMap.lua", "Window.lua", "Adventure.lua", "Arrow.lua", "Route.lua", "Plan.lua", "MapRoute.lua", "Services.lua", "Travel.lua", "FlightCard.lua", "QuickBar.lua", "Toast.lua", "Current.lua", "ZoneProgress.lua", "TurnIns.lua", "Spells.lua", "QuestActions.lua", "Plates.lua", "QuestAreas.lua", "Corpse.lua", "QuestIcons.lua", "Paths.lua", "FDRDungeons.lua", "FDRFloors.lua", "FDREncounters.lua", "FDRTaxiNodes.lua", "DungeonLocator.lua", "DungeonMap.lua", "DungeonRoute.lua", "Nearby.lua", "MyQuests.lua", "Trainer.lua", "Gather.lua", "Gear.lua", "Auction.lua", "QuestCard.lua", "MinimapButton.lua", "Hooks.lua", "Items.lua", "Options.lua", "WhatsNew.lua", "Tour.lua" }) do
+for _, file in ipairs({ "Core.lua", "Locale.lua", "Data.lua", "Zone.lua", "State.lua", "Chain.lua", "Details.lua", "Nav.lua", "Theme.lua", "Brand.lua", "Tree.lua", "Inspector.lua", "ZoneMap.lua", "Window.lua", "Adventure.lua", "Arrow.lua", "Route.lua", "Plan.lua", "MapRoute.lua", "Services.lua", "Travel.lua", "FlightTimer.lua", "FlightCard.lua", "QuickBar.lua", "Toast.lua", "Current.lua", "ZoneProgress.lua", "TurnIns.lua", "Spells.lua", "QuestActions.lua", "Plates.lua", "QuestAreas.lua", "Corpse.lua", "QuestIcons.lua", "Paths.lua", "FDRDungeons.lua", "FDRFloors.lua", "FDREncounters.lua", "FDRTaxiNodes.lua", "DungeonLocator.lua", "DungeonMap.lua", "DungeonRoute.lua", "Nearby.lua", "MyQuests.lua", "Trainer.lua", "Gather.lua", "Gear.lua", "Auction.lua", "QuestCard.lua", "MinimapButton.lua", "Hooks.lua", "Items.lua", "Options.lua", "WhatsNew.lua", "Tour.lua" }) do
 	assert(loadfile(file))("QuestLineage", QL)
 	if file == "Core.lua" then QL0.UseTestBaseline(QL) end -- the settings the tests were written against
 end
@@ -3010,6 +3010,14 @@ guids.target = nil
 QL.SetArrowTarget(3)
 QL.ClearToasts()
 Eq(#QL.errors, 0, "nearby hints without errors: " .. table.concat(QL.errors, " | "))
+-- the flight strip's second row (next stop, landing mark) under the strict mock
+do
+	QL.FlightTimerTest()
+	local strip = _G.QuestLineageFlightTimer
+	Check(strip and strip.nextText and (strip.nextText.text or ""):find("Crossroads", 1, true), "strip: the next stop is named")
+	Eq(#QL.errors, 0, "flight strip without errors: " .. table.concat(QL.errors, " | "))
+	QL.FlightTimerTest()
+end
 ribs = 5
 C_QuestLog.GetQuestObjectives = function(id)
 	if id ~= 3 then return {} end

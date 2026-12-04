@@ -138,6 +138,14 @@ QL.On("SETTING_CHANGED", function(key, value)
 end)
 
 local function indexItem(index, itemId)
+	-- index.questItems = the items some quest asks for, by name: the Search tab's "Items" (QL.SearchItems)
+	if index.itemNeeds and index.itemNeeds[itemId] then
+		local name = QL.I(itemId, "name")
+		if type(name) == "string" and name ~= "" then
+			index.questItems = index.questItems or {}
+			index.questItems[#index.questItems + 1] = { itemId, name:lower(), name }
+		end
+	end
 	for _, q in ipairs(QL.Ids(QL.I(itemId, "questRewards"))) do
 		local list = index.rewards[q]
 		if not list then list = {}; index.rewards[q] = list end
@@ -212,6 +220,22 @@ local function indexOne(index, id)
 			end
 		end
 	end
+	-- index.itemNeeds[item] = quests that ask for the item (an objective item, or a source item the
+	-- quest hands you or needs), logged or not: a warning before such an item is sold (Items.lua)
+	local function needs(item)
+		if type(item) ~= "number" then return end
+		local map = index.itemNeeds
+		if not map then map = {}; index.itemNeeds = map end
+		local list = map[item]
+		if not list then list = {}; map[item] = list end
+		if list[#list] ~= id then list[#list + 1] = id end
+	end
+	local obj = QL.Q(id, "objectives")
+	if type(obj) == "table" and type(obj[3]) == "table" then
+		for _, e in ipairs(obj[3]) do needs(type(e) == "table" and e[1] or e) end
+	end
+	for _, item in ipairs(QL.Ids(QL.Q(id, "sourceItemId"))) do needs(item) end
+	for _, item in ipairs(QL.Ids(QL.Q(id, "requiredSourceItems"))) do needs(item) end
 	local dep = index.dependents
 	local function add(p, kind)
 		local list = dep[p]
@@ -309,6 +333,43 @@ function QL.Dependents(id)
 end
 
 -- Search by id or by a part of the name. -> list of ids, best first (max 20)
+-- Items some quest asks for, by (part of) their English name, for finding where to get one again:
+-- { {id, name, quests = {ids not done, logged first}, drops = creatures + objects listed}, ... },
+-- exact names first, at most 15.
+function QL.SearchItems(text)
+	local index = QL.index
+	local list = index and index.questItems
+	text = tostring(text or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
+	if not list or #text < 2 then return {} end
+	local ctx = QL.Context and QL.Context() or {}
+	local out = {}
+	for _, e in ipairs(list) do
+		local pos = e[2]:find(text, 1, true)
+		if pos then
+			local quests = {}
+			for _, q in ipairs(index.itemNeeds[e[1]] or {}) do
+				if not (ctx.done and ctx.done[q]) then quests[#quests + 1] = q end
+			end
+			table.sort(quests, function(a, b)
+				local la, lb = ctx.log and ctx.log[a] and 0 or 1, ctx.log and ctx.log[b] and 0 or 1
+				if la ~= lb then return la < lb end
+				return a < b
+			end)
+			local drops = #QL.Ids(QL.I(e[1], "npcDrops")) + #QL.Ids(QL.I(e[1], "objectDrops"))
+			-- none listed: the reward quest, a container, a vendor (Nav.lua QL.ItemOtherSources)
+			if drops == 0 and QL.ItemOtherSources then drops = #QL.ItemOtherSources(e[1]) end
+			out[#out + 1] = { id = e[1], name = e[3], quests = quests, drops = drops, rank = (e[2] == text and 0 or (pos == 1 and 1 or 2)) }
+		end
+	end
+	table.sort(out, function(a, b)
+		if a.rank ~= b.rank then return a.rank < b.rank end
+		if a.name ~= b.name then return a.name < b.name end
+		return a.id < b.id
+	end)
+	while #out > 15 do out[#out] = nil end
+	return out
+end
+
 function QL.SearchQuests(text)
 	text = tostring(text or ""):gsub("^%s+", ""):gsub("%s+$", "")
 	local id = tonumber(text)

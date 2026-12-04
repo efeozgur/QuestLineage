@@ -666,6 +666,7 @@ function Map:Show(area, ctx, focusId, animate)
 
 	-- the player, while on this map
 	self:PlacePlayer()
+	self:DrawQuestie(uiMap)
 
 	-- the state switches under the map
 	for _, key in ipairs({ "ready", "active", "available", "toolow" }) do
@@ -688,6 +689,261 @@ function Map:Show(area, ctx, focusId, animate)
 	else
 		self.box:SetAlpha(1)
 		self.animating = false
+	end
+end
+
+-- The way to a spot you clicked (a Questie icon): the road path from you where the road data knows
+-- one, else a straight line, drawn in the route line's look under the icons. self.way = { map, x, y }
+-- (0-1 on the shown map); nil clears it. The arrow points there too (QL.SetArrowPoint).
+function Map:SetWay(dest)
+	self.way = dest
+	self:DrawWay()
+end
+
+function Map:DrawWay()
+	if not self.wayLayer then
+		if not (self.box and CreateFrame) then return end
+		local layer = CreateFrame("Frame", nil, self.box)
+		layer:SetAllPoints(self.box)
+		layer:SetFrameLevel(self.box:GetFrameLevel() + 4)
+		self.wayLayer = layer
+		self.wayLines, self.wayDots, self.wayArrows = {}, {}, {}
+	end
+	local layer = self.wayLayer
+	for _, l in ipairs(self.wayLines) do l:Hide() end
+	for _, t in ipairs(self.wayDots) do t:Hide() end
+	for _, t in ipairs(self.wayArrows) do t:Hide() end
+	local dest = self.way
+	if not (dest and self.uiMap and dest.map == self.uiMap and self.w and not self.dungeonView) then return end
+	local pmap, px, py = QL.PlayerPosition()
+	if not pmap then return end
+	-- the points of the way in map units 0-1: roads when known, else you -> the spot
+	local pts
+	if QL.MapRoadPath then
+		local ok, path = pcall(QL.MapRoadPath, { map = pmap, x = px, y = py }, dest, self.uiMap)
+		if ok and type(path) == "table" and #path >= 2 then pts = path end
+	end
+	if not pts then
+		local sx, sy
+		if QL.ProjectToMap then sx, sy = QL.ProjectToMap(pmap, px, py, self.uiMap) end
+		if not sx then return end
+		pts = { { x = sx, y = sy }, { x = dest.x, y = dest.y } }
+	end
+	local style, width = QL.RouteLineLook()
+	local c, fade = QL.RouteLineColor(1)
+	local w, h = self.w, self.h
+	local nl, nd, na = 0, 0, 0
+	for k = 2, #pts do
+		local a, b = pts[k - 1], pts[k]
+		for _, piece in ipairs(QL.RouteStrokePieces(a.x * w, -a.y * h, b.x * w, -b.y * h, style, width * 0.8, 0)) do
+			if piece.kind == "line" then
+				if layer.CreateLine then
+					nl = nl + 1
+					local l = self.wayLines[nl]
+					if not l then l = layer:CreateLine(nil, "ARTWORK"); self.wayLines[nl] = l end
+					l:Show()
+					l:SetThickness(piece.thick)
+					l:SetColorTexture(c[1], c[2], c[3], piece.alpha * fade)
+					l:SetStartPoint("TOPLEFT", layer, piece.x1, piece.y1)
+					l:SetEndPoint("TOPLEFT", layer, piece.x2, piece.y2)
+				end
+			else
+				local pool, kind
+				if piece.kind == "dot" then nd = nd + 1; pool, kind = self.wayDots, nd
+				else na = na + 1; pool, kind = self.wayArrows, na end
+				local t = pool[kind]
+				if not t then
+					t = layer:CreateTexture(nil, "ARTWORK")
+					t:SetTexture(MEDIA .. (piece.kind == "arrow" and "arrow" or "disc"))
+					pool[kind] = t
+				end
+				t:Show()
+				if piece.kind == "arrow" and t.SetRotation then t:SetRotation(piece.angle or 0) end
+				t:SetSize(piece.size, piece.size)
+				t:SetVertexColor(c[1], c[2], c[3], piece.alpha * fade)
+				t:ClearAllPoints()
+				t:SetPoint("CENTER", layer, "TOPLEFT", piece.x, piece.y)
+			end
+		end
+	end
+end
+
+-- the way lets go when the arrow is pointed somewhere else (or cleared)
+QL.On("ARROW_CHANGED", function()
+	local m = QL.zoneMapWidget
+	if not (m and m.way) then return end
+	local t = QL.ArrowTarget and QL.ArrowTarget()
+	local p = t and t.points and t.points[1]
+	if not (p and p.map == m.way.map and math.abs(p.x - m.way.x) < 1e-6 and math.abs(p.y - m.way.y) < 1e-6) then
+		m.way = nil
+		m:DrawWay()
+	end
+end)
+
+-- Questie's own icons for the map shown (Details.lua QuestieIcons, read only), under our pins.
+-- The footer's "Questie" switch (setting questieIcons) shows or hides them; without Questie
+-- (or while it is not ready) there is nothing to draw and the switch stays hidden.
+function Map:DrawQuestie(uiMap)
+	local T, C = QL.Theme, QL.Theme.C
+	self.questieIcons = self.questieIcons or {}
+	local list = (uiMap and self.w and not self.dungeonView) and QL.QuestieIcons(uiMap) or nil
+	if not self.questieLayer then
+		local layer = CreateFrame("Frame", nil, self.box)
+		layer:SetAllPoints(self.box)
+		layer:SetFrameLevel(self.box:GetFrameLevel() + 5)
+		self.questieLayer = layer
+	end
+	local n = 0
+	if list then
+		for _, ic in ipairs(list) do
+			if ic.x >= 0 and ic.x <= 1 and ic.y >= 0 and ic.y <= 1 then
+				n = n + 1
+				local b = self.questieIcons[n]
+				if not b then
+					b = CreateFrame("Button", nil, self.questieLayer)
+					b:SetSize(15, 15)
+					b.tex = b:CreateTexture(nil, "ARTWORK")
+					b.tex:SetAllPoints()
+					b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+					local function showTip(btn)
+						if not btn.title then return end
+						local tip = QL.Tip()
+						tip:SetOwner(btn, "ANCHOR_RIGHT")
+						local id, kind = btn.questId, btn.kind
+						local ctx = id and QL.Context()
+						local inLog = ctx and ctx.log and ctx.log[id]
+						local accent = QL.Theme.C.accent
+						-- the picture: the person who gives or takes the quest, the creature to kill,
+						-- or the item to collect
+						local npc, itemIcon
+						local rows = {}
+						if id then
+							if kind == "available" or kind == "complete" then
+								local by = QL.Q(id, kind == "available" and "startedBy" or "finishedBy")
+								npc = type(by) == "table" and QL.Ids(by[1])[1] or nil
+							else
+								local task
+								if inLog then
+									for _, row in ipairs(QL.ObjectiveRows(id, ctx)) do
+										if not row.done and row.text and row.text ~= "" then rows[#rows + 1] = row end
+									end
+									task = rows[1] and rows[1].task
+								else
+									local ok, tasks = pcall(QL.QuestTasks, id)
+									task = ok and tasks and tasks[1]
+								end
+								if task and task.kind == "npc" then npc = task.id
+								elseif task and task.kind == "item" and QL.ItemIcon then itemIcon = QL.ItemIcon(task.id) end
+							end
+						end
+						local head = btn.title
+						if itemIcon then head = ("|T%s:18:18|t "):format(tostring(itemIcon)) .. head end
+						tip:AddLine(head, 1, 1, 1)
+						-- what this icon means for you: pick up, hand in, or an objective with its count
+						-- the quest's own text on the ! and ? marks only
+						if id and (kind == "available" or kind == "complete") then
+							local text = QL.QuestDescription(id)
+							if type(text) ~= "string" or text == "" then text = QL.QuestObjectives(id) end
+							if type(text) == "string" and text ~= "" then
+								-- long text: a part first, "more" opens it all (right-click on the icon, or hold Shift)
+								local limit = 260
+								local open = btn.expanded or (IsShiftKeyDown and IsShiftKeyDown())
+								if #text > limit and not open then
+									local cut = text:sub(1, limit)
+									-- never cut inside a UTF-8 letter, and prefer a word end
+									cut = cut:gsub("[\192-\255][\128-\191]*$", "")
+									cut = cut:gsub("%s+%S*$", "")
+									tip:AddLine(cut .. " …", 0.8, 0.8, 0.8, true)
+									tip:AddLine(L("… more (right-click the icon, or hold Shift)"), accent[1], accent[2], accent[3], true)
+								else
+									tip:AddLine(text, 0.8, 0.8, 0.8, true)
+									if #text > limit and btn.expanded then
+										tip:AddLine(L("… less (right-click the icon)"), accent[1], accent[2], accent[3], true)
+									end
+								end
+							end
+						end
+						if id then
+							if kind == "available" then
+								tip:AddLine(L("Here you pick up this quest."), accent[1], accent[2], accent[3], true)
+							elseif kind == "complete" then
+								tip:AddLine(L("Here you hand in this quest."), accent[1], accent[2], accent[3], true)
+							elseif inLog then
+								tip:AddLine(L("This quest asks of you here:"), accent[1], accent[2], accent[3], true)
+								for i, row in ipairs(rows) do
+									if i > 4 then break end
+									tip:AddLine("• " .. row.text, 1, 1, 1, true)
+								end
+								if #rows == 0 then tip:AddLine(L("All its objectives are done."), 0.6, 0.6, 0.6, true) end
+							else
+								tip:AddLine(L("Part of this quest, which you have not taken yet."), 0.6, 0.6, 0.6, true)
+							end
+						end
+						if npc and tip.SetPortrait then tip:SetPortrait(npc) end
+						tip:Show()
+					end
+					b:SetScript("OnEnter", showTip)
+					b:SetScript("OnLeave", function(btn) btn.expanded = nil; QL.Tip():Hide() end)
+					-- right click: the quest's text opens in full / closes again
+					-- left click: the arrow points to this icon and the way is drawn to it
+					b:SetScript("OnClick", function(btn, button)
+						if button == "RightButton" then
+							btn.expanded = not btn.expanded
+							showTip(btn)
+							return
+						end
+						if not (btn.px and self.uiMap) then return end
+						local label = btn.kind == "available" and L("Pick up") or btn.kind == "complete" and L("Turn in") or nil
+						if QL.SetArrowPoint then
+							QL.SetArrowPoint(self.uiMap, btn.px, btn.py, { title = btn.title, label = label })
+						end
+						self:SetWay({ map = self.uiMap, x = btn.px, y = btn.py })
+					end)
+					self.questieIcons[n] = b
+				end
+				b.tex:SetTexture(ic.texture)
+				b.questId, b.kind, b.px, b.py = ic.id, ic.kind, ic.x, ic.y
+				b.title = (ic.id and QL.QuestTitle(ic.id)) or ic.name or nil
+				b:ClearAllPoints()
+				b:SetPoint("CENTER", self.box, "TOPLEFT", ic.x * self.w, -ic.y * self.h)
+				b:Show()
+			end
+		end
+	end
+	for i = n + 1, #self.questieIcons do self.questieIcons[i]:Hide() end
+	self.questieShown = n
+	self:DrawWay()
+	-- the switch in the footer, only when Questie gave icons for this map
+	if not self.compact and self.footFrame then
+		if not self.questieBtn then
+			local b = CreateFrame("Button", nil, self.footFrame)
+			b:SetHeight(24)
+			b.text = T.Text(b, 11, C.muted)
+			b.text:SetPoint("CENTER")
+			b.bg = T.Fill(b, { 0, 0, 0, 0 })
+			b:SetScript("OnClick", function()
+				QL.Set("questieIcons", QL.DB().questieIcons == false)
+				self:DrawQuestie(self.uiMap)
+			end)
+			b:SetScript("OnEnter", function(btn)
+				T.Color(btn.bg, C.rowHover)
+				local tip = QL.Tip()
+				tip:SetOwner(btn, "ANCHOR_TOP")
+				tip:AddLine(QL.DB().questieIcons == false and L("Click: show Questie's icons on this map") or L("Click: hide Questie's icons on this map"), 1, 1, 1)
+				tip:Show()
+			end)
+			b:SetScript("OnLeave", function(btn) T.Color(btn.bg, { 0, 0, 0, 0 }); QL.Tip():Hide() end)
+			b:SetPoint("RIGHT", self.footFrame, "RIGHT", -12, 0)
+			self.questieBtn = b
+			self.foot:ClearAllPoints()
+			self.foot:SetPoint("RIGHT", b, "LEFT", -8, 0)
+		end
+		local off = QL.DB().questieIcons == false
+		local available = off and (QL.QuestieLoaded and QL.QuestieLoaded()) or n > 0
+		self.questieBtn.text:SetText(L("Questie") .. (off and "" or ("  " .. T.Hex(C.text) .. n .. "|r")))
+		self.questieBtn.text:SetTextColor((off and C.dim or C.muted)[1], (off and C.dim or C.muted)[2], (off and C.dim or C.muted)[3], 1)
+		self.questieBtn:SetWidth(24 + (self.questieBtn.text:GetStringWidth() or 40))
+		self.questieBtn:SetShown(available and true or false)
 	end
 end
 
@@ -1404,7 +1660,9 @@ function QL.TaskSources(kind, id)
 		end
 	end
 	if kind == "item" then
-		for n, npc in ipairs(QL.Ids(QL.I(id, "npcDrops"))) do
+		-- the database's droppers plus the creatures you looted it from yourself (Plates.lua)
+		local droppers = QL.ItemDroppers and QL.ItemDroppers(id) or QL.Ids(QL.I(id, "npcDrops"))
+		for n, npc in ipairs(droppers) do
 			if n > 12 then break end
 			add("npc", npc)
 		end
@@ -1412,8 +1670,23 @@ function QL.TaskSources(kind, id)
 			if n > 8 then break end
 			add("object", obj)
 		end
+		-- nobody listed as dropping it: the reward quest's hand-in, a container it comes out of, a vendor
+		if #sources == 0 and QL.ItemOtherSources then
+			for _, src in ipairs(QL.ItemOtherSources(id)) do
+				local pts = {}
+				for _, p in ipairs(src.points) do if #pts < SPOT_CAP then pts[#pts + 1] = { map = p.map, x = p.x, y = p.y } end end
+				if #pts > 0 then sources[#sources + 1] = { kind = src.kind, id = src.id, name = src.name, points = pts } end
+			end
+		end
 	elseif kind == "npc" or kind == "object" then
 		add(kind, id)
+	elseif kind == "area" then
+		-- an exploration objective: its spots (id = the quest)
+		local pts, text = QL.ExplorePoints(id)
+		if #pts > SPOT_CAP then for i = #pts, SPOT_CAP + 1, -1 do pts[i] = nil end end
+		if #pts > 0 then
+			sources[#sources + 1] = { kind = "area", id = id, name = QL.ExploreTitle(id, text) or L("Explore"), points = pts }
+		end
 	elseif kind == "name" and QL.SearchNpcs then
 		-- every creature matching a name (the creature search): those in your zone first, 8 colours
 		for n, row in ipairs(QL.SearchNpcs(id)) do
@@ -1464,12 +1737,19 @@ function Map:Spot(i)
 	d.core:SetTexture(MEDIA .. "disc")
 	d.core:SetPoint("CENTER")
 	d.core:SetSize(5, 5)
+	-- a ring round the few places of a short list, so one spot cannot hide next to your own dot
+	d.ring = d:CreateTexture(nil, "BACKGROUND")
+	d.ring:SetTexture(MEDIA .. "ring")
+	d.ring:SetPoint("CENTER")
+	d.ring:SetSize(30, 30)
+	d.ring:Hide()
+	d.baseCore, d.baseEdge = 5, 8
 	d:SetScript("OnEnter", function(btn)
-		btn.core:SetSize(8, 8); btn.edge:SetSize(11, 11)
+		btn.core:SetSize(btn.baseCore + 3, btn.baseCore + 3); btn.edge:SetSize(btn.baseEdge + 3, btn.baseEdge + 3)
 		spotTip(btn)
 	end)
 	d:SetScript("OnLeave", function(btn)
-		btn.core:SetSize(5, 5); btn.edge:SetSize(8, 8)
+		btn.core:SetSize(btn.baseCore, btn.baseCore); btn.edge:SetSize(btn.baseEdge, btn.baseEdge)
 		QL.Tip():Hide()
 	end)
 	d:SetScript("OnClick", function(btn)
@@ -1754,6 +2034,7 @@ function Map:ShowDungeon(view, animate)
 	self:EnableZoom()
 	self:RefreshZoomBar()
 	self:PlacePlayer()
+	self:DrawQuestie(nil)
 	if animate then
 		self.clockReset()
 		self.box:SetAlpha(0)
@@ -1779,9 +2060,11 @@ function Map:ShowSpots(view, ctx, animate)
 		local here = QL.PlayerPosition()
 		for _, m in ipairs(data.maps) do if m.map == here then map = here end end
 		map = map or (data.maps[1] and data.maps[1].map)
+		-- no known place at all: still show the map you stand on, not an empty grid
+		map = map or here
 	end
 	view.map = map
-	local what = view.kind == "item" and L("Collect") or (view.kind == "npc" or view.kind == "name") and L("Slay") or L("Use")
+	local what = view.kind == "item" and L("Collect") or (view.kind == "npc" or view.kind == "name") and L("Slay") or view.kind == "area" and L("Explore") or L("Use")
 	self.kicker:SetText(view.kind == "name" and L("Creatures") or L("Where to find"))
 	self.title:SetText(view.name or "?")
 	local names = {}
@@ -1791,11 +2074,14 @@ function Map:ShowSpots(view, ctx, animate)
 	end
 	local here = 0
 	for _, m in ipairs(data.maps) do if m.map == map then here = m.count end end
+	-- the name of the map shown, so it is clear which one this is
+	local mapName = map and QL.MapName and QL.MapName(map)
+	local mapPart = (mapName and mapName ~= "") and (L("Map") .. " : " .. mapName) or nil
 	if #data.sources == 0 then
-		self.sub:SetText(L("No known places for this in the database."))
+		self.sub:SetText(L("No known places for this in the database.") .. (mapPart and ("  ·  " .. mapPart) or ""))
 	else
 		local lead = view.kind == "item" and L("Drops from: ") or ""
-		self.sub:SetText(lead .. table.concat(names, ", ") .. "  ·  " .. L("%d places on this map"):format(here))
+		self.sub:SetText(lead .. table.concat(names, ", ") .. (mapPart and ("  ·  " .. mapPart) or "") .. "  ·  " .. L("%d places on this map"):format(here))
 	end
 
 	local w, h = self:Fit(map)
@@ -1813,7 +2099,10 @@ function Map:ShowSpots(view, ctx, animate)
 				local d = self:Spot(n)
 				d.map, d.x, d.y = p.map, p.x, p.y
 				d.sourceName, d.color, d.label = src.name, c, label
-				d.what = src.kind == "object" and L("Object") or (view.kind == "item" and L("Drops it") or nil)
+				-- an item view says which item: "Drops: Deadly Blunderbuss"
+				local drops = view.kind == "item" and L("Drops: %s"):format(view.name or "?") or nil
+				d.what = (src.kind == "reward" or src.kind == "container" or src.kind == "vendor") and nil
+					or (src.kind == "object" and (drops and (L("Object") .. " · " .. drops) or L("Object")) or drops)
 				d.core:SetVertexColor(c[1], c[2], c[3], 1)
 				d:ClearAllPoints()
 				d:SetPoint("CENTER", self.box, "TOPLEFT", p.x * w, -p.y * h)
@@ -1823,8 +2112,21 @@ function Map:ShowSpots(view, ctx, animate)
 		end
 	end
 	for i = n + 1, #(self.spots or {}) do self.spots[i]:Hide() end
+	-- a short list: bigger dots with a ring, above your own dot
+	local few = n > 0 and n <= 6
+	for i = 1, n do
+		local d = self.spots[i]
+		d.baseCore, d.baseEdge = few and 9 or 5, few and 13 or 8
+		d.core:SetSize(d.baseCore, d.baseCore); d.edge:SetSize(d.baseEdge, d.baseEdge)
+		d.ring:SetShown(few)
+		if few then
+			d.ring:SetVertexColor(d.color[1], d.color[2], d.color[3], 0.9)
+			d:SetFrameLevel(self.pinLayer:GetFrameLevel() + 55)
+		end
+	end
 	self.shownSpots = n
 	self:PlacePlayer()
+	self:DrawQuestie(map)
 
 	-- under the map: the sources in their colours, and the other maps with places
 	if not self.srcLegend then

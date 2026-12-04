@@ -153,7 +153,10 @@ QL.defaults = {
 	questActions = true, -- the quest tools panel: the current quest's item buttons and creatures to target
 	questActionsCollapsed = false, -- that panel folded down to its header
 	currentLogZoneSort = "distance", -- order of the zone headings after yours: distance | name
-	followQuestie = true,  -- with Questie ready, a quest not on its list of available quests is not offered either (Details.lua QuestieAvailable)
+	bagMarksLater = true, -- a soft blue bag mark on items a quest you will take asks for (Items.lua)
+	itemSaleWarning = true, -- a card when you sell an item a quest of yours (or a coming one) needs (Items.lua)
+	questieIcons = true,   -- the zone map in the window also draws the icons Questie has on that map (Details.lua QuestieIcons)
+	followQuestie = true, -- with Questie ready, a quest not on its list of available quests is not offered either (Details.lua QuestieAvailable)
 	seasonalQuests = false, -- holiday quests (Midsummer ...) count as available: the database lists them all year
 	currentSection = true, -- the "Do now" part of the current quest window; off = the quest list alone
 	currentGuide = false, -- the "Do now" block under the objectives: also here, next, Postpone | Plan
@@ -393,10 +396,16 @@ function QL.Command(msg)
 		if QL.ToggleZoneProgress then QL.ToggleZoneProgress() else QL.Chat(L("The arrow is not loaded: quit the game fully and start it again (new files need a restart).")) end
 	elseif cmd == "yenilikler" or cmd == "news" or cmd == "whatsnew" then
 		if QL.ShowWhatsNew then QL.ShowWhatsNew() else QL.Chat(L("The arrow is not loaded: quit the game fully and start it again (new files need a restart).")) end
+	elseif cmd == "serit" or cmd == "şerit" or cmd == "flightstrip" then
+		if QL.FlightTimerTest then QL.FlightTimerTest() end
 	elseif cmd == "ucus" or cmd == "uçuş" or cmd == "flight" then
 		if QL.FlightCardTest then QL.FlightCardTest(rest) else QL.Chat(L("The arrow is not loaded: quit the game fully and start it again (new files need a restart).")) end
 	elseif cmd == "tour" or cmd == "tur" then
 		if QL.StartTour then QL.StartTour() else QL.Chat(L("The arrow is not loaded: quit the game fully and start it again (new files need a restart).")) end
+	elseif cmd == "bag" or cmd == "canta" or cmd == "çanta" then
+		if QL.BagDebug then QL.BagDebug() end
+	elseif cmd == "item" or cmd == "esya" or cmd == "eşya" then
+		if QL.ItemDebug then QL.ItemDebug(rest) end
 	elseif cmd == "questie" then
 		if QL.QuestieDebug then QL.QuestieDebug(rest) end
 	elseif cmd == "isaret" or cmd == "işaret" or cmd == "mark" then

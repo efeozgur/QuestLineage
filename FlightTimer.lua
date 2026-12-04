@@ -61,6 +61,35 @@ function QL.FlightTimerFinish(now)
 	state = nil
 end
 
+-- Which stop comes next on a flight with several legs, and how long until it. The legs' times
+-- are scaled to the flight's own estimate (a measured whole flight can differ from the data's sum).
+-- Nil when the stops or the leg times are not known.
+function QL.FlightNextStop(s, elapsed)
+	local stops, legs = s and s.stops, s and s.legs
+	if type(stops) ~= 'table' or #stops < 2 then return nil end
+	local n = #stops - 1
+	local info = { count = n, index = n, name = stops[#stops], last = true }
+	if type(legs) == 'table' and #legs == n then
+		local sum = 0
+		for i = 1, n do sum = sum + legs[i] end
+		local k = (s.estimate and sum > 0) and (s.estimate / sum) or 1
+		local cum = 0
+		for i = 1, n do
+			cum = cum + legs[i] * k
+			if elapsed < cum then
+				info.index, info.name, info.last = i, stops[i + 1], i == n
+				info.left = math.max(0, math.ceil(cum - elapsed))
+				return info
+			end
+		end
+		info.left = 0
+		return info
+	end
+	if n > 1 then return nil end
+	info.left = s.remaining
+	return info
+end
+
 local function translate(s) return QL.L and QL.L(s) or s end
 local function now() return GetTime and GetTime() or 0 end
 
@@ -68,7 +97,8 @@ local function build()
 	if frame or not (CreateFrame and UIParent and QL.Theme) then return end
 	local T, C = QL.Theme, QL.Theme.C
 	frame = CreateFrame('Frame', 'QuestLineageFlightTimer', UIParent)
-	-- a slim strip: the flight icon, where you are going, the time left; progress as a thin line under it
+	-- a slim strip: the flight icon, where you are going, the time left; progress as a thin line under it.
+	-- A second row (next stop, landing mark) shows under it while the flight has something to say
 	frame:SetSize(230, 30)
 	local p = QL.DB().flightTimerPosition
 	if type(p) == 'table' and p[1] then frame:SetPoint(p[1], UIParent, p[2], p[3], p[4])
@@ -85,16 +115,28 @@ local function build()
 	frame.icon = frame:CreateTexture(nil, 'ARTWORK')
 	if frame.icon then
 		frame.icon:SetSize(18, 18)
-		frame.icon:SetPoint('LEFT', 7, 1)
+		frame.icon:SetPoint('TOPLEFT', 7, -6)
 		frame.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
 		frame.icon:SetTexture(QL.TripIcon and QL.TripIcon('fly') or 'Interface\\Icons\\Ability_Mount_Wyvern_01')
 	end
-	frame.time = T.Text(frame, 13, C.text, nil, true); frame.time:SetPoint('RIGHT', -9, 1)
+	frame.time = T.Text(frame, 13, C.text, nil, true); frame.time:SetPoint('TOPRIGHT', -9, -7)
 	frame.time:SetJustifyH('RIGHT')
 	frame.title = T.Text(frame, 12, C.text, nil, true)
-	frame.title:SetPoint('LEFT', 32, 1); frame.title:SetPoint('RIGHT', frame.time, 'LEFT', -8, 0)
+	frame.title:SetPoint('TOPLEFT', 32, -7); frame.title:SetPoint('RIGHT', frame.time, 'LEFT', -8, 0)
 	frame.title:SetJustifyH('LEFT'); frame.title:SetWordWrap(false)
 	frame.bar = T.Bar(frame, 2); frame.bar:SetPoint('BOTTOMLEFT', 1, 1); frame.bar:SetPoint('BOTTOMRIGHT', -1, 1)
+	-- the second row: a landing mark (a down arrow), the next stop, the time until it
+	frame.land = frame:CreateTexture(nil, 'ARTWORK')
+	if frame.land then
+		frame.land:SetSize(14, 14)
+		frame.land:SetPoint('TOPLEFT', 9, -26)
+		frame.land:SetTexture('Interface\\Buttons\\Arrow-Down-Up')
+	end
+	frame.nextTime = T.Text(frame, 11, C.muted, nil, true); frame.nextTime:SetPoint('TOPRIGHT', -9, -28)
+	frame.nextTime:SetJustifyH('RIGHT')
+	frame.nextText = T.Text(frame, 11, C.muted, nil, true)
+	frame.nextText:SetPoint('TOPLEFT', 28, -28); frame.nextText:SetPoint('RIGHT', frame.nextTime, 'LEFT', -8, 0)
+	frame.nextText:SetJustifyH('LEFT'); frame.nextText:SetWordWrap(false)
 	-- what the time rests on, on hover (the strip has no room for it)
 	frame:SetScript('OnEnter', function(self)
 		if not QL.Tip then return end
@@ -125,6 +167,32 @@ local function showState(s)
 		frame.detailText = translate('Flight time unavailable')
 		frame.bar:SetValue(0)
 	end
+	-- the second row: the next stop (several legs), or the landing in the last seconds
+	local T, C = QL.Theme, QL.Theme.C
+	local info = QL.FlightNextStop(s, math.max(0, now() - (s.start or 0)))
+	local text, left, lands
+	local function short(n) return (n or ''):match('^[^,]+') or '' end
+	if info and not info.last then
+		text, left = translate('Next stop') .. ': ' .. short(info.name), info.left
+	elseif s.destination or info then
+		-- the last leg (or a single one, or leg times we do not know): the landing
+		lands = true
+		text = translate('Landing') .. ': ' .. short(info and info.name or s.destination)
+		left = (info and info.left) or (s.estimate and s.remaining) or nil
+	end
+	if text then
+		frame.nextText:SetText(text)
+		frame.nextTime:SetText(left and ('%d:%02d'):format(math.floor(left / 60), left % 60) or '')
+		local tc = lands and C.accent or C.muted
+		if tc and frame.nextText.SetTextColor then frame.nextText:SetTextColor(tc[1], tc[2], tc[3], 1) end
+		local ic = lands and C.accent or C.dim
+		if ic and T.Color then T.Color(frame.land, ic) end
+		frame.nextText:Show(); frame.nextTime:Show(); frame.land:Show()
+		frame:SetHeight(46)
+	else
+		frame.nextText:Hide(); frame.nextTime:Hide(); frame.land:Hide()
+		frame:SetHeight(30)
+	end
 	frame:Show()
 end
 
@@ -136,8 +204,8 @@ local function scan()
 	if not ok or not map then return end
 	local ok2, list = pcall(C_TaxiMap.GetAllTaxiNodes, map)
 	if not ok2 or type(list) ~= 'table' then return end
-	local current, bySlot
-	bySlot = {}
+	local current, bySlot, byId
+	bySlot, byId = {}, {}
 	for _, n in ipairs(list) do
 		if type(n) == 'table' then
 			if n.state == 0 then current = n.nodeID end
@@ -176,10 +244,17 @@ end
 
 local function chosen(slot)
 	local node = nodes and nodes.bySlot[slot]
-	if node and nodes.from then pending = { from = nodes.from, to = node.id, name = node.name, estimate = node.estimate, at = now(), map = node.map, x = node.x, y = node.y } end
+	if node and nodes.from then pending = { from = nodes.from, to = node.id, name = node.name, estimate = node.estimate, stops = node.stops, legs = node.legs, at = now(), map = node.map, x = node.x, y = node.y } end
 end
 
+local testing
 local function poll()
+	if testing then
+		-- a pretend flight (/ql serit): ticks the strip, ends by itself
+		if state and now() - state.start > 75 then testing = nil; QL.FlightTimerFinish(now()); if frame then frame:Hide() end
+		elseif state then showState(QL.FlightTimerTick(now())) end
+		return
+	end
 	if not UnitOnTaxi then return end
 	local ok, flying = pcall(UnitOnTaxi, 'player')
 	if not ok then return end
@@ -187,7 +262,7 @@ local function poll()
 		local selected = pending and now() - pending.at < 30 and pending or nil
 		local s = QL.FlightTimerStart(selected and selected.from, selected and selected.to, selected and selected.name, now(), selected and selected.estimate)
 		-- the taxi map spot of where you land (FLIGHT_STARTED: the flight card)
-		if selected then s.destMap, s.destX, s.destY = selected.map, selected.x, selected.y end
+		if selected then s.destMap, s.destX, s.destY = selected.map, selected.x, selected.y; s.stops, s.legs = selected.stops, selected.legs end
 		pending = nil
 		if QL.Fire then QL.Fire('FLIGHT_STARTED', s) end
 	elseif not flying and state then
@@ -209,3 +284,16 @@ QL.Event('PLAYER_LOGIN', function()
 		if elapsed >= 0.25 then elapsed = 0; poll() end
 	end)
 end)
+
+-- /ql serit: a pretend three-stop flight (25 s + 25 s + 25 s) to see the strip's next stop and landing mark
+function QL.FlightTimerTest()
+	build()
+	if not frame then return end
+	if testing then testing = nil; QL.FlightTimerFinish(now()); frame:Hide(); QL.Chat('Flight strip test: stopped.'); return end
+	local s = QL.FlightTimerStart(0, 0, 'Thunder Bluff, Mulgore', now(), 75)
+	s.source, s.from, s.to = 'data', nil, nil -- no real leg: nothing is recorded as a measured time
+	s.stops, s.legs = { 'Orgrimmar, Durotar', 'Crossroads, The Barrens', 'Camp Taurajo, The Barrens', 'Thunder Bluff, Mulgore' }, { 25, 25, 25 }
+	testing = true
+	showState(QL.FlightTimerTick(now()))
+	QL.Chat('Flight strip test: a pretend three-leg flight, 75 s. /ql serit again to stop.')
+end

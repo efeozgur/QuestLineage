@@ -662,6 +662,12 @@ local function build()
 	frame.nearbyTab = nearbyTab
 	-- they go and come with the window
 	frame:HookScript("OnShow", function() if QL.PlaceSideTabs then pcall(QL.PlaceSideTabs) end end)
+	-- the window grows and shrinks with its list: the tabs follow (only when their height changes)
+	frame:HookScript("OnSizeChanged", function()
+		if not (QL.PlaceSideTabs and frame:IsShown()) then return end
+		local h = QL.SideTabMetrics(#frame.sideTabs)
+		if h ~= frame.sideTabH then pcall(QL.PlaceSideTabs) end
+	end)
 	frame:HookScript("OnHide", function()
 		for _, t in ipairs(frame.sideTabs) do t:Hide(); t.clip:Hide() end
 	end)
@@ -1063,7 +1069,13 @@ local function logRow(i)
 	r.removeRoute.text = T.Text(r.removeRoute, 14, C.accent, nil, true)
 	r.removeRoute.text:SetPoint("CENTER")
 	r.removeRoute.text:SetText("×")
-	r.removeRoute:SetScript("OnClick", function() if QL.RemoveRouteQuest then QL.RemoveRouteQuest(r.questId) end end)
+	r.removeRoute:SetScript("OnClick", function()
+		local id = r.questId
+		if QL.RemoveRouteQuest and QL.RemoveRouteQuest(id) then
+			-- the quest leaves My adventure's plan as well (it stays in the log)
+			if QL.AdventureRemoveQuest then QL.AdventureRemoveQuest(id) end
+		end
+	end)
 	r.removeRoute:SetScript("OnEnter", function(self)
 		self.text:SetTextColor(unpack(C.text))
 		local tip = QL.Tip()
@@ -2105,7 +2117,7 @@ function QL.RefreshCurrent(flashes)
 		for _, r in ipairs(frame.rows) do r:Hide() end
 		local y = drawLog(-10, ctx, nil)
 		if y == -10 then frame:Hide(); return end
-		frame:SetHeight(-y + 6)
+		frame:SetHeight(QL.FitHeight(-y + 6))
 		frame:Show()
 		return
 	end
@@ -2201,7 +2213,7 @@ function QL.RefreshCurrent(flashes)
 		else
 			frame.meta:SetText("")
 		end
-		frame:SetHeight((p and 62 or 50) + hd)
+		frame:SetHeight(QL.FitHeight((p and 62 or 50) + hd))
 		frame:Show()
 		return
 	end
@@ -2266,7 +2278,7 @@ function QL.RefreshCurrent(flashes)
 	if #rows == 0 and not folded then y = y - 14 end
 	y = drawGuide(y, ctx, id)
 	y = drawLog(y, ctx, id)
-	frame:SetHeight(-y + 8)
+	frame:SetHeight(QL.FitHeight(-y + 8))
 	frame:Show()
 end
 
@@ -2406,13 +2418,38 @@ end
 function QL.SlidePlannerButton() if frame and frame.planner then QL.SlideSideTab(frame.planner) end end
 
 -- full and peek are shared by every tab (the widest one's), so the tabs line up
-local function placeTab(b, i, left, full, peek)
+-- the tabs' height and step: 30 / 36 px, tighter when the window is short (an empty Route list)
+-- so the stack never hangs below the window's bottom edge
+-- the window is never shorter than the side tabs' stack (they hang on its edge): an empty list
+-- leaves some blank room below instead of tabs sticking out
+function QL.FitHeight(h)
+	if QL.DB().currentPlannerButton == false then return h end
+	local n = frame and frame.sideTabs and #frame.sideTabs or 0
+	if n < 1 then return h end
+	return math.max(h, 8 + (n - 1) * TAB_STEP + 30 + 8)
+end
+
+function QL.SideTabMetrics(count)
+	local h, step = 30, TAB_STEP
+	local wh = frame and frame.GetHeight and frame:GetHeight()
+	if type(wh) == "number" and wh > 0 and count > 1 then
+		local gap = TAB_STEP - 30
+		if 8 + (count - 1) * step + h > wh - 4 then
+			h = math.max(20, math.min(30, math.floor((wh - 12 + gap) / count) - gap))
+			step = h + gap
+		end
+	end
+	return h, step
+end
+
+local function placeTab(b, i, left, full, peek, h, step)
 	b.side = left and "left" or "right"
 	b.full, b.peek = full, peek
 	b:SetWidth(b.full)
+	b:SetHeight(h or 30)
 	local clip = b.clip
-	local y = -8 - (i - 1) * TAB_STEP
-	clip:SetSize(b.full, 30)
+	local y = -8 - (i - 1) * (step or TAB_STEP)
+	clip:SetSize(b.full, h or 30)
 	clip:ClearAllPoints()
 	if left then clip:SetPoint("TOPRIGHT", frame, "TOPLEFT", 0, y) else clip:SetPoint("TOPLEFT", frame, "TOPRIGHT", 0, y) end
 	clip:Show()
@@ -2449,7 +2486,9 @@ function QL.PlaceSideTabs()
 	end
 	local full = PEEK_PAD + 16 + 8 + fullText + PEEK_PAD + 4
 	local peek = PEEK_PAD + 16 + PEEK_PAD
-	for i, b in ipairs(tabs) do placeTab(b, i, left, full, peek) end
+	local h, step = QL.SideTabMetrics(#tabs)
+	frame.sideTabH = h
+	for i, b in ipairs(tabs) do placeTab(b, i, left, full, peek, h, step) end
 end
 QL.PlacePlannerButton = QL.PlaceSideTabs
 

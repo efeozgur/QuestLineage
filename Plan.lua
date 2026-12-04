@@ -381,13 +381,15 @@ function QL.BuildGuidePlan(ctx, opts)
 			elseif t and #pts > 0 then
 				pending[#pending + 1] = { id = c.id, stage = s, pts = pts, label = t.label, prev = prev }
 				prev = s
-			elseif s ~= "objective" or t then
-				-- no spot we can measure here: listed apart, never guessed
+			elseif s ~= "objective" or t or QL.HasOpenObjectives(c.id) then
+				-- no spot we can measure here: listed apart, never guessed. An objective stage whose
+				-- work has no known place counts too: the hand-in after it must not be planned as if
+				-- the quest were done
 				plan.unplaced[#plan.unplaced + 1] = { id = c.id, stage = s,
 					why = (t and t.points and #t.points > 0) and "elsewhere" or "unknown" }
 				blocked = true
 			end
-			-- an objective stage without database spots is skipped: its objectives are in the quest log
+			-- (an objective stage of a quest with no tasks at all is skipped: nothing to do before the hand-in)
 		end
 	end
 

@@ -433,6 +433,12 @@ local ROWS = {
 		label = "Count holiday quests as available", note = "Midsummer, Brewfest, Hallow's End and the like are listed in the quest database all year, but the game gives them only while the event runs, and QuestLineage cannot tell when that is. Off: they stay out of plans, zone lists and suggestions until you have them in your log." },
 	{ key = "followQuestie", page = "route", group = "Planning", questieOnly = true,
 		label = "Offer only the quests Questie shows", note = "While Questie is loaded and ready, a quest it does not draw a ! for (a holiday out of season, a hidden or unavailable quest) is left out of plans, zone lists and suggestions. Quests already in your log are never left out. Off: QuestLineage's own rules decide." },
+	{ key = "bagMarksLater", page = "npc", group = "Quest items", parent = "bagMarks",
+		label = "Mark items a coming quest needs", note = "A soft blue mark on bag items that a quest you have not taken yet asks for (a chain's next quest), so they are not sold by mistake. Items many quests ask for (cloth, meat) get none." },
+	{ key = "itemSaleWarning", page = "npc", group = "Quest items",
+		label = "Warn when I sell a quest item", note = "A card says so when you sell an item one of your quests asks for, or a quest you will take soon (a chain's next quest). Selling cannot be stopped, but the item is still in the vendor's Buyback tab then." },
+	{ key = "questieIcons", page = "maps", group = "Quests", questieOnly = true,
+		label = "Show Questie's icons on the zone map", note = "The zone map in the window also draws the icons Questie has on that map (read only, nothing of Questie is changed). Off: only QuestLineage's own pins." },
 	{ key = "quickBarPick", page = "where", group = "Tips and clicks", parent = "quickBar",
 		label = "A click opens a list to choose from", note = "The places of that kind, nearest first, with their zone and distance. Off: a click points at the nearest and a second click at the next." },
 }

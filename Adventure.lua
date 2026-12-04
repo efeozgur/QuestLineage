@@ -169,6 +169,28 @@ function QL.AdventureExclude(ids)
 	saveExcluded()
 end
 
+-- A quest taken out of the route in the quest list (the x on the Route tab) leaves My adventure's
+-- plan too: kept in page.excluded (saved), taken out of the plan on show, the page redrawn. The
+-- "Can be added" tray brings it back. Works before the page was ever opened (the saved list only).
+function QL.AdventureRemoveQuest(id)
+	if type(id) ~= "number" then return end
+	if page then
+		page.excluded[id] = true; page.included[id] = nil
+		saveExcluded()
+		if page.plan and QL.GuidePlanRemove then pcall(QL.GuidePlanRemove, page.plan, id) end
+	else
+		local set = loadExcluded()
+		set[id] = true
+		local db = QL.DB()
+		if type(db.planExcluded) ~= "table" then db.planExcluded = {} end
+		local list = {}
+		for q in pairs(set) do list[#list + 1] = q end
+		table.sort(list)
+		db.planExcluded[excludedKey()] = list
+	end
+	if QL.RenderWindow then QL.RenderWindow(false) end
+end
+
 -- while the quest preview window is open it already shows the quests: no tooltips over it
 local function previewOpen()
 	local pv = rawget(_G, "QuestLineageQuestPreview")
@@ -272,21 +294,52 @@ local function newRow(i)
 	row.card:SetPoint("TOPLEFT", 38, 0); row.card:SetPoint("BOTTOMRIGHT", 0, 0)
 	row.bg = T.Fill(row.card, C.card)
 	T.Border(row.card, C.lineSoft)
+	-- the quest's picture: the face of who gives or takes it, or of the creature to deal with (a
+	-- frozen 3D portrait); the mark / item picture stays under it where the client has no model
+	row.pic = CreateFrame("Frame", nil, row.card)
+	row.pic:SetSize(42, 42)
+	row.pic:SetPoint("TOPRIGHT", -8, -8)
+	T.Fill(row.pic, C.canvas)
+	T.Border(row.pic, C.line)
+	row.icon = row.pic:CreateTexture(nil, "ARTWORK")
+	row.icon:SetSize(24, 24)
+	row.icon:SetPoint("CENTER")
+	row.model = QL.NewCreatureModel and QL.NewCreatureModel(row.pic)
+	if row.model then row.model:SetPoint("TOPLEFT", 1, -1); row.model:SetPoint("BOTTOMRIGHT", -1, 1) end
 	row.next = T.Text(row.card, 9, C.accent, nil, true)
-	row.next:SetPoint("TOPRIGHT", -10, -8)
+	row.next:SetPoint("BOTTOMRIGHT", -10, 8)
 	row.title = T.Text(row.card, 12, C.text, nil, true)
 	row.title:SetPoint("TOPLEFT", 12, -9)
-	row.title:SetPoint("RIGHT", row.card, "RIGHT", -12, 0)
 	row.title:SetJustifyH("LEFT")
-	if row.title.SetWordWrap then row.title:SetWordWrap(false) end
+	if row.title.SetWordWrap then row.title:SetWordWrap(true) end
 	row.sub = T.Text(row.card, 11, C.muted)
 	row.sub:SetPoint("TOPLEFT", row.title, "BOTTOMLEFT", 0, -6)
-	row.sub:SetPoint("RIGHT", row.card, "RIGHT", -12, 0)
 	row.sub:SetJustifyH("LEFT")
-	if row.sub.SetWordWrap then row.sub:SetWordWrap(false) end
+	if row.sub.SetSpacing then row.sub:SetSpacing(2) end
+	if row.sub.SetWordWrap then row.sub:SetWordWrap(true) end
+	-- the zone is a link: a click opens that zone's map in the main window
+	row.zone = CreateFrame("Button", nil, row.card)
+	row.zone:SetHeight(14)
+	row.zone.text = T.Text(row.zone, 11, C.accent)
+	row.zone.text:SetPoint("LEFT")
+	row.zone.text:SetJustifyH("LEFT")
+	row.zone:SetScript("OnEnter", function(b)
+		b.text:SetText(b.hoverText or "")
+		local tip = QL.Tip(); tip:SetOwner(b, "ANCHOR_RIGHT")
+		tip:AddLine(b.zoneName or "?", 1, 1, 1)
+		tip:AddLine(L("Click: open this zone's map"), 0.24, 0.84, 0.78)
+		tip:Show()
+	end)
+	row.zone:SetScript("OnLeave", function(b) b.text:SetText(b.normalText or ""); QL.Tip():Hide() end)
+	row.zone:SetScript("OnClick", function(b) if b.area and QL.OpenZoneMap then QL.OpenZoneMap(b.area) end end)
+	row.zone:Hide()
+	row.sub2 = T.Text(row.card, 11, C.muted)
+	row.sub2:SetJustifyH("LEFT")
+	if row.sub2.SetSpacing then row.sub2:SetSpacing(2) end
+	if row.sub2.SetWordWrap then row.sub2:SetWordWrap(true) end
 	-- ↑ ↓ × on hover
 	row.remove = T.Button(row.card, 24, 22)
-	row.remove:SetPoint("RIGHT", -8, 0)
+	row.remove:SetPoint("BOTTOMRIGHT", -8, 8)
 	row.remove:SetLabel("×")
 	row.down = T.Button(row.card, 24, 22)
 	row.down:SetPoint("RIGHT", row.remove, "LEFT", -4, 0)
@@ -923,6 +976,72 @@ local function drawMap(plan)
 	page.mapHead:SetText((zone ~= "" and zone:upper() or L("THE MAP")))
 end
 
+-- Size a timeline row to its texts: the title and the lines under it wrap inside the card, the
+-- hover buttons sit in the bottom right corner below the text, never over it. Returns the row's
+-- pitch (its height plus the gap to the next one).
+local ROW_GAP = 6
+local function setRowIcon(r, step)
+	local T = QL.Theme
+	local c = stageColor(step.stage)
+	local path, tint
+	if step.stage == "pickup" then path, tint = MEDIA .. "mark_excl", true
+	elseif step.stage == "turnin" then path, tint = MEDIA .. "mark_query", true
+	else
+		local pic, isItem
+		if QL.QuestPicture then pic, isItem = QL.QuestPicture(step.id) end
+		if isItem then
+			path = pic
+		else
+			local ok, tasks = pcall(QL.QuestTasks, step.id)
+			local kind = ok and tasks and tasks[1] and QL.ObjectiveKind and QL.ObjectiveKind(tasks[1])
+			if kind then path, tint = MEDIA .. "obj_" .. kind, true else path = pic or (MEDIA .. "quest_mark") end
+		end
+	end
+	r.icon:SetTexture(path)
+	if tint then r.icon:SetVertexColor(c[1], c[2], c[3], 1) else r.icon:SetVertexColor(1, 1, 1, 1) end
+	-- the face: the giver (pick up), the ender (turn in), else the first creature of the work
+	local npc
+	if step.stage == "pickup" or step.stage == "turnin" then
+		local by = QL.Q(step.id, step.stage == "pickup" and "startedBy" or "finishedBy")
+		npc = type(by) == "table" and QL.Ids(by[1])[1] or nil
+	else
+		local ok, tasks = pcall(QL.QuestTasks, step.id)
+		for _, t in ipairs(ok and tasks or {}) do
+			if t.npc then npc = t.npc; break end
+		end
+	end
+	local face = npc and r.model and QL.SetCreatureModel and QL.SetCreatureModel(r.model, npc, 1.05, true)
+	if r.model and not face then r.model:Hide(); r.model.npcId = nil end
+	r.icon:SetShown(not face)
+end
+
+local function fitRow(r, width, reserveRight)
+	local cardW = width - 38
+	-- the portrait takes the right edge (42 + 8 + 8); text fills the rest, so no space is left empty
+	r.title:SetWidth(math.max(60, cardW - 24 - 58))
+	local tw = math.max(60, cardW - 24 - 58)
+	r.sub:SetWidth(tw); r.sub2:SetWidth(tw); r.zone:SetWidth(tw); r.zone.text:SetWidth(tw)
+	local th = math.max(14, r.title:GetStringHeight() or 14)
+	local sh = r.sub:GetText() and r.sub:GetText() ~= "" and math.max(13, r.sub:GetStringHeight() or 13) or 0
+	-- the lines under the first: the zone link, then the rest
+	r.sub2:ClearAllPoints()
+	if r.zone:IsShown() then
+		r.zone:ClearAllPoints()
+		r.zone:SetPoint("TOPLEFT", r.sub, "BOTTOMLEFT", 0, -2)
+		r.sub2:SetPoint("TOPLEFT", r.zone, "BOTTOMLEFT", 0, -2)
+		sh = sh + 16
+	else
+		r.sub2:SetPoint("TOPLEFT", r.sub, "BOTTOMLEFT", 0, -2)
+	end
+	if r.sub2:GetText() and r.sub2:GetText() ~= "" then sh = sh + 2 + math.max(13, r.sub2:GetStringHeight() or 13) end
+	-- the buttons need their own strip under the text while the row has controls
+	local controls = r.kind == "stop" or r.kind == "unplaced"
+	local h = 9 + th + (sh > 0 and (6 + sh) or 0) + 10 + (controls and 26 or 0)
+	h = math.max(58, math.ceil(h))
+	r:SetHeight(h)
+	return h + ROW_GAP
+end
+
 local function drawTimeline(plan, ctx)
 	local T, C = QL.Theme, QL.Theme.C
 	for _, row in ipairs(page.rows) do row:Hide(); row.rail:Hide() end
@@ -950,13 +1069,46 @@ local function drawTimeline(plan, ctx)
 		r.ring:SetVertexColor(c[1], c[2], c[3], 0.9)
 		r.number:SetText(tostring(i))
 		r.title:SetText(stopHeadline(stop))
-		local bits = {}
-		bits[#bits + 1] = stop.dist and ("~" .. QL.FormatDistance(stop.dist)) or L("distance unknown")
-		local place = stopPlace(stop)
-		if place ~= "" then bits[#bits + 1] = place end
+		-- "Label : value" lines under the title: distance, zone, where exactly, XP
+		local lines = {}
+		local function line(label, value, valueColor)
+			lines[#lines + 1] = T.Hex(C.dim) .. L(label) .. " : |r" .. T.Hex(valueColor or C.text) .. value .. "|r"
+		end
+		line("Distance", stop.dist and ("~" .. QL.FormatDistance(stop.dist)) or L("distance unknown"))
+		local firstLine = lines[1]
+		lines = {}
+		-- who or what: the name alone, under a word for the stage ("Person" to pick up or hand in
+		-- at, "Objective" for the work); the step labels start with the verb, which the title has
+		local seenWho = {}
+		for _, st in ipairs(stop.steps) do
+			local label = st.label
+			if label and label ~= "" then
+				local name = label:match(":%s*(.+)$") or label
+				local word = st.stage == "objective" and "Objective" or "Person"
+				local key = word .. "|" .. name
+				if not seenWho[key] then seenWho[key] = true; line(word, name) end
+			end
+		end
 		local xp, missing = stopXP(stop, ctx)
-		if xp > 0 then bits[#bits + 1] = T.Hex(T.STATUS.done) .. "+" .. QL.XPText(xp) .. (missing and " +?" or "") .. "|r" end
-		r.sub:SetText(T.Hex(C.dim) .. table.concat(bits, "  ·  ") .. "|r")
+		if xp > 0 then line("XP", QL.XPText(xp) .. (missing and " +?" or ""), T.STATUS.done) end
+		r.sub:SetText(firstLine)
+		r.sub2:SetText(table.concat(lines, "\n"))
+		-- the zone of the stop (a quest can be taken, done and handed in in different zones) is a link
+		local zone = stop.point and stop.point.map and QL.MapName and QL.MapName(stop.point.map)
+		local area = stop.point and stop.point.map and QL.AreaForMap and QL.AreaForMap(stop.point.map)
+		if zone and zone ~= "" then
+			local label = T.Hex(C.dim) .. L("Zone") .. " : |r"
+			r.zone.normalText = label .. T.Hex(C.accent) .. zone .. "|r"
+			r.zone.hoverText = label .. "|cffffffff" .. zone .. "|r"
+			r.zone.zoneName, r.zone.area = zone, area
+			r.zone.text:SetText(r.zone.normalText)
+			r.zone:EnableMouse(area ~= nil)
+			r.zone:Show()
+		else
+			r.zone.area = nil
+			r.zone:Hide()
+		end
+		setRowIcon(r, stop.steps[1])
 		r.next:SetText(L("NEXT"))
 		r.up:SetEnabled(i > 1 and QL.GuidePlanCanMove(plan, i, i - 1))
 		r.down:SetEnabled(i < #stops and QL.GuidePlanCanMove(plan, i, i + 1))
@@ -964,14 +1116,15 @@ local function drawTimeline(plan, ctx)
 		r.down:SetAlpha(r.down:IsEnabled() and 1 or 0.35)
 		r.controls(false)
 		r.ring:SetShown(page.hot == i)
+		local pitch = fitRow(r, width, i == 1 and 44 or 0)
 		-- the line down to the next stop
 		if i < #stops then
 			r.rail:ClearAllPoints()
 			r.rail:SetPoint("TOP", r.node, "CENTER", 0, -12)
-			r.rail:SetHeight(64 - 24)
+			r.rail:SetHeight(math.max(8, pitch - 24))
 			r.rail:Show()
 		end
-		y = y - 64
+		y = y - pitch
 	end
 	if #plan.unplaced > 0 then
 		page.unplacedHead:ClearAllPoints()
@@ -986,9 +1139,13 @@ local function drawTimeline(plan, ctx)
 			r.number:SetText("?")
 			r.title:SetText(T.Hex(C.dim) .. L(STAGE_VERB[u.stage]) .. ":|r " .. QL.QuestTitle(u.id))
 			r.sub:SetText(T.Hex(C.dim) .. L(UNPLACED_WHY[u.why] or "Unknown") .. "|r")
+			r.sub2:SetText("")
+			r.zone.area = nil
+			r.zone:Hide()
 			r.controls(false)
 			r.ring:Hide()
-			y = y - 64
+			setRowIcon(r, { id = u.id, stage = u.stage })
+			y = y - fitRow(r, width, 0)
 		end
 	end
 	page.empty:SetShown(#stops == 0 and #plan.unplaced == 0)

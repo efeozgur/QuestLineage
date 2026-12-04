@@ -32,6 +32,7 @@ local ICON = {
 	npc = "Interface\\Icons\\INV_Misc_Head_Human_01",
 	object = "Interface\\Icons\\INV_Misc_Gear_01",
 	rep = "Interface\\Icons\\INV_Misc_Note_01",
+	area = "Interface\\Icons\\INV_Misc_Map_01",
 }
 -- item quality colours (poor .. legendary)
 local QUALITY = {
@@ -765,23 +766,50 @@ function Inspector:Show(id, chain)
 	-- tasks: live with progress, else from the database with pictures
 	local live = QL.LiveObjectives(id)
 	local tasks = QL.QuestTasks(id)
-	if live or #tasks > 0 then
+	-- an exploration objective ("Scout the gazebo ...") has spots but no creature, object or item
+	local explore, exploreText = QL.ExplorePoints(id)
+	local hasExplore = #explore > 0
+	if live or #tasks > 0 or hasExplore then
 		self:Heading(L("Tasks"))
 		if live then
-			for i, o in ipairs(live) do
-				local t = tasks[i]
-				local row = { name = o.text, progress = o.need > 0 and (o.have / o.need) or (o.done and 1 or 0) }
-				if o.need > 0 then row.right = ("%d/%d"):format(o.have, o.need) end
+			-- each live objective with its database task, matched by name (as the current window does)
+			local rows = QL.ObjectiveRows(id, ctx)
+			local exploreRow
+			if hasExplore then
+				local want = exploreText and exploreText:lower() or nil
+				local loose
+				for i, r in ipairs(rows) do
+					if not r.task then
+						local low = (r.text or ""):lower()
+						if want and (low:find(want, 1, true) or want:find(low, 1, true)) then exploreRow = i; break end
+						loose = loose or i
+					end
+				end
+				exploreRow = exploreRow or loose
+			end
+			for i, o in ipairs(rows) do
+				local t = o.task
+				local need = tonumber(o.need) or 0
+				local row = { name = o.text, progress = need > 0 and ((o.have or 0) / need) or (o.done and 1 or 0) }
+				if need > 0 then row.right = ("%d/%d"):format(o.have or 0, need) end
 				row.rightColor = o.done and T.STATUS.done or C.text
 				row.nameColor = o.done and C.muted or C.text
 				if t then
 					row.npc = t.npc
 					row.icon = (t.kind == "item" and QL.ItemIcon(t.id)) or ICON[t.kind] or QUESTION
-					if not o.done and t.kind ~= "rep" then
+					-- done ones can be looked up too
+					if t.kind ~= "rep" then
 						local kind, tid = t.kind, t.id
 						row.click = taskClick(kind, tid, t.name or o.text, L("Tasks"), id)
 						row.tip = taskTip(t.name or o.text, o.text)
 					end
+				elseif i == exploreRow then
+					row.icon = ICON.area
+					-- the game gives this line in English: WoWTR's words stand in for it in Turkish
+					local shown = QL.ExploreTitle(id, o.text)
+					row.name = shown
+					row.click = taskClick("area", id, shown, L("Explore"), id)
+					row.tip = taskTip(shown, L("Explore"))
 				end
 				self:Row(row)
 			end
@@ -799,6 +827,14 @@ function Inspector:Show(id, chain)
 					icon = (t.kind == "item" and QL.ItemIcon(t.id)) or ICON[t.kind] or QUESTION,
 					click = kind ~= "rep" and taskClick(kind, tid, t.name or name, sub or L("Tasks"), id) or nil,
 					tip = kind ~= "rep" and taskTip(t.name or name, sub) or nil,
+				})
+			end
+			if hasExplore then
+				local name = QL.ExploreTitle(id, exploreText) or L("Explore")
+				self:Row({
+					name = name, sub = L("Explore"), icon = ICON.area,
+					click = taskClick("area", id, name, L("Explore"), id),
+					tip = taskTip(name, L("Explore")),
 				})
 			end
 		end

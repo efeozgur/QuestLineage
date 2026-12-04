@@ -339,3 +339,36 @@ do
 	for _, id in ipairs(later.order) do Check(id ~= 11, "still no 11") end
 	QL.StopRoute()
 end
+
+-- A logged quest with work left but no known place for it is never planned as a hand-in
+-- (it used to be: the objective stage was skipped and "Turn in" shown with the objectives open)
+do
+	local oldOpen, oldTarget = QL.HasOpenObjectives, QL.QuestTarget
+	SPOTS[27] = { turnin = at({ 400, 0 }) } -- the database knows the ender, not the objectives
+	LEVEL[27], status[27] = 10, "active"
+	ctx.log[27] = true
+	QL.HasOpenObjectives = function(id) return id == 27 end
+	QL.QuestTarget = function(id, c)
+		if id == 27 then
+			if c.complete and c.complete[27] then return QL.QuestStageTarget(27, "turnin") end
+			return { kind = "objective", label = "no known place", points = {}, questId = 27 }
+		end
+		return oldTarget(id, c)
+	end
+	Eq(QL.QuestStage(27, ctx), "objective", "work left, place unknown: still the objective stage")
+	local only = {}
+	for _, id in ipairs({ 10, 11, 12, 13, 14, 15 }) do only[id] = true end
+	local p16 = QL.BuildGuidePlan(ctx, { available = true, exclude = only })
+	for _, stop in ipairs(p16.stops) do
+		for _, s in ipairs(stop.steps) do Check(s.id ~= 27, "no stop for quest 27: its hand-in is not planned yet") end
+	end
+	local why = {}
+	for _, u in ipairs(p16.unplaced) do if u.id == 27 then why[#why + 1] = u.stage .. ":" .. u.why end end
+	Eq(table.concat(why, ","), "objective:unknown,turnin:after", "listed apart: the objectives, and the hand-in after them")
+	-- really done (the game says complete): the hand-in is planned
+	ctx.complete[27] = true
+	Eq(QL.QuestStage(27, ctx), "turnin", "complete: the turn-in stage")
+	ctx.complete[27] = nil
+	ctx.log[27], status[27], SPOTS[27], LEVEL[27] = nil, nil, nil, nil
+	QL.HasOpenObjectives, QL.QuestTarget = oldOpen, oldTarget
+end

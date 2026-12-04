@@ -19,6 +19,22 @@ QL.FlightTimerFinish(190)
 estimate, source = QL.FlightEstimate(1, 2)
 assert(estimate == 90 and source == 'measured', 'next trip uses observed duration')
 assert(QL.FlightEstimate(2, 1) == 95, 'flight direction remains distinct')
+-- next stop on a flight with several legs
+do
+	local s = { stops = { 'A', 'B, Zone', 'C' }, legs = { 40, 60 }, estimate = 100, remaining = 100 }
+	local i = QL.FlightNextStop(s, 10)
+	assert(i.name == 'B, Zone' and not i.last and i.left == 30 and i.index == 1, 'first leg: B is next')
+	i = QL.FlightNextStop(s, 50)
+	assert(i.name == 'C' and i.last and i.left == 50, 'last leg: landing at C')
+	i = QL.FlightNextStop(s, 120)
+	assert(i.last and i.left == 0, 'overdue: still landing')
+	s.estimate = 200
+	assert(QL.FlightNextStop(s, 10).left == 70, 'legs scale to the measured whole')
+	assert(QL.FlightNextStop({ stops = { 'A', 'B', 'C' } }, 5) == nil, 'unknown leg times: no guess')
+	i = QL.FlightNextStop({ stops = { 'A', 'B' }, remaining = 33 }, 5)
+	assert(i.last and i.left == 33 and i.name == 'B', 'one leg: the destination')
+	assert(QL.FlightNextStop(nil, 0) == nil, 'no state')
+end
 -- Simulate the taxi map, secure selection hook, flight start and landing.
 local time, flying, selectionHook, watcher, panel = 200, false
 GetTime = function() return time end

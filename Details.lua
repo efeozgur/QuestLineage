@@ -934,6 +934,66 @@ QL.Event("PLAYER_ENTERING_WORLD", function()
 end)
 for _, ev in ipairs({ "QUEST_ACCEPTED", "QUEST_TURNED_IN", "PLAYER_LEVEL_UP" }) do QL.Event(ev, questieLater) end
 
+-- The icons Questie draws on the world map for one map (user-approved exception, 2026-12-04, the
+-- same kind as the list above): read only, never changed. Questie keeps the frame names of every
+-- quest icon in QuestieMap.questIdFrames[questId]; each frame holds the map (UiMapID), the spot
+-- (x, y, 0-100), its texture and `data` (Id, Type, Name, ObjectiveData.Color). Every step is guarded
+-- and only the plain values are copied out; nil = Questie absent or not ready, so the caller draws
+-- nothing. At most MAX icons.
+local QUESTIE_ICON_MAX = 400
+local questieMapModule
+function QL.QuestieIcons(uiMap)
+	if QL.DB().questieIcons == false or type(uiMap) ~= "number" then return nil end
+	local ok, list = pcall(function()
+		local q = rawget(_G, "Questie")
+		local api = type(q) == "table" and q.API
+		if type(api) ~= "table" or api.isReady ~= true then return nil end
+		local loader = rawget(_G, "QuestieLoader")
+		if type(loader) ~= "table" or type(loader.ImportModule) ~= "function" then return nil end
+		if not questieMapModule then
+			local okm, mod = pcall(loader.ImportModule, loader, "QuestieMap")
+			if not okm or type(mod) ~= "table" then return nil end
+			questieMapModule = mod
+		end
+		local byQuest = questieMapModule.questIdFrames
+		if type(byQuest) ~= "table" then questieMapModule = nil; return nil end
+		local out = {}
+		for questId, names in pairs(byQuest) do
+			if type(names) == "table" then
+				for _, name in pairs(names) do
+					local icon = type(name) == "string" and rawget(_G, name)
+					if type(icon) == "table" and icon.UiMapID == uiMap and not icon.miniMapIcon and icon.hidden ~= true
+						and type(icon.x) == "number" and type(icon.y) == "number" then
+						local data = type(icon.data) == "table" and icon.data or {}
+						-- the picture it really shows (UpdateTexture sets it on the frame's texture; its
+						-- data.Icon is not always a file); data.Icon only when that is a path
+						local tex
+						if type(icon.texture) == "table" and icon.texture.GetTexture then
+							local okt, t = pcall(icon.texture.GetTexture, icon.texture)
+							if okt and (type(t) == "number" or (type(t) == "string" and t ~= "")) then tex = t end
+						end
+						if tex == nil and type(data.Icon) == "string" and data.Icon:find("[\\/]") then tex = data.Icon end
+						if tex ~= nil then
+							local color = type(data.ObjectiveData) == "table" and type(data.ObjectiveData.Color) == "table" and data.ObjectiveData.Color or nil
+							out[#out + 1] = {
+								x = icon.x / 100, y = icon.y / 100, texture = tex,
+								id = type(questId) == "number" and questId or nil,
+								kind = type(data.Type) == "string" and data.Type or nil,
+								name = type(data.Name) == "string" and data.Name or nil,
+								color = color and type(color[1]) == "number" and { color[1], color[2], color[3] } or nil,
+							}
+							if #out >= QUESTIE_ICON_MAX then return out end
+						end
+					end
+				end
+			end
+		end
+		return out
+	end)
+	if not ok or type(list) ~= "table" then return nil end
+	return list
+end
+
 -- /ql questie: what the above finds, step by step
 function QL.QuestieDebug(rest)
 	local chat = QL.Chat or print
@@ -946,6 +1006,18 @@ function QL.QuestieDebug(rest)
 	chat(("  Questie's available quests: %d"):format(n))
 	local id = tonumber(rest) or (QL.ArrowQuest and QL.ArrowQuest())
 	if id then chat(("  quest %d (%s): Questie offers it: %s"):format(id, tostring(QL.QuestTitle(id)), tostring(tbl[id] == true))) end
+	-- its map icons on the map you stand on (what the zone map draws)
+	local map = QL.PlayerPosition and QL.PlayerPosition()
+	local icons = map and QL.QuestieIcons(map)
+	if type(icons) ~= "table" then
+		chat(("  map icons on map %s: not readable"):format(tostring(map)))
+	else
+		chat(("  map icons on map %s: %d"):format(tostring(map), #icons))
+		for i = 1, math.min(3, #icons) do
+			local ic = icons[i]
+			chat(("    %d: %s · %s · %.1f, %.1f · %s"):format(i, tostring(ic.name or ic.id), tostring(ic.kind), ic.x * 100, ic.y * 100, tostring(ic.texture)))
+		end
+	end
 end
 
 -- A repeatable quest (its giver's "!" and "?" are blue, as the game draws them): QuestieDB's

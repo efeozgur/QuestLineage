@@ -130,20 +130,141 @@ function QL.PatrolDebug(rest)
 	for i, path in ipairs(QL.NpcPatrol(npc)) do chat(("  path %d: map %d, %d points"):format(i, path.map, #path.points)) end
 end
 
+-- A quest's exploration objective ("Scout the gazebo ..."): QuestieDB's triggerEnd
+-- {text, {[area] = {{x, y}, ...}}} -> { {map, x, y}, ... }, text
+function QL.ExplorePoints(questId)
+	local points = {}
+	local trigger = QL.Q(questId, "triggerEnd")
+	if type(trigger) ~= "table" then return points, nil end
+	if type(trigger[2]) == "table" then
+		for area, list in pairs(trigger[2]) do
+			local map = QL.AreaUiMap(area)
+			if map and type(list) == "table" then
+				for _, p in ipairs(list) do
+					if #points >= MAX_POINTS then break end
+					if type(p) == "table" and type(p[1]) == "number" and type(p[2]) == "number" and p[1] >= 0 and p[2] >= 0 then
+						points[#points + 1] = { map = map, x = p[1] / 100, y = p[2] / 100 }
+					end
+				end
+			end
+		end
+	end
+	return points, type(trigger[1]) == "string" and trigger[1] or nil
+end
+
+-- The words of an exploration objective in the chosen language. QuestieDB's text is English; with
+-- Turkish on, WoWTR's objective text stands in for it, but only for a quest whose one objective is
+-- the exploration (no creature, object or item tasks), where that text is about this spot alone.
+function QL.ExploreTitle(questId, english)
+	if QL.UseTurkish and QL.UseTurkish() and QL.QuestText and #QL.QuestTasks(questId) == 0 then
+		local tr = QL.QuestText(questId, "Objectives")
+		if tr then return tr end
+	end
+	return english
+end
+
+-- Other ways to get an item when no creature or object is listed as dropping it, from what
+-- the database has about it: the quest that rewards it (its hand-in), an item it comes out of (a
+-- crate, a bag: where that one drops) and the vendors that sell it. Each field is asked
+-- through the public API and may be missing on this build: nothing is guessed.
+-- -> { {kind = "reward"|"container"|"vendor", id, name, points = { {map, x, y} }}, ... } (a few)
+function QL.ItemOtherSources(item)
+	local out = {}
+	local function points(list, cap)
+		local pts = {}
+		for _, p in ipairs(list or {}) do
+			if #pts >= (cap or 40) then break end
+			pts[#pts + 1] = p
+		end
+		return pts
+	end
+	for n, q in ipairs(QL.Ids(QL.I(item, "questRewards"))) do
+		if n > 3 then break end
+		local t = QL.QuestStageTarget and QL.QuestStageTarget(q, "turnin")
+		if t and t.points and #t.points > 0 then
+			out[#out + 1] = { kind = "reward", id = q, name = (QL.L("Reward: ")) .. (QL.QuestTitle and QL.QuestTitle(q) or ("#" .. q)), points = points(t.points) }
+		end
+	end
+	for n, box in ipairs(QL.Ids(QL.I(item, "itemDrops"))) do
+		if n > 4 then break end
+		local pts = {}
+		for m, npc in ipairs(QL.Ids(QL.I(box, "npcDrops"))) do
+			if m > 4 then break end
+			addSpawns(pts, "npc", npc)
+		end
+		for m, obj in ipairs(QL.Ids(QL.I(box, "objectDrops"))) do
+			if m > 4 then break end
+			addSpawns(pts, "object", obj)
+		end
+		if #pts > 0 then
+			local name = QL.I(box, "name")
+			out[#out + 1] = { kind = "container", id = box, name = QL.L("Inside: ") .. (type(name) == "string" and name or ("#" .. box)), points = points(pts) }
+		end
+	end
+	for n, npc in ipairs(QL.Ids(QL.I(item, "vendors"))) do
+		if n > 6 then break end
+		local pts = {}
+		addSpawns(pts, "npc", npc)
+		if #pts > 0 then
+			local name = QL.N(npc, "name")
+			out[#out + 1] = { kind = "vendor", id = npc, name = QL.L("Sold by: ") .. (type(name) == "string" and name or ("#" .. npc)), points = points(pts) }
+		end
+	end
+	return out
+end
+
+-- /ql item <id | name>: what the database holds about a quest item, field by field (to see why no
+-- place is known)
+function QL.ItemDebug(rest)
+	local chat = QL.Chat or print
+	local id = tonumber(rest)
+	if not id and rest and rest ~= "" and QL.SearchItems then
+		local found = QL.SearchItems(rest)
+		id = found[1] and found[1].id
+	end
+	if not id then chat("QuestLineage: /ql item <item id or name>"); return end
+	chat(("QuestLineage: item %d · %s"):format(id, tostring(QL.I(id, "name"))))
+	for _, field in ipairs({ "npcDrops", "objectDrops", "itemDrops", "vendors", "questRewards", "startQuest", "class", "subClass", "itemLevel", "requiredLevel" }) do
+		local v = QL.I(id, field)
+		local desc = type(v)
+		if type(v) == "table" then desc = "table (" .. #QL.Ids(v) .. ")" elseif v ~= nil then desc = desc .. " " .. tostring(v) end
+		chat(("  %s: %s"):format(field, desc))
+	end
+	local needs = QL.index and QL.index.itemNeeds and QL.index.itemNeeds[id] or {}
+	for i, q in ipairs(needs) do
+		if i > 5 then break end
+		chat(("  needed by quest %d (%s)"):format(q, tostring(QL.QuestTitle(q))))
+	end
+	for i, s in ipairs(QL.ItemOtherSources(id)) do chat(("  other source %d: %s · %d points"):format(i, s.name, #s.points)) end
+end
+
 -- Where an NPC or object stands, or (an item) where it drops: { {map, x, y}, ... }
+-- kind "area": a quest's exploration spots (id = the quest)
 function QL.SpawnPoints(kind, id)
 	local points = {}
-	if kind == "npc" or kind == "object" then
+	if kind == "area" then
+		points = QL.ExplorePoints(id)
+	elseif kind == "npc" or kind == "object" then
 		addSpawns(points, kind, id)
 		if kind == "npc" then addPatrol(points, id) end
 	elseif kind == "item" then
-		for n, npc in ipairs(QL.Ids(QL.I(id, "npcDrops"))) do
+		local droppers = QL.ItemDroppers and QL.ItemDroppers(id) or QL.Ids(QL.I(id, "npcDrops"))
+		for n, npc in ipairs(droppers) do
 			if n > 5 then break end
 			addSpawns(points, "npc", npc)
 		end
 		for n, obj in ipairs(QL.Ids(QL.I(id, "objectDrops"))) do
 			if n > 5 then break end
 			addSpawns(points, "object", obj)
+		end
+		-- nobody listed: the reward quest's hand-in, a container it comes from, a vendor
+		if #points == 0 then
+			for _, src in ipairs(QL.ItemOtherSources(id)) do
+				for _, p in ipairs(src.points) do
+					if #points >= MAX_POINTS then break end
+					points[#points + 1] = p
+				end
+			end
 		end
 	end
 	return points
@@ -181,8 +302,10 @@ local function objectivePoints(id)
 			elseif t.kind == "object" then
 				addSpawns(points, "object", t.id)
 			elseif t.kind == "item" then
-				for n, npc in ipairs(QL.Ids(QL.I(t.id, "npcDrops"))) do
-					if n > 5 then break end
+				-- the database's droppers and the creatures you looted it from yourself
+				local droppers = QL.ItemDroppers and QL.ItemDroppers(t.id) or QL.Ids(QL.I(t.id, "npcDrops"))
+				for n, npc in ipairs(droppers) do
+					if n > 8 then break end
 					addSpawns(points, "npc", npc)
 				end
 				for n, obj in ipairs(QL.Ids(QL.I(t.id, "objectDrops"))) do
@@ -216,6 +339,28 @@ local function objectivePoints(id)
 	return points, table.concat(labels, " · ")
 end
 
+-- Does the quest still have work to do (objectives not done), whether or not the database knows where?
+-- A logged quest: its live objectives, any not done. Not logged: the database's tasks (not
+-- reputation) or an exploration spot. Used so a quest with unfinished objectives is never treated as
+-- ready to hand in just because their places are unknown.
+function QL.HasOpenObjectives(id)
+	local live = QL.LiveObjectives and QL.LiveObjectives(id)
+	if type(live) == "table" and #live > 0 then
+		for _, o in ipairs(live) do
+			if not o.done then return true end
+		end
+		return false
+	end
+	local ok, tasks = pcall(QL.QuestTasks, id)
+	if ok and type(tasks) == "table" then
+		for _, t in ipairs(tasks) do
+			if t.kind ~= "rep" then return true end
+		end
+	end
+	local pts, text = QL.ExplorePoints(id)
+	return #pts > 0 or text ~= nil
+end
+
 function QL.QuestTarget(id, ctx)
 	local L = QL.L
 	ctx = ctx or QL.Context()
@@ -229,6 +374,11 @@ function QL.QuestTarget(id, ctx)
 	if s == "active" then
 		local points, label = objectivePoints(id)
 		if #points > 0 then return { kind = "objective", label = label, points = points, questId = id } end
+		-- objectives left but no known place: still an objective target (no points: the arrow says
+		-- "No location data"), never the hand-in, which the quest cannot be handed in at yet
+		if not (ctx.complete and ctx.complete[id]) and QL.HasOpenObjectives(id) then
+			return { kind = "objective", label = L("Objectives: no known place"), points = {}, questId = id }
+		end
 	end
 	if s == "active" or s == "ready" then
 		local points, name = personPoints("finishedBy", id)
