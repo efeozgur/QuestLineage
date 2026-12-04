@@ -2641,8 +2641,9 @@ function QL.RenderWindow(animate)
 	win.zonesPage:SetShown(page == "zones" and not win.regionView)
 	if win.regionView then win.regionView:SetShown(page == "zones") end
 	local dungeonOpen = type(QL.DB().dungeonsArea) == "number"
-	win.dungeonsPage:SetShown(page == "dungeons" and (dungeonOpen or not win.dungeonsView))
+	win.dungeonsPage:SetShown(page == "dungeons" and ((dungeonOpen and not win.dungeonView) or (not dungeonOpen and not win.dungeonsView)))
 	if win.dungeonsView then win.dungeonsView:SetShown(page == "dungeons" and not dungeonOpen) end
+	if win.dungeonView then win.dungeonView:SetShown(page == "dungeons" and dungeonOpen) end
 	win.lootPage:SetShown(page == "loot")
 	win.searchPage:SetShown(page == "search")
 	win.headerSub:SetText(L("Quest chains"))
@@ -2680,9 +2681,16 @@ function QL.RenderWindow(animate)
 		safe("zones", renderZones)
 	elseif page == "dungeons" then
 		if win.dungeonsView and type(QL.DB().dungeonsArea) ~= "number" then
-			-- the new interface's list of dungeons (an open dungeon is still the old page)
+			-- the new interface's list of dungeons
 			win.zoneMap:Hide()
 			safe("dungeons list", QL.RenderDungeonsPage)
+			return
+		end
+		if win.dungeonView and type(QL.DB().dungeonsArea) == "number" then
+			-- the new interface's page of one dungeon
+			win.zoneMap:Hide()
+			win.shownDungeon = nil
+			safe("dungeon", QL.RenderDungeonPage)
 			return
 		end
 		safe("dungeons", renderDungeons)
@@ -3579,6 +3587,7 @@ local function createWindow()
 	-- one region's page of the new interface (Region.lua)
 	if newShell and QL.BuildRegionPage then QL.BuildRegionPage(f, RAIL_W, HEADER_H) end
 	if newShell and QL.BuildDungeonsPage then QL.BuildDungeonsPage(f, RAIL_W, HEADER_H) end
+	if newShell and QL.BuildDungeonPage then QL.BuildDungeonPage(f, RAIL_W, HEADER_H) end
 
 	f:SetScript("OnShow", function() f.errorFlag:Hide(); QL.RenderWindow() end)
 	local since = 0

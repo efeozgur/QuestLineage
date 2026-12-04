@@ -171,13 +171,13 @@ function QL.QuestCardFill(r, q, ctx, selected)
 	local tc = QL.TitleColor(q.id, ctx) or C.text
 	r.level.text:SetTextColor(tc[1], tc[2], tc[3], 1)
 	local arrow = QL.ArrowQuest and QL.ArrowQuest() == q.id
-	r.title:SetText((arrow and (T.Hex(C.accent) .. "» |r") or "") .. QL.QuestTitle(q.id))
+	r.title:SetText((arrow and (T.Hex(C.accent) .. "» |r") or "") .. (q.prefix or "") .. QL.QuestTitle(q.id))
 	local bits = {}
 	local zone = zoneOf(q.id)
 	if zone then bits[#bits + 1] = zone end
 	local dist = QL.DistanceText and QL.DistanceText(q.id, ctx)
 	if dist then bits[#bits + 1] = dist end
-	r.sub:SetText(table.concat(bits, "  ·  "))
+	r.sub:SetText(q.sub or table.concat(bits, "  ·  ")) -- q.sub: a page's own line (the dungeon page says where)
 	local st = T.STATUS[q.status] or T.STATUS.available
 	r.pill:SetText(QL.StatusLabel and QL.StatusLabel(q.id, q.status, ctx) or L(st[4]), st)
 	if q.xp then

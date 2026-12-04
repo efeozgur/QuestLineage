@@ -33,6 +33,7 @@ Home.lua
 Quests.lua
 Region.lua
 Dungeons.lua
+Dungeon.lua
 Arrow.lua
 Route.lua
 Plan.lua
