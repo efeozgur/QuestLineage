@@ -97,7 +97,17 @@ function QL.StepModel(ctx)
 				s.objectives = {}
 				for _, row in ipairs(QL.ObjectiveRows(s.id, ctx)) do
 					if #s.objectives >= 6 then break end
-					if row.text and row.text ~= "" then s.objectives[#s.objectives + 1] = { text = row.text, done = row.done and true or false } end
+					if row.text and row.text ~= "" then
+						local o = { text = row.text, done = row.done and true or false }
+						local need = tonumber(row.need)
+						if need and need > 0 then
+							o.need, o.have = need, math.min(tonumber(row.have) or 0, need)
+							-- the counter has its own place on the right: take it out of the words
+							local words = row.text:gsub("%s*:?%s*%d+%s*/%s*%d+%s*", " "):gsub("^%s+", ""):gsub("%s+$", "")
+							if words ~= "" then o.text = words end
+						end
+						s.objectives[#s.objectives + 1] = o
+					end
 				end
 			end
 			totalSteps = totalSteps + 1
@@ -343,6 +353,13 @@ local function linePool(pool, i, size, color)
 		row.text:SetPoint("TOPLEFT", 16, 0)
 		row.text:SetJustifyH("LEFT")
 		row.text:SetJustifyV("TOP")
+		-- a counted objective: the number on the right and a thin bar under it
+		row.count = textRow(row, size, color, true)
+		row.count:SetPoint("TOPRIGHT", 0, 0)
+		row.count:SetJustifyH("RIGHT")
+		row.bar = QL.Theme.Bar(row, 2)
+		row.bar:SetPoint("BOTTOMLEFT", 16, 0)
+		row.bar:SetPoint("BOTTOMRIGHT", 0, 0)
 		row:SetScript("OnClick", function(self) if self.questId then QL.Open(self.questId) end end)
 		pool[i] = row
 	end
@@ -355,7 +372,7 @@ end
 
 -- one row of a list: the text wraps in full, the row is as tall as it needs; returns the next y.
 -- indent moves a row (an objective under its step) to the right
-local function putRow(row, y, text, color, alpha, markFile, markColor, questId, indent)
+local function putRow(row, y, text, color, alpha, markFile, markColor, questId, indent, count)
 	indent = indent or 0
 	row.questId = questId
 	row:ClearAllPoints()
@@ -363,7 +380,21 @@ local function putRow(row, y, text, color, alpha, markFile, markColor, questId, 
 	row:SetWidth(ROW_W - indent)
 	row.text:SetText(text)
 	row.text:SetTextColor(color[1], color[2], color[3], alpha or 1)
-	local h = fit(row.text, ROW_W - indent - 16, 14)
+	-- a counted objective keeps room for its number on the right and gets a bar under the text
+	local room = count and 52 or 0
+	local h = fit(row.text, ROW_W - indent - 16 - room, 14)
+	if count then
+		row.count:SetText(("%d/%d"):format(count.have, count.need))
+		local cc = count.done and QL.Theme.STATUS.done or QL.Theme.HUD.text
+		row.count:SetTextColor(cc[1], cc[2], cc[3], 1)
+		row.count:Show()
+		row.bar:SetValue(count.need > 0 and (count.have / count.need) or 0, count.done and QL.Theme.STATUS.done or nil)
+		row.bar:Show()
+		h = h + 4
+	else
+		row.count:Hide()
+		row.bar:Hide()
+	end
 	row:SetHeight(h + 2)
 	row.mark:SetTexture("Interface\\AddOns\\QuestLineage\\Media\\" .. markFile)
 	row.mark:SetVertexColor(markColor[1], markColor[2], markColor[3], 1)
@@ -457,7 +488,8 @@ function QL.RefreshSteps()
 		for _, o in ipairs(s.objectives or {}) do
 			n = n + 1
 			local oc = o.done and T.STATUS.done or C.muted
-			y = putRow(linePool(frame.lines, n, 11, C.muted), y, o.text, oc, o.done and 0.8 or 1, o.done and "disc" or "ring", oc, s.id, 16)
+			local count = o.need and { have = o.have or 0, need = o.need, done = o.done } or nil
+			y = putRow(linePool(frame.lines, n, 11, C.muted), y, o.text, oc, o.done and 0.8 or 1, o.done and "disc" or "ring", oc, s.id, 16, count)
 		end
 	end
 	hidePool(frame.lines, n + 1)
