@@ -34,6 +34,7 @@ Quests.lua
 Region.lua
 Dungeons.lua
 Dungeon.lua
+Chains.lua
 Arrow.lua
 Route.lua
 Plan.lua

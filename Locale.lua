@@ -1189,6 +1189,7 @@ local TR = {
 	["Open dungeon"] = "Zindanı aç",
 	["Bosses and loot"] = "Patronlar ve ganimet",
 	["Quests of:"] = "Görevler:",
+	["My class"] = "Sınıfım",
 	["Person"] = "Kişi",
 	["Objectives: no known place"] = "Hedefler: bilinen yer yok",
 	["Click: open this zone's map"] = "Tık: bu bölgenin haritasını aç",

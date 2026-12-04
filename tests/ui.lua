@@ -156,7 +156,7 @@ Settings = { RegisterCanvasLayoutCategory = function() return { GetID = function
 -- Load ------------------------------------------------------------------------------
 QuestLineageDB = nil
 local QL = {}
-for _, file in ipairs({ "Core.lua", "Locale.lua", "Data.lua", "Zone.lua", "State.lua", "Chain.lua", "Details.lua", "Nav.lua", "Theme.lua", "Brand.lua", "Tree.lua", "Inspector.lua", "ZoneMap.lua", "Window.lua", "Adventure.lua", "Home.lua", "Quests.lua", "Region.lua", "Dungeons.lua", "Dungeon.lua", "Arrow.lua", "Route.lua", "Plan.lua", "MapRoute.lua", "Services.lua", "Travel.lua", "FlightTimer.lua", "FlightCard.lua", "QuickBar.lua", "Toast.lua", "Current.lua", "Steps.lua", "ZoneProgress.lua", "TurnIns.lua", "Spells.lua", "QuestActions.lua", "Plates.lua", "QuestAreas.lua", "Corpse.lua", "QuestIcons.lua", "Paths.lua", "FDRDungeons.lua", "FDRFloors.lua", "FDREncounters.lua", "FDRTaxiNodes.lua", "DungeonLocator.lua", "DungeonMap.lua", "DungeonRoute.lua", "Nearby.lua", "MyQuests.lua", "Trainer.lua", "Gather.lua", "Gear.lua", "Auction.lua", "QuestCard.lua", "MinimapButton.lua", "Hooks.lua", "Items.lua", "Options.lua", "WhatsNew.lua", "Tour.lua" }) do
+for _, file in ipairs({ "Core.lua", "Locale.lua", "Data.lua", "Zone.lua", "State.lua", "Chain.lua", "Details.lua", "Nav.lua", "Theme.lua", "Brand.lua", "Tree.lua", "Inspector.lua", "ZoneMap.lua", "Window.lua", "Adventure.lua", "Home.lua", "Quests.lua", "Region.lua", "Dungeons.lua", "Dungeon.lua", "Chains.lua", "Arrow.lua", "Route.lua", "Plan.lua", "MapRoute.lua", "Services.lua", "Travel.lua", "FlightTimer.lua", "FlightCard.lua", "QuickBar.lua", "Toast.lua", "Current.lua", "Steps.lua", "ZoneProgress.lua", "TurnIns.lua", "Spells.lua", "QuestActions.lua", "Plates.lua", "QuestAreas.lua", "Corpse.lua", "QuestIcons.lua", "Paths.lua", "FDRDungeons.lua", "FDRFloors.lua", "FDREncounters.lua", "FDRTaxiNodes.lua", "DungeonLocator.lua", "DungeonMap.lua", "DungeonRoute.lua", "Nearby.lua", "MyQuests.lua", "Trainer.lua", "Gather.lua", "Gear.lua", "Auction.lua", "QuestCard.lua", "MinimapButton.lua", "Hooks.lua", "Items.lua", "Options.lua", "WhatsNew.lua", "Tour.lua" }) do
 	assert(loadfile(file))("QuestLineage", QL)
 	if file == "Core.lua" then QL0.UseTestBaseline(QL) end -- the settings the tests were written against
 end
@@ -5735,6 +5735,24 @@ end)()
 		QL.DB().zonesArea = 5
 		QL.ShowPage("zones")
 		Eq(QL.DB().page, "zones", "one region's page stays")
+		-- the chain list: the zone's chains or the class's, search, sort; Class is its switch now
+		QL.DB().page, QL.DB().chainsScope = "zone", nil
+		QL.RenderWindow()
+		local cv = w.chainsView
+		Check(cv:IsShown() and not w.zonePage:IsShown(), "the new chain list shows")
+		Eq(#cv.scopes, 2, "two scopes")
+		Check(not w.classTab:IsShown(), "no Class button in the rail")
+		cv.scopes[2].scripts.OnClick(cv.scopes[2])
+		Eq(QL.DB().chainsScope, "class", "My class")
+		for _, b in ipairs(cv.sorts) do b.scripts.OnClick(b); Eq(QL.DB().sortChains, b.mode, "sort " .. b.mode); b.scripts.OnClick(b); Eq(QL.DB().sortChains, nil, "a second click clears " .. b.mode) end
+		local cd = QL.ChainsPageData(QL.Context(), "class", "xp", "")
+		Check(cd.rows ~= nil and cd.open ~= nil, "the chain data")
+		Eq(#QL.ChainsPageData(QL.Context(), "zone", nil, "zzzzqq").rows, 0, "a search that finds nothing")
+		QL.ShowPage("class")
+		Eq(QL.DB().page, "zone", "the class page is the chains page")
+		Eq(QL.DB().chainsScope, "class", "on My class")
+		QL.DB().chainsScope = nil
+		QL.ShowPage("home")
 		-- the dungeon list: categories, rows, a panel; an open dungeon is still the old page
 		QL.DB().dungeonsArea = nil
 		QL.ShowPage("dungeons")
@@ -5783,7 +5801,7 @@ end)()
 	-- every rail button opens its page
 	for _, pair in ipairs({
 		{ "adventureTab", "adventure" }, { "questsTab", "quests" }, { "zoneTab", "zone" },
-		{ "classTab", "class" }, { "dungeonsTab", "dungeons" }, { "lootTab", "loot" }, { "searchTab", "search" }, { "homeTab", "home" },
+		{ "dungeonsTab", "dungeons" }, { "lootTab", "loot" }, { "searchTab", "search" }, { "homeTab", "home" },
 	}) do
 		w[pair[1]].scripts.OnClick(w[pair[1]])
 		Eq(QL.DB().page, pair[2], pair[1] .. " opens " .. pair[2])

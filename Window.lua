@@ -2599,6 +2599,11 @@ function QL.RenderWindow(animate)
 		QL.DB().page, QL.DB().homeTab, QL.DB().homeCat = "home", "browse", "all"
 		page = "home"
 	end
+	-- the class chains are the Chains page's "My class" switch in the new interface
+	if page == "class" and win.chainsView then
+		QL.DB().page, QL.DB().chainsScope = "zone", "class"
+		page = "zone"
+	end
 	-- the new interface: a flat rail with Home and Settings; the classic one has three places and small tabs
 	if win.homeTab then
 		win.homeTab:SetLabel(L("Home"))
@@ -2618,7 +2623,7 @@ function QL.RenderWindow(animate)
 	end
 	for key, meta in pairs(QL.PAGE_TABS) do
 		local chip = win[meta[1]]
-		if chip then chip:SetShown((win.homeTab ~= nil and key ~= "zones") or (group ~= nil and chip.group == group)) end
+		if chip then chip:SetShown((win.homeTab ~= nil and key ~= "zones" and key ~= "class") or (group ~= nil and chip.group == group)) end
 	end
 	win.questsTab:SetLabel(L("Quests"))
 	win.zoneTab:SetLabel(L("Chains"))
@@ -2636,8 +2641,9 @@ function QL.RenderWindow(animate)
 	win.searchTab:SetActive(page == "search")
 	win.questsPage:SetShown(page == "quests" and not win.questsView)
 	if win.questsView then win.questsView:SetShown(page == "quests") end
-	win.zonePage:SetShown(page == "zone")
-	win.classPage:SetShown(page == "class")
+	win.zonePage:SetShown(page == "zone" and not win.chainsView)
+	win.classPage:SetShown(page == "class" and not win.chainsView)
+	if win.chainsView then win.chainsView:SetShown(page == "zone") end
 	win.zonesPage:SetShown(page == "zones" and not win.regionView)
 	if win.regionView then win.regionView:SetShown(page == "zones") end
 	local dungeonOpen = type(QL.DB().dungeonsArea) == "number"
@@ -2662,7 +2668,8 @@ function QL.RenderWindow(animate)
 	elseif page == "quests" then
 		if win.questsView then safe("quests", QL.RenderQuestsPage); return end
 		safe("quest list", renderQuests)
-	elseif page == "zone" then safe("zone list", renderZone)
+	elseif page == "zone" then
+		if win.chainsView then safe("chains", QL.RenderChainsPage) else safe("zone list", renderZone) end
 	elseif page == "class" then safe("class list", renderClass)
 	elseif page == "zones" then
 		if win.regionView then
@@ -3071,7 +3078,7 @@ local function createWindow()
 			if key == "loot" and QL.NewDot then QL.NewDot(b, "lootRail", b, "TOPRIGHT", -12, -8) end
 			f[item[1]] = b
 			-- Zones is Home's Browse tab now: the button stays out of the rail (the page remains as one region's detail)
-			if key == "zones" then b:Hide() else ry = ry - 52 end
+			if key == "zones" or key == "class" then b:Hide() else ry = ry - 52 end
 		end
 		f.settingsTab = T.RailButton(rail, MEDIA .. "gear", RAIL_W - 1, 52)
 		f.settingsTab:SetPoint("BOTTOMLEFT", 0, 34)
@@ -3588,6 +3595,8 @@ local function createWindow()
 	if newShell and QL.BuildRegionPage then QL.BuildRegionPage(f, RAIL_W, HEADER_H) end
 	if newShell and QL.BuildDungeonsPage then QL.BuildDungeonsPage(f, RAIL_W, HEADER_H) end
 	if newShell and QL.BuildDungeonPage then QL.BuildDungeonPage(f, RAIL_W, HEADER_H) end
+	-- the chain list of the new interface (Chains.lua): the sidebar's place, the tree and details stay
+	if newShell and QL.BuildChainsPage then QL.BuildChainsPage(f, RAIL_W, HEADER_H, SIDEBAR_W) end
 
 	f:SetScript("OnShow", function() f.errorFlag:Hide(); QL.RenderWindow() end)
 	local since = 0
