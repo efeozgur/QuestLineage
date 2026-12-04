@@ -2629,7 +2629,8 @@ function QL.RenderWindow(animate)
 	win.dungeonsTab:SetActive(page == "dungeons")
 	win.lootTab:SetActive(page == "loot")
 	win.searchTab:SetActive(page == "search")
-	win.questsPage:SetShown(page == "quests")
+	win.questsPage:SetShown(page == "quests" and not win.questsView)
+	if win.questsView then win.questsView:SetShown(page == "quests") end
 	win.zonePage:SetShown(page == "zone")
 	win.classPage:SetShown(page == "class")
 	win.zonesPage:SetShown(page == "zones")
@@ -2649,7 +2650,9 @@ function QL.RenderWindow(animate)
 	win.legend:SetText(legendText())
 	if page == "home" and win.homeTab then safe("home", QL.RenderHome); return
 	elseif page == "adventure" then safe("adventure", QL.RenderAdventure); return
-	elseif page == "quests" then safe("quest list", renderQuests)
+	elseif page == "quests" then
+		if win.questsView then safe("quests", QL.RenderQuestsPage); return end
+		safe("quest list", renderQuests)
 	elseif page == "zone" then safe("zone list", renderZone)
 	elseif page == "class" then safe("class list", renderClass)
 	elseif page == "zones" then safe("zones", renderZones)
@@ -3541,6 +3544,8 @@ local function createWindow()
 	QL.BuildAdventure(f, RAIL_W, HEADER_H)
 	-- Home (Home.lua): the new interface's first page, over the list and tree as well
 	if newShell and QL.BuildHome then QL.BuildHome(f, RAIL_W, HEADER_H) end
+	-- the quest list of the new interface (Quests.lua): tabs, cards and the detail panel, over the old list
+	if newShell and QL.BuildQuestsPage then QL.BuildQuestsPage(f, RAIL_W, HEADER_H) end
 
 	f:SetScript("OnShow", function() f.errorFlag:Hide(); QL.RenderWindow() end)
 	local since = 0
@@ -3609,6 +3614,9 @@ function QL.ShowTaskSources(kind, id, name, questId)
 end
 
 function QL.TaskSourcesShown() return spotView end
+
+-- the quest the window was last asked to show (QL.Open): the new quest list picks it up
+function QL.WindowFocus() return focusId end
 
 -- A zone's map in the main window: the Zones tab with that zone open (a link on a zone name)
 function QL.OpenZoneMap(area)

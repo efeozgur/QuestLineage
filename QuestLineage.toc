@@ -30,6 +30,7 @@ ZoneMap.lua
 Window.lua
 Adventure.lua
 Home.lua
+Quests.lua
 Arrow.lua
 Route.lua
 Plan.lua

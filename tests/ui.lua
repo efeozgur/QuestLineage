@@ -156,7 +156,7 @@ Settings = { RegisterCanvasLayoutCategory = function() return { GetID = function
 -- Load ------------------------------------------------------------------------------
 QuestLineageDB = nil
 local QL = {}
-for _, file in ipairs({ "Core.lua", "Locale.lua", "Data.lua", "Zone.lua", "State.lua", "Chain.lua", "Details.lua", "Nav.lua", "Theme.lua", "Brand.lua", "Tree.lua", "Inspector.lua", "ZoneMap.lua", "Window.lua", "Adventure.lua", "Home.lua", "Arrow.lua", "Route.lua", "Plan.lua", "MapRoute.lua", "Services.lua", "Travel.lua", "FlightTimer.lua", "FlightCard.lua", "QuickBar.lua", "Toast.lua", "Current.lua", "Steps.lua", "ZoneProgress.lua", "TurnIns.lua", "Spells.lua", "QuestActions.lua", "Plates.lua", "QuestAreas.lua", "Corpse.lua", "QuestIcons.lua", "Paths.lua", "FDRDungeons.lua", "FDRFloors.lua", "FDREncounters.lua", "FDRTaxiNodes.lua", "DungeonLocator.lua", "DungeonMap.lua", "DungeonRoute.lua", "Nearby.lua", "MyQuests.lua", "Trainer.lua", "Gather.lua", "Gear.lua", "Auction.lua", "QuestCard.lua", "MinimapButton.lua", "Hooks.lua", "Items.lua", "Options.lua", "WhatsNew.lua", "Tour.lua" }) do
+for _, file in ipairs({ "Core.lua", "Locale.lua", "Data.lua", "Zone.lua", "State.lua", "Chain.lua", "Details.lua", "Nav.lua", "Theme.lua", "Brand.lua", "Tree.lua", "Inspector.lua", "ZoneMap.lua", "Window.lua", "Adventure.lua", "Home.lua", "Quests.lua", "Arrow.lua", "Route.lua", "Plan.lua", "MapRoute.lua", "Services.lua", "Travel.lua", "FlightTimer.lua", "FlightCard.lua", "QuickBar.lua", "Toast.lua", "Current.lua", "Steps.lua", "ZoneProgress.lua", "TurnIns.lua", "Spells.lua", "QuestActions.lua", "Plates.lua", "QuestAreas.lua", "Corpse.lua", "QuestIcons.lua", "Paths.lua", "FDRDungeons.lua", "FDRFloors.lua", "FDREncounters.lua", "FDRTaxiNodes.lua", "DungeonLocator.lua", "DungeonMap.lua", "DungeonRoute.lua", "Nearby.lua", "MyQuests.lua", "Trainer.lua", "Gather.lua", "Gear.lua", "Auction.lua", "QuestCard.lua", "MinimapButton.lua", "Hooks.lua", "Items.lua", "Options.lua", "WhatsNew.lua", "Tour.lua" }) do
 	assert(loadfile(file))("QuestLineage", QL)
 	if file == "Core.lua" then QL0.UseTestBaseline(QL) end -- the settings the tests were written against
 end
@@ -5678,6 +5678,20 @@ end)()
 		w[pair[1]].scripts.OnClick(w[pair[1]])
 		Eq(QL.DB().page, pair[2], pair[1] .. " opens " .. pair[2])
 	end
+	-- the new quest list: its own page with four tabs, the old list stays out of sight
+	w.questsTab.scripts.OnClick(w.questsTab)
+	Check(w.questsView:IsShown(), "the new quest list shows")
+	Check(not w.questsPage:IsShown(), "the old list does not")
+	Eq(#w.questsView.tabs, 4, "four tabs")
+	Eq(w.questsView.title.text, "Quests", "its title")
+	w.questsView.tabs[2].scripts.OnClick(w.questsView.tabs[2])
+	Eq(QL.DB().questsTab, "available", "a tab click keeps the tab")
+	w.questsView.sorts[1].scripts.OnClick(w.questsView.sorts[1])
+	Check(QL.DB().questsSort ~= nil, "a sort click sets the order")
+	w.questsView.sorts[1].scripts.OnClick(w.questsView.sorts[1])
+	Eq(QL.DB().questsSort, nil, "the same click again goes back to the tab's own")
+	QL.DB().questsTab = nil
+	w.homeTab.scripts.OnClick(w.homeTab)
 	Check(w.homePage:IsShown(), "back on Home")
 	-- Settings opens the settings window
 	local opened

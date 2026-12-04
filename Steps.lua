@@ -95,7 +95,10 @@ function QL.StepsAvailableNearby(ctx)
 		wx, wy = x, y
 	end
 	local c = availCache
-	local moved = (wx and c.x) and math.sqrt((wx - c.x) ^ 2 + (wy - c.y) ^ 2) or math.huge
+	-- how far since the last look: unknown on both sides = not at all; known on one side only = far
+	local moved = 0
+	if wx and c.x then moved = math.sqrt((wx - c.x) ^ 2 + (wy - c.y) ^ 2)
+	elseif (wx ~= nil) ~= (c.x ~= nil) then moved = math.huge end
 	if c.at and now - c.at < 8 and moved < 40 then return c.list end
 	c.at, c.x, c.y = now, wx, wy
 	local out = {}
