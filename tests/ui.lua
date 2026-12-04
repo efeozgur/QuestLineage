@@ -156,7 +156,7 @@ Settings = { RegisterCanvasLayoutCategory = function() return { GetID = function
 -- Load ------------------------------------------------------------------------------
 QuestLineageDB = nil
 local QL = {}
-for _, file in ipairs({ "Core.lua", "Locale.lua", "Data.lua", "Zone.lua", "State.lua", "Chain.lua", "Details.lua", "Nav.lua", "Theme.lua", "Brand.lua", "Tree.lua", "Inspector.lua", "ZoneMap.lua", "Window.lua", "Adventure.lua", "Home.lua", "Quests.lua", "Region.lua", "Arrow.lua", "Route.lua", "Plan.lua", "MapRoute.lua", "Services.lua", "Travel.lua", "FlightTimer.lua", "FlightCard.lua", "QuickBar.lua", "Toast.lua", "Current.lua", "Steps.lua", "ZoneProgress.lua", "TurnIns.lua", "Spells.lua", "QuestActions.lua", "Plates.lua", "QuestAreas.lua", "Corpse.lua", "QuestIcons.lua", "Paths.lua", "FDRDungeons.lua", "FDRFloors.lua", "FDREncounters.lua", "FDRTaxiNodes.lua", "DungeonLocator.lua", "DungeonMap.lua", "DungeonRoute.lua", "Nearby.lua", "MyQuests.lua", "Trainer.lua", "Gather.lua", "Gear.lua", "Auction.lua", "QuestCard.lua", "MinimapButton.lua", "Hooks.lua", "Items.lua", "Options.lua", "WhatsNew.lua", "Tour.lua" }) do
+for _, file in ipairs({ "Core.lua", "Locale.lua", "Data.lua", "Zone.lua", "State.lua", "Chain.lua", "Details.lua", "Nav.lua", "Theme.lua", "Brand.lua", "Tree.lua", "Inspector.lua", "ZoneMap.lua", "Window.lua", "Adventure.lua", "Home.lua", "Quests.lua", "Region.lua", "Dungeons.lua", "Arrow.lua", "Route.lua", "Plan.lua", "MapRoute.lua", "Services.lua", "Travel.lua", "FlightTimer.lua", "FlightCard.lua", "QuickBar.lua", "Toast.lua", "Current.lua", "Steps.lua", "ZoneProgress.lua", "TurnIns.lua", "Spells.lua", "QuestActions.lua", "Plates.lua", "QuestAreas.lua", "Corpse.lua", "QuestIcons.lua", "Paths.lua", "FDRDungeons.lua", "FDRFloors.lua", "FDREncounters.lua", "FDRTaxiNodes.lua", "DungeonLocator.lua", "DungeonMap.lua", "DungeonRoute.lua", "Nearby.lua", "MyQuests.lua", "Trainer.lua", "Gather.lua", "Gear.lua", "Auction.lua", "QuestCard.lua", "MinimapButton.lua", "Hooks.lua", "Items.lua", "Options.lua", "WhatsNew.lua", "Tour.lua" }) do
 	assert(loadfile(file))("QuestLineage", QL)
 	if file == "Core.lua" then QL0.UseTestBaseline(QL) end -- the settings the tests were written against
 end
@@ -5735,6 +5735,20 @@ end)()
 		QL.DB().zonesArea = 5
 		QL.ShowPage("zones")
 		Eq(QL.DB().page, "zones", "one region's page stays")
+		-- the dungeon list: categories, rows, a panel; an open dungeon is still the old page
+		QL.DB().dungeonsArea = nil
+		QL.ShowPage("dungeons")
+		Check(w.dungeonsView:IsShown() and not w.dungeonsPage:IsShown(), "the new dungeon list shows")
+		Eq(#w.dungeonsView.cat.rows, 4, "four categories")
+		for _, b in ipairs(w.dungeonsView.cat.rows) do b.scripts.OnClick(b); Eq(QL.DB().dungeonsCat, b.key, "category " .. b.key) end
+		local dd = QL.DungeonsPageData(QL.Context(), "dungeon", "")
+		Check(dd.counts.dungeon ~= nil and dd.rows ~= nil, "the dungeon data")
+		Eq(#QL.DungeonsPageData(QL.Context(), "dungeon", "zzzzqq").rows, 0, "a search that finds nothing")
+		QL.DB().dungeonsArea = 99999
+		QL.ShowPage("dungeons")
+		Check(w.dungeonsPage:IsShown() and not w.dungeonsView:IsShown(), "an open dungeon is the old page")
+		QL.DB().dungeonsArea, QL.DB().dungeonsCat = nil, nil
+		QL.ShowPage("home")
 		-- one region's page: tabs, cards, back to Browse
 		QL.DB().zonesArea = 14
 		QL.ShowPage("zones")

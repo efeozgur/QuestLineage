@@ -353,7 +353,7 @@ end
 -- base tiles, scaled to cover the box and cut to it from the middle. Everything is guarded: no art
 -- (or no client) draws nothing and :Set returns false, so the text on top stays readable on a plain card.
 --   local pic = QL.MapPicture(parent); pic.frame:SetPoint(...)
---   pic:Set(area, w, h) -> hasArt      (sizes the frame; w and h are the box in pixels)
+--   pic:Set(area, w, h, uiMap) -> hasArt   (sizes the frame; w and h are the box in pixels; uiMap given = that map, not the area's)
 local Pic = {}
 Pic.__index = Pic
 
@@ -365,12 +365,12 @@ function QL.MapPicture(parent)
 	return self
 end
 
-function Pic:Set(area, w, h)
+function Pic:Set(area, w, h, uiMapGiven)
 	for _, t in ipairs(self.tiles) do t:Hide() end
 	self.area = area
 	if type(w) ~= "number" or type(h) ~= "number" or w <= 0 or h <= 0 then return false end
 	self.frame:SetSize(w, h)
-	local uiMap = area and QL.AreaUiMap and QL.AreaUiMap(area)
+	local uiMap = uiMapGiven or (area and QL.AreaUiMap and QL.AreaUiMap(area))
 	if not uiMap or not QL.ZoneMapArt then return false end
 	local ok, layer, files = pcall(QL.ZoneMapArt, uiMap)
 	if not ok or type(files) ~= "table" or type(layer) ~= "table" then return false end
