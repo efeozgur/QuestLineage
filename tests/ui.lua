@@ -156,7 +156,7 @@ Settings = { RegisterCanvasLayoutCategory = function() return { GetID = function
 -- Load ------------------------------------------------------------------------------
 QuestLineageDB = nil
 local QL = {}
-for _, file in ipairs({ "Core.lua", "Locale.lua", "Data.lua", "Zone.lua", "State.lua", "Chain.lua", "Details.lua", "Nav.lua", "Theme.lua", "Brand.lua", "Tree.lua", "Inspector.lua", "ZoneMap.lua", "Window.lua", "Adventure.lua", "Arrow.lua", "Route.lua", "Plan.lua", "MapRoute.lua", "Services.lua", "Travel.lua", "FlightTimer.lua", "FlightCard.lua", "QuickBar.lua", "Toast.lua", "Current.lua", "Steps.lua", "ZoneProgress.lua", "TurnIns.lua", "Spells.lua", "QuestActions.lua", "Plates.lua", "QuestAreas.lua", "Corpse.lua", "QuestIcons.lua", "Paths.lua", "FDRDungeons.lua", "FDRFloors.lua", "FDREncounters.lua", "FDRTaxiNodes.lua", "DungeonLocator.lua", "DungeonMap.lua", "DungeonRoute.lua", "Nearby.lua", "MyQuests.lua", "Trainer.lua", "Gather.lua", "Gear.lua", "Auction.lua", "QuestCard.lua", "MinimapButton.lua", "Hooks.lua", "Items.lua", "Options.lua", "WhatsNew.lua", "Tour.lua" }) do
+for _, file in ipairs({ "Core.lua", "Locale.lua", "Data.lua", "Zone.lua", "State.lua", "Chain.lua", "Details.lua", "Nav.lua", "Theme.lua", "Brand.lua", "Tree.lua", "Inspector.lua", "ZoneMap.lua", "Window.lua", "Adventure.lua", "Home.lua", "Arrow.lua", "Route.lua", "Plan.lua", "MapRoute.lua", "Services.lua", "Travel.lua", "FlightTimer.lua", "FlightCard.lua", "QuickBar.lua", "Toast.lua", "Current.lua", "Steps.lua", "ZoneProgress.lua", "TurnIns.lua", "Spells.lua", "QuestActions.lua", "Plates.lua", "QuestAreas.lua", "Corpse.lua", "QuestIcons.lua", "Paths.lua", "FDRDungeons.lua", "FDRFloors.lua", "FDREncounters.lua", "FDRTaxiNodes.lua", "DungeonLocator.lua", "DungeonMap.lua", "DungeonRoute.lua", "Nearby.lua", "MyQuests.lua", "Trainer.lua", "Gather.lua", "Gear.lua", "Auction.lua", "QuestCard.lua", "MinimapButton.lua", "Hooks.lua", "Items.lua", "Options.lua", "WhatsNew.lua", "Tour.lua" }) do
 	assert(loadfile(file))("QuestLineage", QL)
 	if file == "Core.lua" then QL0.UseTestBaseline(QL) end -- the settings the tests were written against
 end
@@ -5652,4 +5652,52 @@ end)()
 	QL.DB().newUI = false
 	QL.RefreshSteps()
 	Check(not w:IsShown(), "the setting off: the window goes")
+end)()
+
+-- the new shell (setting newUI, read when the window is made): a flat rail, a Home page, no small tabs
+;(function()
+	QL.StopRoute()
+	QL.DB().newUI = true
+	QL.DB().homeStart = nil
+	local w = QL.TestRebuildWindow()
+	Check(w and w.homeTab and w.settingsTab, "the new rail has Home and Settings")
+	Eq(w.groupQuests, nil, "no group buttons")
+	Eq(QL.DB().page, "home", "the first page is Home")
+	Eq(w.railVersion.text, QL.version or "", "the rail shows the version")
+	w:Show()
+	QL.RenderWindow()
+	Check(w.homePage:IsShown(), "Home shows")
+	Eq(w.homePage.title.text, "Home", "its title")
+	Eq(w.homePage.active.title.text, "No guide yet", "no route: it says so")
+	Check(w.homePage.active.go.action ~= nil, "a button to plan one")
+	-- every rail button opens its page
+	for _, pair in ipairs({
+		{ "adventureTab", "adventure" }, { "questsTab", "quests" }, { "zoneTab", "zone" }, { "zonesTab", "zones" },
+		{ "classTab", "class" }, { "dungeonsTab", "dungeons" }, { "lootTab", "loot" }, { "searchTab", "search" }, { "homeTab", "home" },
+	}) do
+		w[pair[1]].scripts.OnClick(w[pair[1]])
+		Eq(QL.DB().page, pair[2], pair[1] .. " opens " .. pair[2])
+	end
+	Check(w.homePage:IsShown(), "back on Home")
+	-- Settings opens the settings window
+	local opened
+	local realOpen = QL.OpenOptions
+	QL.OpenOptions = function() opened = true end
+	w.settingsTab.scripts.OnClick(w.settingsTab)
+	QL.OpenOptions = realOpen
+	Check(opened, "the Settings button opens the settings")
+	-- a running route shows on Home with its step and progress
+	QL.StartRoute({ 5, 2 }, true)
+	QL.RenderWindow()
+	Eq(w.homePage.active.title.text, QL.RouteName(), "the route's name")
+	Check(w.homePage.active.line.text:find("Step 1 of", 1, true), "its step: " .. tostring(w.homePage.active.line.text))
+	Check(w.homePage.active.bar:IsShown(), "and its progress bar")
+	QL.StopRoute()
+	-- the setting off and the window made again: the classic window is as it was
+	QL.DB().newUI = false
+	local c = QL.TestRebuildWindow()
+	Eq(c.homeTab, nil, "classic: no Home button")
+	Check(c.groupQuests ~= nil, "classic: the group buttons are back")
+	Check(QL.DB().page ~= "home", "classic: never the Home page")
+	print("shell: ok")
 end)()

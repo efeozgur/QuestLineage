@@ -436,7 +436,7 @@ local ROWS = {
 	{ key = "bagMarksLater", page = "npc", group = "Quest items", parent = "bagMarks",
 		label = "Mark items a coming quest needs", note = "A soft blue mark on bag items that a quest you have not taken yet asks for (a chain's next quest), so they are not sold by mistake. Items many quests ask for (cloth, meat) get none." },
 	{ key = "newUI", page = "general", group = "Interface",
-		label = "New interface (steps window)", note = "A small window shows your route one step at a time: who to see and where, what to do there, what comes next and how far the route is. With no route it shows your current quest and the way to start a guide. It takes the place of the quest window; off gives the classic window back." },
+		label = "New interface (steps window)", note = "A small window shows your route one step at a time: who to see and where, what to do there, what comes next and how far the route is. With no route it shows your current quest and the way to start a guide. It takes the place of the quest window; off gives the classic window back. The main window gets a flat rail and a Home page after /reload." },
 	{ key = "itemSaleWarning", page = "npc", group = "Quest items",
 		label = "Warn when I sell a quest item", note = "A card says so when you sell an item one of your quests asks for, or a quest you will take soon (a chain's next quest). Selling cannot be stopped, but the item is still in the vendor's Buyback tab then." },
 	{ key = "questieIcons", page = "maps", group = "Quests", questieOnly = true,

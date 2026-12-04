@@ -744,9 +744,11 @@ end
 QL.On("STATE_CHANGED", onChange)
 QL.On("ROUTE_CHANGED", onChange)
 QL.On("ARROW_CHANGED", function() if QL.RefreshSteps then QL.RefreshSteps() end end)
-QL.On("SETTING_CHANGED", function(key)
+QL.On("SETTING_CHANGED", function(key, value)
 	if key ~= "newUI" then return end
 	onChange()
+	-- the main window is made once: its new rail and Home page come with the next /reload
+	QL.Print(L("The steps window changes at once; the main window changes after /reload."), "info")
 end)
 
 -- /ql steps: why the window is or is not there

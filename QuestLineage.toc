@@ -29,6 +29,7 @@ Inspector.lua
 ZoneMap.lua
 Window.lua
 Adventure.lua
+Home.lua
 Arrow.lua
 Route.lua
 Plan.lua

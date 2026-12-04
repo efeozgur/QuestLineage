@@ -2594,17 +2594,26 @@ function QL.RenderWindow(animate)
 	QL.windowRenders = (QL.windowRenders or 0) + 1 -- the half-second repaint skips when one came since
 	if not win or not win:IsShown() then return end
 	local page = QL.DB().page or "quests"
-	win.adventureTab:SetLabel(L("Adventure"))
+	-- the new interface: a flat rail with Home and Settings; the classic one has three places and small tabs
+	if win.homeTab then
+		win.homeTab:SetLabel(L("Home"))
+		win.homeTab:SetActive(page == "home")
+		win.settingsTab:SetLabel(L("Settings"))
+		win.homePage:SetShown(page == "home")
+	end
+	win.adventureTab:SetLabel(win.homeTab and L("Plan") or L("Adventure"))
 	win.adventureTab:SetActive(page == "adventure")
 	win.adventurePage:SetShown(page == "adventure")
 	local group = QL.PageGroup(page)
-	win.groupQuests:SetLabel(L("Quests"))
-	win.groupQuests:SetActive(group == "quests")
-	win.groupDungeons:SetLabel(L("Dungeons"))
-	win.groupDungeons:SetActive(group == "dungeons")
+	if win.groupQuests then
+		win.groupQuests:SetLabel(L("Quests"))
+		win.groupQuests:SetActive(group == "quests")
+		win.groupDungeons:SetLabel(L("Dungeons"))
+		win.groupDungeons:SetActive(group == "dungeons")
+	end
 	for key, meta in pairs(QL.PAGE_TABS) do
 		local chip = win[meta[1]]
-		if chip then chip:SetShown(group ~= nil and chip.group == group) end
+		if chip then chip:SetShown(win.homeTab ~= nil or (group ~= nil and chip.group == group)) end
 	end
 	win.questsTab:SetLabel(L("Quests"))
 	win.zoneTab:SetLabel(L("Chains"))
@@ -2638,7 +2647,8 @@ function QL.RenderWindow(animate)
 	win.langTR:SetActive(tr)
 	if not QL.HasWoWTR() then win.langTR.label:SetTextColor(0.4, 0.43, 0.49, 1) end
 	win.legend:SetText(legendText())
-	if page == "adventure" then safe("adventure", QL.RenderAdventure); return
+	if page == "home" and win.homeTab then safe("home", QL.RenderHome); return
+	elseif page == "adventure" then safe("adventure", QL.RenderAdventure); return
 	elseif page == "quests" then safe("quest list", renderQuests)
 	elseif page == "zone" then safe("zone list", renderZone)
 	elseif page == "class" then safe("class list", renderClass)
@@ -2787,6 +2797,13 @@ end
 
 local function createWindow()
 	local T, C = QL.Theme, QL.Theme.C
+	-- The new interface (setting newUI, read when the window is made): a flat rail with a Home page, a thin
+	-- top bar and no strip of small tabs. The metrics are this file's upvalues, set again for either shell.
+	local newShell = QL.DB().newUI == true
+	HEADER_H, RAIL_W, STRIP_H = newShell and 40 or 52, newShell and 104 or 64, newShell and 0 or 50
+	MIN_H = newShell and 640 or 600
+	if newShell and not QL.DB().homeStart then QL.DB().page, QL.DB().homeStart = "home", true end
+	if not newShell and QL.DB().page == "home" then QL.DB().page = "quests" end -- the new interface was switched off
 	local f = CreateFrame("Frame", "QuestLineageFrame", UIParent)
 	if QL.Theme.RewriteOnFirstShow then QL.Theme.RewriteOnFirstShow(f) end
 	win = f
@@ -2810,7 +2827,7 @@ local function createWindow()
 
 	-- header
 	local header = CreateFrame("Frame", nil, f)
-	header:SetPoint("TOPLEFT"); header:SetPoint("TOPRIGHT")
+	header:SetPoint("TOPLEFT", newShell and RAIL_W or 0, 0); header:SetPoint("TOPRIGHT")
 	header:SetHeight(HEADER_H)
 	T.Fill(header, C.header)
 	local glowLine = header:CreateTexture(nil, "ARTWORK")
@@ -2834,7 +2851,7 @@ local function createWindow()
 	logo:SetText("QuestLineage")
 	f.headerSub = T.Text(header, 12, C.dim)
 	f.headerSub:SetPoint("LEFT", logo, "RIGHT", 12, -1)
-	if QL.Brand then
+	if QL.Brand and not newShell then
 		f.brand = QL.Brand.Badge(header)
 		f.brand:SetPoint("LEFT", f.headerSub, "RIGHT", 14, 0)
 		f.brand:SetFrameLevel(header:GetFrameLevel() + 5)
@@ -2842,7 +2859,7 @@ local function createWindow()
 	-- "NEW": the What's new pages of this version not seen yet (WhatsNew.lua); a click opens them
 	f.newsBadge = CreateFrame("Button", nil, header)
 	f.newsBadge:SetSize(46, 18)
-	f.newsBadge:SetPoint("LEFT", f.brand or f.headerSub, "RIGHT", 12, 0)
+	if newShell then f.newsBadge:SetPoint("LEFT", header, "LEFT", 16, 0) else f.newsBadge:SetPoint("LEFT", f.brand or f.headerSub, "RIGHT", 12, 0) end
 	f.newsBadge:SetFrameLevel(header:GetFrameLevel() + 6)
 	f.newsBadge.bg = T.Fill(f.newsBadge, C.accent2)
 	f.newsBadge.text = T.Text(f.newsBadge, 10, { 1, 1, 1, 1 }, nil, true)
@@ -2891,8 +2908,9 @@ local function createWindow()
 		f.bzPlaque:SetShown(on)
 		f.bzTitle:SetShown(on)
 		if on then f.bzPlaque:Set(f.bzTitle, 110, 220) end
-		logo:SetShown(not on)
-		mark:SetShown(not on)
+		logo:SetShown(not on and not newShell)
+		mark:SetShown(not on and not newShell)
+		f.headerSub:SetShown(not newShell)
 		-- the line under the logo starts where the logo stood
 		f.headerSub:ClearAllPoints()
 		if on then f.headerSub:SetPoint("LEFT", header, "LEFT", 20, -1) else f.headerSub:SetPoint("LEFT", logo, "RIGHT", 12, -1) end
@@ -2942,7 +2960,7 @@ local function createWindow()
 
 	-- navigation rail: one icon button per list
 	local rail = CreateFrame("Frame", nil, f)
-	rail:SetPoint("TOPLEFT", 0, -HEADER_H)
+	rail:SetPoint("TOPLEFT", 0, newShell and 0 or -HEADER_H)
 	rail:SetPoint("BOTTOMLEFT")
 	rail:SetWidth(RAIL_W)
 	f.rail = rail -- (the tour points at it)
@@ -2953,7 +2971,7 @@ local function createWindow()
 	-- three places: My adventure (the plan), Quests (the lists: quests, chains, class, zones, search, as a
 	-- strip of small tabs over the list) and Dungeons (the dungeons and their loot). The page ids stay
 	-- (setting `page`); a rail button opens the page of its group you used last.
-	for _, item in ipairs({
+	for _, item in ipairs(newShell and {} or {
 		{ "adventureTab", "nav_zones", "adventure" },
 		{ "groupQuests", "nav_quests", "quests" },
 		{ "groupDungeons", "nav_dungeons", "dungeons" },
@@ -2971,6 +2989,58 @@ local function createWindow()
 		y = y - 64
 	end
 
+	-- The new rail: the name at the top (and a place to drag the window by), one flat button per page,
+	-- Settings and the author's mark at the bottom. Fields keep the old tabs' names (RenderWindow, the tour).
+	if newShell then
+		local top = CreateFrame("Frame", nil, rail)
+		top:SetPoint("TOPLEFT"); top:SetPoint("TOPRIGHT")
+		top:SetHeight(54)
+		top:EnableMouse(true)
+		top:RegisterForDrag("LeftButton")
+		top:SetScript("OnDragStart", function() f:StartMoving() end)
+		top:SetScript("OnDragStop", function() f:StopMovingOrSizing(); savePoint(f) end)
+		local name = T.Text(top, 12, C.text, nil, true)
+		name:SetPoint("TOPLEFT", 14, -14)
+		name:SetText("QuestLineage")
+		f.railVersion = T.Text(top, 10, C.dim)
+		f.railVersion:SetPoint("TOPLEFT", 14, -32)
+		f.railVersion:SetText(QL.version or "")
+		local ry = -56
+		for _, item in ipairs({
+			{ "homeTab", "nav_home", "home" },
+			{ "adventureTab", "nav_plan", "adventure" },
+			{ "questsTab", "nav_quests", "quests" },
+			{ "zoneTab", "nav_chains", "zone" },
+			{ "zonesTab", "nav_zones", "zones" },
+			{ "classTab", "nav_class", "class" },
+			{ "dungeonsTab", "nav_dungeons", "dungeons" },
+			{ "lootTab", "svc_armor", "loot" },
+			{ "searchTab", "nav_search", "search" },
+		}) do
+			local b = T.RailButton(rail, MEDIA .. item[2], RAIL_W - 1, 48)
+			b:SetPoint("TOPLEFT", 0, ry)
+			local key = item[3]
+			b:SetScript("OnClick", function()
+				-- the Zones / Dungeons / Loot button on its own page goes back to its list
+				if key == "zones" and QL.DB().page == "zones" then QL.DB().zonesArea = nil end
+				if key == "dungeons" and QL.DB().page == "dungeons" then QL.DB().dungeonsArea = nil end
+				if key == "loot" and QL.DB().page == "loot" then QL.DB().lootArea = nil end
+				QL.ShowPage(key)
+			end)
+			if key == "dungeons" and QL.NewDot then QL.NewDot(b, "dungeonsRail", b, "TOPRIGHT", -12, -8) end
+			if key == "loot" and QL.NewDot then QL.NewDot(b, "lootRail", b, "TOPRIGHT", -12, -8) end
+			f[item[1]] = b
+			ry = ry - 50
+		end
+		f.settingsTab = T.RailButton(rail, MEDIA .. "gear", RAIL_W - 1, 48)
+		f.settingsTab:SetPoint("BOTTOMLEFT", 0, 34)
+		f.settingsTab:SetScript("OnClick", function() if QL.OpenOptions then QL.OpenOptions() end end)
+		if QL.Brand then
+			f.brand = QL.Brand.Badge(rail)
+			f.brand:SetPoint("BOTTOMLEFT", 10, 10)
+		end
+	end
+
 	-- the list panel
 	local side = CreateFrame("Frame", nil, f)
 	side:SetPoint("TOPLEFT", RAIL_W, -HEADER_H)
@@ -2981,7 +3051,7 @@ local function createWindow()
 	T.Line(side, C.line, "RIGHT")
 
 	-- the small tabs over the list: the pages of the picked place (shown by RenderWindow)
-	for _, group in ipairs({ "quests", "dungeons" }) do
+	for _, group in ipairs(newShell and {} or { "quests", "dungeons" }) do
 		local pages = QL.PAGE_GROUPS[group]
 		for n, key in ipairs(pages) do
 			local meta = QL.PAGE_TABS[key]
@@ -3469,6 +3539,8 @@ local function createWindow()
 
 	-- My adventure (Adventure.lua): the route planner page over the list and tree
 	QL.BuildAdventure(f, RAIL_W, HEADER_H)
+	-- Home (Home.lua): the new interface's first page, over the list and tree as well
+	if newShell and QL.BuildHome then QL.BuildHome(f, RAIL_W, HEADER_H) end
 
 	f:SetScript("OnShow", function() f.errorFlag:Hide(); QL.RenderWindow() end)
 	local since = 0
@@ -3488,6 +3560,12 @@ local function ensureWindow()
 	return win
 end
 
+-- tests: make the window again (the shell is chosen by the setting newUI when it is made)
+function QL.TestRebuildWindow()
+	win = nil
+	return ensureWindow()
+end
+
 -- opts.keepMap: a pin on the zone map opens the quest beside the map instead of its tree.
 function QL.Open(arg, opts)
 	if not ensureWindow() then return end
@@ -3498,7 +3576,7 @@ function QL.Open(arg, opts)
 		spotView = nil
 		-- My adventure is the route planner: it has no tree. A quest asked for from elsewhere (the quest
 		-- card's "Show the quest in the quest list", a right-click) opens on the Quests place's own page
-		if QL.DB().page == "adventure" then
+		if QL.DB().page == "adventure" or QL.DB().page == "home" then
 			local g = QL.DB().groupPage
 			local back = type(g) == "table" and g.quests or nil
 			QL.DB().page = (back and QL.PageGroup(back) == "quests") and back or "quests"

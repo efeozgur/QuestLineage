@@ -7,6 +7,8 @@ Needs Pillow. White on transparent, 64x64; the game tints them (muted, or the ac
   nav_zones.tga    a map pin over a folded map
   nav_search.tga   a magnifying glass
   nav_dungeons.tga a stone gateway with a portcullis
+  nav_home.tga     a house (the Home page of the new interface)
+  nav_plan.tga     a route through three stops (the Plan page)
   corpse.tga       a tombstone (the corpse marker on the maps)
   speaker.tga      a speaker with sound waves (the quest card's voice button)
   obj_*.tga        what an objective asks: slay (swords), loot (bag), use (hand), talk (bubble)
@@ -99,6 +101,30 @@ def dungeons():
     d.rectangle((s(18), s(34), s(46), s(37)), fill=(255, 255, 255, 190))
     d.rectangle((s(4), s(56), s(60), s(61)), fill=W)
     save(img, "nav_dungeons.tga")
+
+
+def home():
+    img, d = canvas()
+    clear = (255, 255, 255, 0)
+    # a roof (a wide triangle), the walls under it and a door cut out of them
+    d.polygon([(s(32), s(6)), (s(60), s(30)), (s(4), s(30))], fill=W)
+    d.rectangle((s(12), s(28), s(52), s(58)), fill=W)
+    d.rectangle((s(26), s(40), s(38), s(58)), fill=clear)
+    # a chimney
+    d.rectangle((s(44), s(10), s(51), s(24)), fill=W)
+    save(img, "nav_home.tga")
+
+
+def plan():
+    img, d = canvas()
+    # three stops joined by a winding route: a start, a bend and a flag-like end
+    pts = [(14, 48), (28, 20), (44, 40), (52, 14)]
+    d.line([(s(x), s(y)) for x, y in pts], fill=(255, 255, 255, 190), width=s(5), joint="curve")
+    for x, y in pts[:3]:
+        d.ellipse((s(x - 7), s(y - 7), s(x + 7), s(y + 7)), fill=W)
+    d.polygon([(s(50), s(6)), (s(60), s(10)), (s(50), s(16))], fill=W)
+    d.rectangle((s(49), s(6), s(51), s(26)), fill=W)
+    save(img, "nav_plan.tga")
 
 
 def disc():
@@ -542,6 +568,8 @@ if __name__ == "__main__":
     zones()
     search()
     dungeons()
+    home()
+    plan()
     disc()
     ring()
     for name, draw in SERVICES.items():
