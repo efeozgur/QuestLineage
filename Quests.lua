@@ -295,8 +295,9 @@ function QL.RenderQuestsPage()
 		r.face:SetFill(r.selected and C.cardHover or C.card)
 		r.face:SetLine(r.selected and C.accent or C.line)
 		r.level.text:SetText(q.level and tostring(q.level) or "?")
-		local tc = { QL.TitleColor(q.id, ctx) }
-		r.level.text:SetTextColor(tc[1] or C.text[1], tc[2] or C.text[2], tc[3] or C.text[3], 1)
+		-- TitleColor gives one table {r, g, b} (nil for the plain colour), not three numbers
+		local tc = QL.TitleColor(q.id, ctx) or C.text
+		r.level.text:SetTextColor(tc[1], tc[2], tc[3], 1)
 		local arrow = QL.ArrowQuest and QL.ArrowQuest() == q.id
 		r.title:SetText((arrow and (T.Hex(C.accent) .. "» |r") or "") .. QL.QuestTitle(q.id))
 		local bits = {}

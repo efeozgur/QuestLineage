@@ -49,8 +49,9 @@ end
 local function coloredTitle(id)
 	local title = QL.QuestTitle(id)
 	if QL.TitleColor then
-		local ok, r, g, b = pcall(QL.TitleColor, id)
-		if ok and type(r) == "number" then return hexOf(r, g, b) .. title .. "|r" end
+		-- one table {r, g, b}, nil for the plain colour
+		local ok, c = pcall(QL.TitleColor, id, QL.Context and QL.Context())
+		if ok and type(c) == "table" and type(c[1]) == "number" then return hexOf(c[1], c[2], c[3]) .. title .. "|r" end
 	end
 	return title
 end
@@ -1113,7 +1114,16 @@ local function fitRow(r, width, reserveRight)
 		else
 			r.sub:SetPoint("TOPLEFT", r.title, "BOTTOMLEFT", 0, -6)
 		end
-		local h = math.max(70, math.ceil(9 + th + 6 + 16 + 10 + 26))
+		-- how many lines each text takes: its unwrapped width against the room it has
+		local function lines(fs, room)
+			local w = fs.GetStringWidth and fs:GetStringWidth()
+			if type(w) ~= "number" or w <= 0 or room <= 0 then return 1 end
+			return math.max(1, math.min(3, math.ceil(w / room)))
+		end
+		local titleLines = lines(r.title, tw)
+		local subRoom = r.zone:IsShown() and (tw - (r.zone:GetWidth() or 120) - 14) or tw
+		local subLines = r.sub:GetText() and r.sub:GetText() ~= "" and lines(r.sub, subRoom) or 1
+		local h = math.max(66, math.ceil(10 + titleLines * 15 + 6 + math.max(16, subLines * 14) + 10 + 24))
 		r:SetHeight(h)
 		return h + ROW_GAP
 	end

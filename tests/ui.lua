@@ -5690,6 +5690,20 @@ end)()
 	Check(QL.DB().questsSort ~= nil, "a sort click sets the order")
 	w.questsView.sorts[1].scripts.OnClick(w.questsView.sorts[1])
 	Eq(QL.DB().questsSort, nil, "the same click again goes back to the tab's own")
+	-- a quest whose title has a difficulty colour (TitleColor gives one table, as it does for grey and red
+	-- quests): the card draws in full and takes the colour (this broke in game while the test had none)
+	do
+		local realTitle, realData = QL.TitleColor, QL.QuestsPageData
+		QL.TitleColor = function() return { 0.5, 0.6, 0.7 } end
+		QL.QuestsPageData = function()
+			return { counts = { log = 1, available = 0, nearby = 0, all = 1 }, rows = { { id = 3, status = "active", level = 22, xp = 100 } } }
+		end
+		QL.RenderQuestsPage()
+		local row = w.questsView.rows[1]
+		Check(row and row.title.text:find(QL.QuestTitle(3), 1, true), "the card has its title")
+		Eq(row.level.text.testTextColor[1], 0.5, "the level takes the title's colour")
+		QL.TitleColor, QL.QuestsPageData = realTitle, realData
+	end
 	QL.DB().questsTab = nil
 	-- the Plan page: one gold button, Options in a box, no regions column, "can be added" behind a button
 	w.adventureTab.scripts.OnClick(w.adventureTab)
