@@ -5678,11 +5678,11 @@ end)()
 		w[pair[1]].scripts.OnClick(w[pair[1]])
 		Eq(QL.DB().page, pair[2], pair[1] .. " opens " .. pair[2])
 	end
-	-- the new quest list: its own page with four tabs, the old list stays out of sight
+	-- the new quest list: its own page with five tabs, the old list stays out of sight
 	w.questsTab.scripts.OnClick(w.questsTab)
 	Check(w.questsView:IsShown(), "the new quest list shows")
 	Check(not w.questsPage:IsShown(), "the old list does not")
-	Eq(#w.questsView.tabs, 4, "four tabs")
+	Eq(#w.questsView.tabs, 5, "five tabs")
 	Eq(w.questsView.title.text, "Quests", "its title")
 	w.questsView.tabs[2].scripts.OnClick(w.questsView.tabs[2])
 	Eq(QL.DB().questsTab, "available", "a tab click keeps the tab")

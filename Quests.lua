@@ -11,8 +11,8 @@ QL = QL or {}
 
 local function L(s) return QL.L and QL.L(s) or s end
 
-local TABS = { "log", "available", "nearby", "all" }
-local TAB_LABEL = { log = "In your log", available = "Available", nearby = "Nearby", all = "Everything" }
+local TABS = { "log", "ready", "available", "nearby", "all" }
+local TAB_LABEL = { log = "In your log", ready = "Ready to turn in", available = "Available", nearby = "Nearby", all = "Everything" }
 local SORTS = { { "xp", "Most XP" }, { "level", "Level" }, { "near", "Near" } }
 local ROW_H, ROW_GAP = 74, 10
 local NEAR_EVERY, NEAR_MOVE = 8, 40 -- the nearby list is a plan: asked every few seconds, and after a walk
@@ -78,8 +78,9 @@ end
 function QL.QuestsPageData(ctx, tab, sort, query)
 	ctx = ctx or QL.Context()
 	local area = QL.PlayerZone and QL.PlayerZone()
-	local lists = { log = {}, available = {}, nearby = {}, all = {} }
+	local lists = { log = {}, ready = {}, available = {}, nearby = {}, all = {} }
 	for _, id in ipairs(QL.LogQuests and QL.LogQuests(ctx) or {}) do lists.log[#lists.log + 1] = entry(ctx, id) end
+	for _, e in ipairs(lists.log) do if e.status == "ready" then lists.ready[#lists.ready + 1] = e end end
 	for _, row in ipairs(QL.ZoneQuestList and QL.ZoneQuestList(area, ctx, { noChains = false }) or {}) do
 		if row.status == "available" then lists.available[#lists.available + 1] = entry(ctx, row.id, row.status, row.xp) end
 	end
@@ -204,12 +205,12 @@ function QL.BuildQuestsPage(f, left, top)
 	page.tabs = {}
 	local x = 32
 	for i, tab in ipairs(TABS) do
-		local b = T.ModernButton(page, 132, 32)
+		local b = T.ModernButton(page, 138, 32)
 		b:SetPoint("TOPLEFT", x, -108)
 		b.tab = tab
 		b:SetScript("OnClick", function(self) QL.Set("questsTab", self.tab); selected = nil; QL.RenderQuestsPage() end)
 		page.tabs[i] = b
-		x = x + 138
+		x = x + 144
 	end
 	page.sorts = {}
 	local sx = -(SIDE + 24)
