@@ -280,9 +280,9 @@ local function textRow(parent, size, color, bold)
 	return T.Text(parent, size, color, nil, bold)
 end
 
-local function toolButton(parent, label, w, onClick, tipText)
+local function toolButton(parent, label, w, onClick, tipText, primary)
 	local T, C = QL.Theme, QL.Theme.HUD
-	local b = T.Button(parent, w, 22)
+	local b = T.ModernButton(parent, w, 24, primary)
 	b:SetLabel(label)
 	b:SetScript("OnClick", onClick)
 	b:HookScript("OnEnter", function(self)
@@ -314,11 +314,10 @@ local function build()
 	frame:RegisterForDrag("LeftButton")
 	frame:SetScript("OnDragStart", function(self) if not QL.DB().currentLocked then self:StartMoving() end end)
 	frame:SetScript("OnDragStop", function(self) self:StopMovingOrSizing(); savePoint() end)
-	frame.bg = T.Fill(frame, { QL.Theme.PanelA(0.94) })
-	T.Border(frame, C.line)
+	frame.face = T.RoundCard(frame, { QL.Theme.PanelA(0.97) }, C.line, 10)
 	local top = frame:CreateTexture(nil, "ARTWORK")
 	top:SetTexture(T.WHITE)
-	top:SetPoint("TOPLEFT", 1, -1); top:SetPoint("TOPRIGHT", -1, -1)
+	top:SetPoint("TOPLEFT", 14, -1); top:SetPoint("TOPRIGHT", -14, -1)
 	top:SetHeight(2)
 	T.Gradient(top, "HORIZONTAL", C.accent, C.accent2)
 	-- header: the route and the level band of its quests
@@ -335,7 +334,7 @@ local function build()
 	-- the step counter with arrows, and the tools
 	frame.prev = toolButton(frame, "<", 22, function() QL.StepsBrowse(-1) end, L("Previous stop"))
 	frame.prev:SetPoint("TOPLEFT", 12, -34)
-	frame.counter = T.Button(frame, 56, 22)
+	frame.counter = T.ModernButton(frame, 56, 24)
 	frame.counter:SetPoint("LEFT", frame.prev, "RIGHT", 4, 0)
 	frame.counter:SetScript("OnClick", function() QL.StepsBrowse(nil) end)
 	frame.next = toolButton(frame, ">", 22, function() QL.StepsBrowse(1) end, L("Next stop"))
@@ -364,8 +363,8 @@ local function build()
 	frame.lines, frame.thens, frame.todos, frame.nears = {}, {}, {}, {}
 	-- off the route (the arrow was turned elsewhere by hand): one click goes back
 	-- with no route: the way to start one
-	frame.start = toolButton(frame, L("Start a guide"), 130, function() if QL.OpenPlan then QL.OpenPlan() end end, L("Open My adventure to plan a guide and start it"))
-	frame.back = toolButton(frame, L("Back to route"), 120, function() if QL.ResumeRoute then QL.ResumeRoute() end; QL.RefreshSteps() end, L("The route waits: the arrow goes to its next stop again"))
+	frame.start = toolButton(frame, L("Start a guide"), 130, function() if QL.OpenPlan then QL.OpenPlan() end end, L("Open My adventure to plan a guide and start it"), true)
+	frame.back = toolButton(frame, L("Back to route"), 120, function() if QL.ResumeRoute then QL.ResumeRoute() end; QL.RefreshSteps() end, L("The route waits: the arrow goes to its next stop again"), true)
 	frame.nearHead = textRow(frame, 10, C.accent, true)
 	frame.thenHead = textRow(frame, 10, C.dim, true)
 	frame.todoHead = textRow(frame, 10, C.dim, true)
@@ -708,8 +707,7 @@ function QL.StepsMenu()
 		local m = CreateFrame("Frame", nil, frame)
 		m:SetFrameLevel(frame:GetFrameLevel() + 20)
 		m:SetWidth(180)
-		T.Fill(m, { QL.Theme.PanelA(0.98) })
-		T.Border(m, C.line)
+		m.face = T.RoundCard(m, { QL.Theme.PanelA(0.99) }, C.line, 10)
 		m.items = {}
 		local entries = {
 			{ L("Stop the guide"), function() if QL.StopRoute then QL.StopRoute() end end },
@@ -718,7 +716,7 @@ function QL.StepsMenu()
 			{ L("Classic interface"), function() QL.Set("newUI", false) end },
 		}
 		for i, e in ipairs(entries) do
-			local b = T.Button(m, 168, 22)
+			local b = T.ModernButton(m, 168, 24)
 			b:SetLabel(e[1])
 			b:SetPoint("TOPLEFT", 6, -6 - (i - 1) * 26)
 			b:SetScript("OnClick", function() m:Hide(); e[2]() end)

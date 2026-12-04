@@ -9,6 +9,8 @@ Needs Pillow. White on transparent, 64x64; the game tints them (muted, or the ac
   nav_dungeons.tga a stone gateway with a portcullis
   nav_home.tga     a house (the Home page of the new interface)
   nav_plan.tga     a route through three stops (the Plan page)
+  round.tga        a white rounded square 32x32, radius 8: the corners of the new interface's cards (9-slice)
+  round_ring.tga   the same shape as a 1 px line (their borders)
   corpse.tga       a tombstone (the corpse marker on the maps)
   speaker.tga      a speaker with sound waves (the quest card's voice button)
   obj_*.tga        what an objective asks: slay (swords), loot (bag), use (hand), talk (bubble)
@@ -125,6 +127,27 @@ def plan():
     d.polygon([(s(50), s(6)), (s(60), s(10)), (s(50), s(16))], fill=W)
     d.rectangle((s(49), s(6), s(51), s(26)), fill=W)
     save(img, "nav_plan.tga")
+
+
+def round_square():
+    """The new interface's rounded surfaces: Theme.lua's T.Round cuts this into nine pieces (corners 8 px)."""
+    n, rad = 32, 8
+    big = 8
+    img = Image.new("RGBA", (n * big, n * big), (255, 255, 255, 0))
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle((0, 0, n * big - 1, n * big - 1), radius=rad * big, fill=W)
+    small = img.resize((n, n), Image.LANCZOS)
+    # white everywhere, only the alpha shapes it (no dark fringe where the corners fade out)
+    alpha = small.getchannel("A")
+    white = Image.new("L", small.size, 255)
+    Image.merge("RGBA", (white, white, white, alpha)).save(os.path.join(OUT, "round.tga"))
+    print("wrote round.tga")
+    # the ring: the same outline, one pixel wide
+    ring = Image.new("RGBA", (n * big, n * big), (255, 255, 255, 0))
+    ImageDraw.Draw(ring).rounded_rectangle((0, 0, n * big - 1, n * big - 1), radius=rad * big, outline=W, width=big)
+    rs = ring.resize((n, n), Image.LANCZOS)
+    Image.merge("RGBA", (white, white, white, rs.getchannel("A"))).save(os.path.join(OUT, "round_ring.tga"))
+    print("wrote round_ring.tga")
 
 
 def disc():
@@ -570,6 +593,7 @@ if __name__ == "__main__":
     dungeons()
     home()
     plan()
+    round_square()
     disc()
     ring()
     for name, draw in SERVICES.items():

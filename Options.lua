@@ -1046,9 +1046,12 @@ local function refresh()
 	if themeUI.radios then
 		for i, th in ipairs(QL.Theme.THEMES) do
 			setLabel(themeUI.radios[i], L(th.label))
-			themeUI.radios[i]:SetChecked((db.theme or "night") == th.id)
+			-- the new interface has its own look: a theme chosen here waits until it is switched off
+			local own = db.newUI == true
+			themeUI.radios[i]:SetChecked(own and th.id == "modern" or (not own and (db.theme or "night") == th.id))
+			themeUI.radios[i]:SetAlpha(own and th.id ~= "modern" and 0.4 or 1)
 		end
-		themeUI.note:SetText(L("The colours of every QuestLineage window; they change as you click. Blizzard also dresses the windows, tooltips, buttons, boxes and sliders in the game's own frames."))
+		themeUI.note:SetText(db.newUI == true and L("The new interface has its own look. The theme you chose comes back when you switch it off (Settings > General > Interface).") or L("The colours of every QuestLineage window; they change as you click. Blizzard also dresses the windows, tooltips, buttons, boxes and sliders in the game's own frames."))
 	end
 
 	-- the "Where?" bar's icons

@@ -3,13 +3,14 @@
 --   QL.BuildHome(f, left, top) / QL.RenderHome()   the page: the active route, the suggested region, others
 -- What it says comes from the plan's own functions (QL.StepModel for the route, QL.SuggestRegions for the
 -- regions); an estimate says so and an unknown XP is marked "+?", as everywhere else.
+-- The look is the new interface's own (Theme.lua "modern": deep navy, rounded cards, one gold accent).
 
 local _, QL = ...
 QL = QL or {}
 
 local function L(s) return QL.L and QL.L(s) or s end
 
-local CARD_W = 760
+local CARD_W = 700
 local OTHERS_MAX = 4
 
 -- the data -----------------------------------------------------------------------------------------
@@ -51,24 +52,27 @@ QL.HomeRegionLine = regionLine
 
 local page
 
-local function card(parent, y, h)
+-- a rounded card: the kicker (small, gold), the title and a line under it
+local function card(parent, y, h, edge)
 	local T, C = QL.Theme, QL.Theme.C
 	local c = CreateFrame("Frame", nil, parent)
 	c:SetPoint("TOPLEFT", 32, y)
 	c:SetSize(CARD_W, h)
-	c.bg = T.Fill(c, C.card)
-	T.Border(c, C.lineSoft)
-	c.edge = c:CreateTexture(nil, "ARTWORK")
-	c.edge:SetTexture(T.WHITE)
-	c.edge:SetPoint("TOPLEFT"); c.edge:SetPoint("BOTTOMLEFT")
-	c.edge:SetWidth(3)
-	T.Gradient(c.edge, "VERTICAL", C.accent2, C.accent)
+	c.face = T.RoundCard(c, C.card, C.line, 10)
+	if edge then
+		-- a short gold bar inside the corners marks the suggestion
+		c.edge = c:CreateTexture(nil, "ARTWORK")
+		c.edge:SetTexture(T.WHITE)
+		c.edge:SetPoint("TOPLEFT", 0, -16); c.edge:SetPoint("BOTTOMLEFT", 0, 16)
+		c.edge:SetWidth(3)
+		T.Color(c.edge, C.accent)
+	end
 	c.kicker = T.Text(c, 10, C.accent, nil, true)
-	c.kicker:SetPoint("TOPLEFT", 20, -14)
-	c.title = T.Text(c, 17, C.text, nil, true)
-	c.title:SetPoint("TOPLEFT", 20, -32)
+	c.kicker:SetPoint("TOPLEFT", 24, -20)
+	c.title = T.Text(c, 20, C.text, nil, true)
+	c.title:SetPoint("TOPLEFT", 24, -40)
 	c.line = T.Text(c, 12, C.muted)
-	c.line:SetPoint("TOPLEFT", 20, -58)
+	c.line:SetPoint("TOPLEFT", 24, -74)
 	return c
 end
 
@@ -79,46 +83,62 @@ function QL.BuildHome(f, left, top)
 	page:SetPoint("BOTTOMRIGHT")
 	page:SetFrameLevel((f:GetFrameLevel() or 1) + 200)
 	T.Fill(page, C.bg)
-	page.title = T.Text(page, 24, C.text, nil, true)
-	page.title:SetPoint("TOPLEFT", 32, -26)
-	page.sub = T.Text(page, 12, C.muted)
-	page.sub:SetPoint("TOPLEFT", page.title, "BOTTOMLEFT", 0, -6)
+	-- a soft light at the top of the page
+	local glow = page:CreateTexture(nil, "BACKGROUND", nil, 1)
+	glow:SetTexture(T.WHITE)
+	glow:SetPoint("TOPLEFT"); glow:SetPoint("TOPRIGHT")
+	glow:SetHeight(190)
+	T.Gradient(glow, "VERTICAL", C.heroTop, C.bg)
+	page.title = T.Text(page, 28, C.text, nil, true)
+	page.title:SetPoint("TOPLEFT", 32, -28)
+	page.sub = T.Text(page, 13, C.muted)
+	page.sub:SetPoint("TOPLEFT", page.title, "BOTTOMLEFT", 0, -8)
+
 	-- the running route
-	page.active = card(page, -88, 118)
-	page.active.bar = T.Bar(page.active, 4)
-	page.active.bar:SetPoint("BOTTOMLEFT", 20, 16)
-	page.active.bar:SetPoint("BOTTOMRIGHT", -150, 16)
-	page.active.percent = T.Text(page.active, 11, C.text, nil, true)
-	page.active.percent:SetPoint("BOTTOMRIGHT", -112, 12)
-	page.active.go = T.Button(page.active, 90, 28)
-	page.active.go:SetPoint("BOTTOMRIGHT", -14, 12)
-	page.active.go:SetScript("OnClick", function(self) if self.action then self.action() end end)
-	page.active.menu = T.Button(page.active, 28, 28)
-	page.active.menu:SetLabel("...")
-	page.active.menu:SetPoint("TOPRIGHT", -14, -14)
-	page.active.menu:SetScript("OnClick", function() if QL.ShowRoutesWindow then QL.ShowRoutesWindow() end end)
+	page.active = card(page, -112, 140)
+	local a = page.active
+	a.bar = T.Bar(a, 4)
+	a.bar:SetPoint("BOTTOMLEFT", 24, 28)
+	a.bar:SetPoint("BOTTOMRIGHT", -180, 28)
+	a.percent = T.Text(a, 11, C.text, nil, true)
+	a.percent:SetPoint("LEFT", a.bar, "RIGHT", 12, 0)
+	a.go = T.ModernButton(a, 96, 34, true)
+	a.go:SetPoint("BOTTOMRIGHT", -24, 20)
+	a.go:SetScript("OnClick", function(self) if self.action then self.action() end end)
+	a.menu = T.ModernButton(a, 32, 30)
+	a.menu:SetLabel("...")
+	a.menu:SetPoint("TOPRIGHT", -24, -20)
+	a.menu:SetScript("OnClick", function() if QL.ShowRoutesWindow then QL.ShowRoutesWindow() end end)
+
 	-- the suggestion
-	page.next = card(page, -226, 104)
-	page.next.go = T.Button(page.next, 90, 28)
-	page.next.go:SetPoint("BOTTOMRIGHT", -14, 12)
-	page.next.go:SetScript("OnClick", function(self) if self.action then self.action() end end)
+	page.next = card(page, -272, 118, true)
+	local n = page.next
+	n.go = T.ModernButton(n, 96, 34, true)
+	n.go:SetPoint("RIGHT", -24, 0)
+	n.go:SetScript("OnClick", function(self) if self.action then self.action() end end)
+	n.pills = {}
+	for i = 1, 3 do
+		local p = T.Pill(n)
+		p:Hide()
+		n.pills[i] = p
+	end
+
 	-- other regions for your level
-	page.othersHead = T.Text(page, 11, C.dim, nil, true)
-	page.othersHead:SetPoint("TOPLEFT", 32, -350)
+	page.othersHead = T.Text(page, 10, C.dim, nil, true)
+	page.othersHead:SetPoint("TOPLEFT", 32, -410)
 	page.others = {}
 	for i = 1, OTHERS_MAX do
 		local r = CreateFrame("Button", nil, page)
-		r:SetPoint("TOPLEFT", 32, -372 - (i - 1) * 40)
-		r:SetSize(CARD_W, 36)
-		r.bg = T.Fill(r, C.card)
-		T.Border(r, C.lineSoft)
+		r:SetPoint("TOPLEFT", 32, -432 - (i - 1) * 46)
+		r:SetSize(CARD_W, 40)
+		r.face = T.RoundCard(r, C.card, C.line, 8)
 		r.name = T.Text(r, 13, C.text, nil, true)
-		r.name:SetPoint("LEFT", 16, 0)
+		r.name:SetPoint("LEFT", 18, 0)
 		r.info = T.Text(r, 11, C.muted)
-		r.info:SetPoint("RIGHT", -16, 0)
+		r.info:SetPoint("RIGHT", -18, 0)
 		r.info:SetJustifyH("RIGHT")
-		r:SetScript("OnEnter", function(self) T.Color(self.bg, C.cardHover) end)
-		r:SetScript("OnLeave", function(self) T.Color(self.bg, C.card) end)
+		r:SetScript("OnEnter", function(self) self.face:SetFill(C.cardHover); self.face:SetLine(C.muted) end)
+		r:SetScript("OnLeave", function(self) self.face:SetFill(C.card); self.face:SetLine(C.line) end)
 		r:SetScript("OnClick", function(self) if self.region and QL.OpenRecommendedZone then QL.OpenRecommendedZone(self.region) end end)
 		page.others[i] = r
 	end
@@ -137,6 +157,7 @@ end
 
 function QL.RenderHome()
 	if not page then return end
+	local C = QL.Theme.C
 	local data = QL.HomeData()
 	page.title:SetText(L("Home"))
 	local who = {}
@@ -169,13 +190,26 @@ function QL.RenderHome()
 		a.go:SetLabel(L("Plan a guide"))
 		a.go.action = function() QL.ShowPage("adventure") end
 	end
-	-- the suggestion
+	-- the suggestion: its facts as small tags
 	local n = page.next
 	local s = data.next
 	n.kicker:SetText(L("SUGGESTED NEXT"))
+	for _, p in ipairs(n.pills) do p:Hide() end
 	if s then
 		n.title:SetText((s.here and (L("You are here") .. ": ") or "") .. (QL.AreaName(s.area) or ("#" .. s.area)))
-		n.line:SetText(regionLine(s))
+		n.line:SetText(L("%d nearby quests"):format(#s.quests))
+		local tags = {}
+		if s.lo then tags[#tags + 1] = { s.lo == s.hi and L("Lv %d"):format(s.lo) or L("Lv %d–%d"):format(s.lo, s.hi), nil } end
+		if (s.xp or 0) > 0 then tags[#tags + 1] = { QL.XPText(s.xp) .. ((s.xpMissing or 0) > 0 and " +?" or ""), C.accent } end
+		local x = 24
+		for i, tag in ipairs(tags) do
+			local p = n.pills[i]
+			p:SetText(tag[1], tag[2])
+			p:ClearAllPoints()
+			p:SetPoint("BOTTOMLEFT", x, 18)
+			p:Show()
+			x = x + p:GetWidth() + 8
+		end
 		n.go:SetLabel(L("Open"))
 		n.go.action = function() if QL.OpenRecommendedZone then QL.OpenRecommendedZone(s) end end
 		n.go:Show()

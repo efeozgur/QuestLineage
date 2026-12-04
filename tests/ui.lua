@@ -5701,3 +5701,37 @@ end)()
 	Check(QL.DB().page ~= "home", "classic: never the Home page")
 	print("shell: ok")
 end)()
+
+-- the new interface's own look: a forced theme, rounded cards, buttons and tags
+;(function()
+	local T = QL.Theme
+	local keep = QL.DB().newUI
+	local theme = QL.DB().theme or "night"
+	Check(T.THEME_BY_ID.modern, "a modern theme exists")
+	QL.DB().newUI = true
+	T.Apply("graphite")
+	Eq(T.themeId, "modern", "the new interface forces its own look")
+	QL.DB().newUI = false
+	T.Apply("graphite")
+	Eq(T.themeId, "graphite", "off: the chosen theme is applied again")
+	QL.DB().newUI = true
+	T.Apply("modern")
+	local holder = CreateFrame("Frame")
+	local card = T.RoundCard(holder, T.C.card, T.C.line, 8)
+	Eq(#card.fill.parts, 9, "a filled round is nine pieces")
+	Eq(#card.line.parts, 8, "its outline eight: no middle")
+	card:SetFill({ 1, 0, 0, 1 }); card:SetLine({ 0, 1, 0, 1 })
+	local primary = T.ModernButton(holder, 90, 28, true)
+	primary:SetLabel("Go")
+	Eq(primary.label.text, "Go", "a modern button takes a label")
+	primary.scripts.OnEnter(primary); primary.scripts.OnLeave(primary)
+	local plain = T.ModernButton(holder, 90, 28)
+	plain:SetActive(true)
+	Eq(plain.active, true, "and is lit like a tab")
+	local pill = T.Pill(holder)
+	pill:SetText("Lv 28-31", nil)
+	Eq(pill.text.text, "Lv 28-31", "a tag shows its text")
+	QL.DB().newUI = keep
+	T.Apply(theme)
+	print("look: ok")
+end)()

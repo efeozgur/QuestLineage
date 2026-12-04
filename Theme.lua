@@ -212,6 +212,53 @@ function T.Fill(frame, c, layer, sub)
 	return t
 end
 
+-- Rounded surfaces (the new interface): Media/round.tga is a white rounded square, 32 px with 8 px corners,
+-- cut into nine pieces so a surface of any size keeps round corners. T.Round paints one in a colour
+-- (ring = true: only its 1 px outline, from Media/round_ring.tga); T.RoundCard a fill with the outline over it.
+--   T.Round(frame, colour, radius, layer, sublevel, inset, ring) -> { SetColor(c), SetShown(on) }
+--   T.RoundCard(frame, fill, line, radius) -> { fill = round, line = ring, SetFill(c), SetLine(c) }
+local ROUND = "Interface\\AddOns\\QuestLineage\\Media\\round"
+local ROUND_RING = "Interface\\AddOns\\QuestLineage\\Media\\round_ring"
+function T.Round(frame, c, r, layer, sub, inset, ring)
+	r = math.max(3, math.min(16, r or 8))
+	inset = inset or 0
+	local parts = {}
+	local function add(l, rt, t, b, place)
+		local x = frame:CreateTexture(nil, layer or "BACKGROUND", nil, sub)
+		x:SetTexture(ring and ROUND_RING or ROUND)
+		x:SetTexCoord(l, rt, t, b)
+		place(x)
+		parts[#parts + 1] = x
+	end
+	add(0, 0.25, 0, 0.25, function(x) x:SetSize(r, r); x:SetPoint("TOPLEFT", inset, -inset) end)
+	add(0.75, 1, 0, 0.25, function(x) x:SetSize(r, r); x:SetPoint("TOPRIGHT", -inset, -inset) end)
+	add(0, 0.25, 0.75, 1, function(x) x:SetSize(r, r); x:SetPoint("BOTTOMLEFT", inset, inset) end)
+	add(0.75, 1, 0.75, 1, function(x) x:SetSize(r, r); x:SetPoint("BOTTOMRIGHT", -inset, inset) end)
+	add(0.25, 0.75, 0, 0.25, function(x) x:SetPoint("TOPLEFT", inset + r, -inset); x:SetPoint("TOPRIGHT", -inset - r, -inset); x:SetHeight(r) end)
+	add(0.25, 0.75, 0.75, 1, function(x) x:SetPoint("BOTTOMLEFT", inset + r, inset); x:SetPoint("BOTTOMRIGHT", -inset - r, inset); x:SetHeight(r) end)
+	add(0, 0.25, 0.25, 0.75, function(x) x:SetPoint("TOPLEFT", inset, -inset - r); x:SetPoint("BOTTOMLEFT", inset, inset + r); x:SetWidth(r) end)
+	add(0.75, 1, 0.25, 0.75, function(x) x:SetPoint("TOPRIGHT", -inset, -inset - r); x:SetPoint("BOTTOMRIGHT", -inset, inset + r); x:SetWidth(r) end)
+	if not ring then
+		add(0.25, 0.75, 0.25, 0.75, function(x) x:SetPoint("TOPLEFT", inset + r, -inset - r); x:SetPoint("BOTTOMRIGHT", -inset - r, inset + r) end)
+	end
+	local o = { parts = parts }
+	function o:SetColor(col) for _, x in ipairs(parts) do color(x, col) end end
+	function o:SetShown(on) for _, x in ipairs(parts) do x:SetShown(on) end end
+	o:SetColor(c)
+	return o
+end
+
+function T.RoundCard(frame, fill, line, r)
+	r = r or 8
+	local card = {}
+	card.fill = T.Round(frame, fill or T.C.card, r, "BACKGROUND", 0, 0)
+	card.line = T.Round(frame, line or T.C.line, r, "BACKGROUND", 1, 0, true)
+	function card:SetFill(c) self.fill:SetColor(c) end
+	function card:SetLine(c) self.line:SetColor(c) end
+	function card:SetShown(on) self.fill:SetShown(on); self.line:SetShown(on) end
+	return card
+end
+
 function T.Line(frame, c, side, size)
 	local t = frame:CreateTexture(nil, "BORDER")
 	t:SetTexture(WHITE)
@@ -524,6 +571,8 @@ function T.RailButton(parent, icon, w, h)
 	local b = CreateFrame("Button", nil, parent)
 	b:SetSize(w or 64, h or 62)
 	b.bg = T.Fill(b, { 0, 0, 0, 0 })
+	-- the new look: the picked page and the hover are a rounded patch inside the button
+	if T.themeId == "modern" then b.round = T.Round(b, { 0, 0, 0, 0 }, 8, "BACKGROUND", 1, 4) end
 	b.bar = b:CreateTexture(nil, "ARTWORK")
 	b.bar:SetTexture(WHITE)
 	b.bar:SetPoint("TOPLEFT", 0, -8); b.bar:SetPoint("BOTTOMLEFT", 0, 8)
@@ -540,7 +589,8 @@ function T.RailButton(parent, icon, w, h)
 	function b:SetLabel(text) self.label:SetText(text) end
 	local function paint(self, hover)
 		local on = self.active
-		color(self.bg, on and C.rowActive or (hover and C.rowHover or { 0, 0, 0, 0 }))
+		local fillc = on and C.rowActive or (hover and C.rowHover or { 0, 0, 0, 0 })
+		if self.round then self.round:SetColor(fillc) else color(self.bg, fillc) end
 		local ic = on and C.accent or (hover and C.text or C.muted)
 		self.icon:SetVertexColor(ic[1], ic[2], ic[3], 1)
 		local tc = on and C.text or (hover and C.text or C.muted)
@@ -975,6 +1025,63 @@ function T.Button(parent, w, h)
 	return b
 end
 
+-- The new interface's buttons: rounded; a gold fill for the main action (primary), a thin line for the rest.
+-- The same calls as T.Button (SetLabel, SetActive, scripts).
+local PRIMARY_TEXT = { 0.10, 0.078, 0.02, 1 }
+function T.ModernButton(parent, w, h, primary)
+	local C = T.C
+	local b = CreateFrame("Button", nil, parent)
+	b:SetSize(w or 90, h or 28)
+	b.primary = primary and true or false
+	b.face = T.RoundCard(b, b.primary and C.accent or { 0, 0, 0, 0 }, b.primary and C.accent or C.line, 8)
+	b.label = T.Text(b, 12, b.primary and PRIMARY_TEXT or C.muted, nil, true)
+	b.label:SetPoint("CENTER")
+	b.label:SetJustifyH("CENTER")
+	local function paint(self)
+		if self.primary then
+			local fill = self.hover and C.accent2 or C.accent
+			self.face:SetFill(fill); self.face:SetLine(fill)
+			self.label:SetTextColor(PRIMARY_TEXT[1], PRIMARY_TEXT[2], PRIMARY_TEXT[3], 1)
+		else
+			if self.active then
+				self.face:SetFill({ C.accent[1], C.accent[2], C.accent[3], 0.12 }); self.face:SetLine(C.accent)
+				self.label:SetTextColor(unpack(C.accent))
+			elseif self.hover then
+				self.face:SetFill(C.cardHover); self.face:SetLine(C.muted)
+				self.label:SetTextColor(unpack(C.text))
+			else
+				self.face:SetFill({ 0, 0, 0, 0 }); self.face:SetLine(C.line)
+				self.label:SetTextColor(unpack(C.muted))
+			end
+		end
+	end
+	function b:SetLabel(text) self.label:SetText(text) end
+	function b:SetActive(on) self.active = on and true or false; paint(self) end
+	b:SetScript("OnEnter", function(self) self.hover = true; paint(self) end)
+	b:SetScript("OnLeave", function(self) self.hover = nil; paint(self) end)
+	paint(b)
+	return b
+end
+
+-- A small rounded tag ("Lv 28-31", "+1.7 levels"): sized to its text. -> frame with :SetText(text, colour)
+function T.Pill(parent)
+	local C = T.C
+	local p = CreateFrame("Frame", nil, parent)
+	p:SetHeight(20)
+	p.face = T.RoundCard(p, { 0.17, 0.21, 0.36, 1 }, { 0.17, 0.21, 0.36, 1 }, 10)
+	p.text = T.Text(p, 10, C.muted)
+	p.text:SetPoint("CENTER")
+	p.text:SetJustifyH("CENTER")
+	function p:SetText(text, col)
+		self.text:SetText(text)
+		local c = col or T.C.muted
+		self.text:SetTextColor(c[1], c[2], c[3], 1)
+		local w = self.text.GetStringWidth and self.text:GetStringWidth()
+		self:SetWidth((type(w) == "number" and w > 0 and w or (#text * 6)) + 18)
+	end
+	return p
+end
+
 function T.CloseButton(parent)
 	local C = T.C
 	local b = CreateFrame("Button", nil, parent)
@@ -1395,6 +1502,14 @@ T.THEMES = {
 	-- worked out when applied: your faction's palette, and the night palette in your class colour
 	{ id = "faction", label = "My faction", group = "Faction" },
 	{ id = "class", label = "Class colour", group = "Faction" },
+	-- the new interface's own look (setting newUI forces it): deep navy, soft cards, one gold accent
+	{ id = "modern", label = "Modern", group = "Dark", colors = extend({
+		bg = rgb(0.059, 0.078, 0.149, 0.98), header = rgb(0.043, 0.063, 0.125, 1), sidebar = rgb(0.051, 0.071, 0.137, 1),
+		canvas = rgb(0.043, 0.063, 0.125, 1), card = rgb(0.086, 0.114, 0.212, 1), cardHover = rgb(0.114, 0.149, 0.267, 1),
+		cardFocus = rgb(0.12, 0.16, 0.28, 1), line = rgb(0.149, 0.188, 0.314, 1), lineSoft = rgb(0.149, 0.188, 0.314, 0.7),
+		rowActive = rgb(0.89, 0.69, 0.294, 0.12), accent = rgb(0.89, 0.69, 0.294, 1), accent2 = rgb(0.96, 0.80, 0.45, 1),
+		heroTop = rgb(0.094, 0.125, 0.259, 1), panel = rgb(0.043, 0.063, 0.125, 1),
+		text = rgb(0.91, 0.918, 0.949, 1), muted = rgb(0.604, 0.639, 0.749, 1), dim = rgb(0.392, 0.427, 0.549, 1) }) },
 }
 T.THEME_BY_ID = {}
 for _, th in ipairs(T.THEMES) do T.THEME_BY_ID[th.id] = th end
@@ -1431,6 +1546,7 @@ function T.ThemeColors(id)
 end
 
 function T.Apply(id)
+	if QL.DB and QL.DB().newUI == true then id = "modern" end
 	local colors, th = T.ThemeColors(id)
 	write(T.C, colors)
 	write(T.HUD, colors)
@@ -1565,6 +1681,10 @@ end)
 QL.On("SETTING_CHANGED", function(key, value)
 	if key == "theme" and T.applied and T.themeId ~= value then
 		pcall(T.Switch, value or "night")
+	end
+	-- the new interface brings its own look and gives the chosen theme back when it goes
+	if key == "newUI" and T.applied then
+		pcall(T.Switch, QL.DB().newUI == true and "modern" or (QL.DB().theme or "night"))
 	end
 end)
 -- the game's frame textures on or off (after the repaint, so the walk never sees half a skin)
