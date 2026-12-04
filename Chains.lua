@@ -585,6 +585,7 @@ function QL.RenderChainsPage()
 	-- the tree view
 	page.treeView:SetShown(treeHead ~= nil)
 	page.listSide:SetShown(treeHead == nil)
+	page.inspector.frame:SetShown(treeHead ~= nil or detailId ~= nil)
 	page.detail:SetShown(treeHead == nil and detailId == nil)
 	if treeHead then
 		page.right:Show()
@@ -662,7 +663,6 @@ function QL.RenderChainsPage()
 		r.go.questId = p.focus
 		r.go:SetShown(goes and true or false)
 		r.go:SetLabel(L("Show"))
-		r.go:SetAlpha((QL.RouteActive and QL.RouteActive()) and 0.4 or 1)
 		r:Show()
 	end
 	for i = #data.rows + 1, #page.cards do page.cards[i]:Hide(); page.cards[i].head = nil end
@@ -735,10 +735,10 @@ function QL.RenderChainsPage()
 		d.show.questId = p.focus
 		local goes = p.state ~= "done" and QL.HasPlace and QL.HasPlace(QL.NodeStatus(p.focus, ctx))
 		d.show:SetLabel(L("Show the next quest"))
-		d.show:SetAlpha(goes and not (QL.RouteActive and QL.RouteActive()) and 1 or 0.4)
+		d.show:SetAlpha(goes and 1 or 0.4)
 		d.tree:SetLabel(L("Tree view"))
 		d.route:SetLabel(L("Add to a route"))
-		d.note:SetText((QL.RouteActive and QL.RouteActive()) and L("A route is running: the arrow follows it.") or "")
+		d.note:SetText((QL.RouteActive and QL.RouteActive()) and L("A route is running: Show points the arrow at this quest instead.") or "")
 	else
 		d.name:SetText("")
 		d.progress:SetText("")

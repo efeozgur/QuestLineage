@@ -5756,6 +5756,16 @@ end)()
 		QL.DB().chainsScope = "zone"
 		QL.DB().chainsTab = "all"
 		QL.RenderWindow()
+		do
+			-- no quest asked for: the step list shows alone, the quest details are not drawn over it
+			local realFocus = QL.WindowFocus
+			QL.WindowFocus = function() return nil end
+			cv.back = nil
+			QL.RenderChainsPage()
+			if cv.right:IsShown() and cv.right.back then cv.right.back.scripts.OnClick(cv.right.back) end
+			Check(not cv.inspector.frame:IsShown(), "the quest details are not drawn over the step list")
+			QL.WindowFocus = realFocus
+		end
 		local card = cv.cards[1]
 		if card and card:IsShown() then
 			Check(card.next.text ~= "", "a card says what is next: " .. tostring(card.next.text))
