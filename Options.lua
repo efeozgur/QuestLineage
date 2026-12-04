@@ -20,15 +20,13 @@ local _, QL = ...
 local function L(s) return QL.L(s) end
 
 local NAV_W, CONTENT_W = 176, 670 -- CONTENT_W follows the window's width (resizeContent)
-local modern = false -- the new interface (setting newUI, read when the window is built): rounded cards, switches on the right
-local function Btn(parent, w, h) return (modern and QL.Theme.ModernButton or QL.Theme.Button)(parent, w, h) end
+local function Btn(parent, w, h) return QL.Theme.ModernButton(parent, w, h) end
 local SLIDER_W = 320
 local MEDIA = "Interface/AddOns/QuestLineage/Media/"
 
 local panel, root, category
 local checks = {}
 local arrowUI, plateUI, fontUI, unitUI, barUI, themeUI = {}, {}, {}, {}, {}, {}
-local buildThemeBlock -- forward: the General page's theme group
 local buildSearch
 local gearUI = {} -- the Gear page's buttons (built by buildGearExtras, labelled by refresh)
 local dungeonUI = {} -- the Dungeons page's note and button
@@ -387,8 +385,6 @@ local ROWS = {
 			{ value = "cards", label = "Cards: bars, where to go next, the level on the right" },
 			{ value = "simple", label = "Simple: titles and objective lines, as the game's tracker" },
 		} },
-	{ key = "panelBorders", page = "appearance", group = "Window size",
-		label = "Borders on the quest windows", note = "The edge round the current quest window, its tabs and the quest tools: the game's frame in the Blizzard theme, a thin line in the others. Off: the ground alone." },
 	{ key = "quickBarGameIcons", page = "where", group = "Size and look", parent = "quickBar",
 		label = "The game's own icons", note = "Hammer and anvil for repair, the Hearthstone for the inn, your faction's mount for flights, your class's emblem... Off: QuestLineage's plain icons." },
 	{ key = "patrolPaths", questieOff = true, page = "maps", group = "Quests",
@@ -436,8 +432,6 @@ local ROWS = {
 		label = "Offer only the quests Questie shows", note = "While Questie is loaded and ready, a quest it does not draw a ! for (a holiday out of season, a hidden or unavailable quest) is left out of plans, zone lists and suggestions. Quests already in your log are never left out. Off: QuestLineage's own rules decide." },
 	{ key = "bagMarksLater", page = "npc", group = "Quest items", parent = "bagMarks",
 		label = "Mark items a coming quest needs", note = "A soft blue mark on bag items that a quest you have not taken yet asks for (a chain's next quest), so they are not sold by mistake. Items many quests ask for (cloth, meat) get none." },
-	{ key = "newUI", page = "general", group = "Interface",
-		label = "New interface (steps window)", note = "A small window shows your route one step at a time: who to see and where, what to do there, what comes next and how far the route is. With no route it shows your current quest and the way to start a guide. It takes the place of the quest window; off gives the classic window back. The main window gets a flat rail and a Home page after /reload." },
 	{ key = "itemSaleWarning", page = "npc", group = "Quest items",
 		label = "Warn when I sell a quest item", note = "A card says so when you sell an item one of your quests asks for, or a quest you will take soon (a chain's next quest). Selling cannot be stopped, but the item is still in the vendor's Buyback tab then." },
 	{ key = "questieIcons", page = "maps", group = "Quests", questieOnly = true,
@@ -521,10 +515,6 @@ local UNITS = {
 	{ mode = "m", label = "Metres (m)" },
 	{ mode = "km", label = "Kilometres (km)" },
 }
-local ARROW_STYLES = {
-	{ mode = "theme", label = "Theme: on a round plate, like the windows" },
-	{ mode = "classic", label = "Classic: the bare arrow" },
-}
 local ARROW_COLORS = {
 	{ mode = "direction", label = "By direction (ahead, to the side, behind)" },
 	{ mode = "accent", label = "The theme's colour" },
@@ -604,22 +594,10 @@ local function endCard(y)
 	if not card then return end
 	local T, C = QL.Theme, QL.Theme.C
 	local bottom = y + 2
-	if card.rounded then
-		-- the new look: a rounded card (a frame under the page's own parts); its bottom follows the flow
-		local f, page = card.frame, root
-		f:SetPoint("BOTTOMRIGHT", page, "TOPRIGHT", -8, bottom)
-		track(bottom, function(ny) f:SetPoint("BOTTOMRIGHT", page, "TOPRIGHT", -8, ny) end)
-		card = nil
-		return
-	end
-	local bg, page = card.bg, root
-	bg:SetPoint("BOTTOMRIGHT", page, "TOPRIGHT", -8, bottom)
-	track(bottom, function(ny) bg:SetPoint("BOTTOMRIGHT", page, "TOPRIGHT", -8, ny) end)
-	for _, e in ipairs(card.edges) do T.Color(e, C.lineSoft) end
-	card.edges[1]:SetPoint("TOPLEFT", card.bg, "TOPLEFT"); card.edges[1]:SetPoint("TOPRIGHT", card.bg, "TOPRIGHT"); card.edges[1]:SetHeight(1)
-	card.edges[2]:SetPoint("BOTTOMLEFT", card.bg, "BOTTOMLEFT"); card.edges[2]:SetPoint("BOTTOMRIGHT", card.bg, "BOTTOMRIGHT"); card.edges[2]:SetHeight(1)
-	card.edges[3]:SetPoint("TOPLEFT", card.bg, "TOPLEFT"); card.edges[3]:SetPoint("BOTTOMLEFT", card.bg, "BOTTOMLEFT"); card.edges[3]:SetWidth(1)
-	card.edges[4]:SetPoint("TOPRIGHT", card.bg, "TOPRIGHT"); card.edges[4]:SetPoint("BOTTOMRIGHT", card.bg, "BOTTOMRIGHT"); card.edges[4]:SetWidth(1)
+	-- a rounded card (a frame under the page's own parts); its bottom follows the flow
+	local f, page = card.frame, root
+	f:SetPoint("BOTTOMRIGHT", page, "TOPRIGHT", -8, bottom)
+	track(bottom, function(ny) f:SetPoint("BOTTOMRIGHT", page, "TOPRIGHT", -8, ny) end)
 	card = nil
 end
 
@@ -628,40 +606,18 @@ local function groupHeading(y, english)
 	local T, C = QL.Theme, QL.Theme.C
 	endCard(y)
 	local top = y - 6
-	if modern then
-		-- a rounded card behind the group: a frame one level under the page, so the page's texts stay over it
-		local f = CreateFrame("Frame", nil, root)
-		f:SetFrameLevel(math.max(0, (root:GetFrameLevel() or 1) - 1))
-		f.face = T.RoundCard(f, C.card, C.line, 12)
-		place(f, 8, top)
-		card = { rounded = true, frame = f }
-		y = y - 18
-		buildingGroup = english
-		local fs = text(y, english, 13, C.text, 22, true)
-		fs:SetPoint("RIGHT", root, "LEFT", 420, 0)
-		if entryOf[fs] then entryOf[fs].kind = "group" end
-		return y - 28
-	end
-	card = { bg = root:CreateTexture(nil, "BACKGROUND"), edges = {} }
-	card.bg:SetTexture(T.WHITE)
-	card.bg:SetVertexColor(QL.Theme.Wash(0.03))
-	place(card.bg, 8, top)
-	for i = 1, 4 do
-		card.edges[i] = root:CreateTexture(nil, "BORDER")
-		card.edges[i]:SetTexture(T.WHITE)
-	end
+	-- a rounded card behind the group: a frame one level under the page, so the page's texts stay over it
+	local f = CreateFrame("Frame", nil, root)
+	f:SetFrameLevel(math.max(0, (root:GetFrameLevel() or 1) - 1))
+	f.face = T.RoundCard(f, C.card, C.line, 12)
+	place(f, 8, top)
+	card = { rounded = true, frame = f }
 	y = y - 18
 	buildingGroup = english
-	local fs = text(y, english, 10, C.accent, 20, true)
-	fs:SetPoint("RIGHT", root, "LEFT", 300, 0)
+	local fs = text(y, english, 13, C.text, 22, true)
+	fs:SetPoint("RIGHT", root, "LEFT", 420, 0)
 	if entryOf[fs] then entryOf[fs].kind = "group" end
-	local line = root:CreateTexture(nil, "BORDER")
-	line:SetTexture(T.WHITE)
-	line:SetHeight(1)
-	place(line, 20, y - 16)
-	line:SetPoint("RIGHT", root, "RIGHT", -20, 0)
-	T.Color(line, C.lineSoft)
-	return y - 26
+	return y - 28
 end
 
 -- the old helpers the Arrow and Nameplates pages use
@@ -673,74 +629,11 @@ end
 
 -- A switch (kind nil) or a radio ("radio"): a CheckButton the whole row wide, with its own look.
 -- SetChecked / SetEnabled repaint it; the label is c.Text (setLabel finds it).
--- The Blizzard theme (QL.Theme.Skinned): the game's own check box (UI-CheckBox-Up / -Check, its
--- highlight) and radio button (UI-RadioButton: a strip of four, unchecked | checked | highlight),
--- made on first need; the flat switch and ring are hidden meanwhile, the label moved in.
-local BZ_BUTTONS = "Interface\\Buttons\\"
-local function paintBlizzardCheck(c, on, alpha)
-	if not c.bzBox then
-		c.bzBox = c:CreateTexture(nil, "ARTWORK")
-		c.bzBox:SetPoint("LEFT", 0, 0)
-		c.bzMark = c:CreateTexture(nil, "OVERLAY")
-		c.bzMark:SetAllPoints(c.bzBox)
-		c.bzHi = c:CreateTexture(nil, "HIGHLIGHT")
-		c.bzHi:SetAllPoints(c.bzBox)
-		if c.bzHi.SetBlendMode then c.bzHi:SetBlendMode("ADD") end
-		if c.qlKind == "radio" then
-			c.bzBox:SetSize(16, 16)
-			c.bzBox:ClearAllPoints(); c.bzBox:SetPoint("LEFT", 4, 0)
-			c.bzBox:SetTexture(BZ_BUTTONS .. "UI-RadioButton")
-			c.bzBox:SetTexCoord(0, 0.25, 0, 1)
-			c.bzMark:SetTexture(BZ_BUTTONS .. "UI-RadioButton")
-			c.bzMark:SetTexCoord(0.25, 0.5, 0, 1)
-			c.bzHi:SetTexture(BZ_BUTTONS .. "UI-RadioButton")
-			c.bzHi:SetTexCoord(0.5, 0.75, 0, 1)
-		else
-			c.bzBox:SetSize(26, 26)
-			c.bzBox:SetTexture(BZ_BUTTONS .. "UI-CheckBox-Up")
-			c.bzMark:SetTexture(BZ_BUTTONS .. "UI-CheckBox-Check")
-			c.bzHi:SetTexture(BZ_BUTTONS .. "UI-CheckBox-Highlight")
-		end
-	end
-	c.bzBox:Show(); c.bzHi:Show()
-	c.bzBox:SetAlpha(alpha)
-	c.bzMark:SetShown(on)
-	c.bzMark:SetAlpha(alpha)
-	if c.qlKind == "radio" then
-		c.ring:Hide(); c.dot:Hide()
-	else
-		for _, tex in ipairs(c.track) do tex:Hide() end
-		c.knob:Hide()
-		-- the label closer, past the box
-		c.Text:ClearAllPoints()
-		c.Text:SetPoint("LEFT", 30, 0)
-		c.Text:SetPoint("RIGHT", c, "RIGHT", -4, 0)
-	end
-end
-
 local function paintCheck(c)
 	local C = QL.Theme.C
 	local on = c:GetChecked() and true or false
 	local alpha = c.qlDisabled and 0.4 or 1
 	local a = C.accent
-	if QL.Theme.Skinned and QL.Theme.Skinned() then
-		c.qlSkin = true
-		return paintBlizzardCheck(c, on, alpha)
-	end
-	-- the flat look (again: a theme switch away from Blizzard)
-	if c.qlSkin then
-		c.qlSkin = nil
-		c.bzBox:Hide(); c.bzMark:Hide(); c.bzHi:Hide()
-		if c.qlKind == "radio" then
-			c.ring:Show()
-		else
-			for _, tex in ipairs(c.track) do tex:Show() end
-			c.knob:Show()
-			c.Text:ClearAllPoints()
-			c.Text:SetPoint("LEFT", 42, 0)
-			c.Text:SetPoint("RIGHT", c, "RIGHT", -4, 0)
-		end
-	end
 	if c.qlKind == "radio" then
 		local r = on and a or C.muted
 		c.ring:SetVertexColor(r[1], r[2], r[3], alpha)
@@ -750,8 +643,7 @@ local function paintCheck(c)
 		local t = on and a or { QL.Theme.Wash(0.16) }
 		for _, tex in ipairs(c.track) do tex:SetVertexColor(t[1], t[2], t[3], (t[4] or 1) * alpha) end
 		c.knob:ClearAllPoints()
-		if modern then c.knob:SetPoint("RIGHT", c, "RIGHT", on and -9 or -31, 0)
-		else c.knob:SetPoint("LEFT", c, "LEFT", on and 17 or 3, 0) end
+		c.knob:SetPoint("RIGHT", c, "RIGHT", on and -9 or -31, 0)
 		local k = on and 1 or 0.72
 		c.knob:SetVertexColor(k, k, k, alpha)
 	end
@@ -791,26 +683,19 @@ local function check(name, x, y, onClick, kind)
 		capL:SetTexture(MEDIA .. "disc")
 		capR:SetTexture(MEDIA .. "disc")
 		mid:SetTexture(T.WHITE)
-		if modern then
-			-- the new look: a pill switch at the row's right end, the label on the left
-			capL:SetSize(22, 22); capR:SetSize(22, 22); mid:SetSize(22, 22)
-			capR:SetPoint("RIGHT", c, "RIGHT", -6, 0)
-			capL:SetPoint("RIGHT", c, "RIGHT", -28, 0)
-			mid:SetPoint("RIGHT", c, "RIGHT", -17, 0)
-		else
-			capL:SetSize(16, 16); capR:SetSize(16, 16); mid:SetSize(14, 16)
-			capL:SetPoint("LEFT", 0, 0)
-			capR:SetPoint("LEFT", 16, 0)
-			mid:SetPoint("LEFT", 8, 0)
-		end
+		-- a pill switch at the row's right end, the label on the left
+		capL:SetSize(22, 22); capR:SetSize(22, 22); mid:SetSize(22, 22)
+		capR:SetPoint("RIGHT", c, "RIGHT", -6, 0)
+		capL:SetPoint("RIGHT", c, "RIGHT", -28, 0)
+		mid:SetPoint("RIGHT", c, "RIGHT", -17, 0)
 		c.track = { capL, capR, mid }
 		c.knob = c:CreateTexture(nil, "OVERLAY")
 		c.knob:SetTexture(MEDIA .. "disc")
-		c.knob:SetSize(modern and 16 or 12, modern and 16 or 12)
-		c.Text = T.Text(c, modern and 13 or 12, C.text)
-		c.Text:SetPoint("LEFT", modern and 2 or 42, 0)
+		c.knob:SetSize(16, 16)
+		c.Text = T.Text(c, 13, C.text)
+		c.Text:SetPoint("LEFT", 2, 0)
 	end
-	c.Text:SetPoint("RIGHT", c, "RIGHT", (modern and kind ~= "radio") and -64 or -4, 0)
+	c.Text:SetPoint("RIGHT", c, "RIGHT", kind ~= "radio" and -64 or -4, 0)
 	local setChecked, setEnabled = c.SetChecked, c.SetEnabled
 	c.SetChecked = function(self, v) setChecked(self, v); paintCheck(self) end
 	c.SetEnabled = function(self, v)
@@ -931,41 +816,11 @@ local function offsetText(v)
 end
 local function pixels(v) return ("%+d"):format(v) end
 
--- The Blizzard theme: the game's options slider (its UI-SliderBar backdrop and thumb, as
--- OptionsSliderTemplate draws them); the flat track, fill and round thumb otherwise.
-local SLIDER_BACKDROP = {
-	bgFile = "Interface\\Buttons\\UI-SliderBar-Background",
-	edgeFile = "Interface\\Buttons\\UI-SliderBar-Border",
-	tile = true, tileSize = 8, edgeSize = 8,
-	insets = { left = 3, right = 3, top = 6, bottom = 6 },
-}
-local function paintSlider(s)
-	local T = QL.Theme
-	local on = T.Skinned and T.Skinned() and T.BackdropReady and T.BackdropReady(s) or false
-	if not on and not s.qlSkin then return end
-	if s.SetBackdrop then pcall(s.SetBackdrop, s, on and SLIDER_BACKDROP or nil) end
-	if s.track then s.track:SetShown(not on) end
-	if s.fill then s.fill:SetShown(not on) end
-	local thumb = s.GetThumbTexture and s:GetThumbTexture()
-	if on then
-		s:SetThumbTexture("Interface\\Buttons\\UI-SliderBar-Button-Horizontal")
-		thumb = s.GetThumbTexture and s:GetThumbTexture()
-		if type(thumb) == "table" then thumb:SetSize(32, 32); thumb:SetVertexColor(1, 1, 1, 1) end
-	else
-		s:SetThumbTexture("Interface\\AddOns\\QuestLineage\\Media\\disc")
-		thumb = s.GetThumbTexture and s:GetThumbTexture()
-		if type(thumb) == "table" then thumb:SetSize(14, 14); thumb:SetVertexColor(0.95, 0.97, 1, 1) end
-	end
-	s:SetHeight(on and 17 or 16)
-	s.qlSkin = on or nil
-end
-
 local function setSlider(s, value)
 	s.updating = true
 	s:SetValue(value)
 	s.updating = nil
 	if s.paintFill then s.paintFill(tonumber(value) or 0) end
-	paintSlider(s)
 end
 
 -- Refresh ------------------------------------------------------------------------------------------
@@ -992,29 +847,6 @@ local function showPage(id)
 		if b.icon then
 			local ic = on and C.accent or C.muted
 			b.icon:SetVertexColor(ic[1], ic[2], ic[3], on and 1 or 0.9)
-		end
-		-- the Blizzard theme: the game's quest-log highlight behind the chosen page (and, fainter,
-		-- under the mouse) in place of the flat ground and accent bar
-		local skinned = QL.Theme.Skinned and QL.Theme.Skinned() or false
-		if skinned and not b.bzSel then
-			b.bzSel = b:CreateTexture(nil, "BACKGROUND", nil, 2)
-			b.bzSel:SetTexture("Interface\\QuestFrame\\UI-QuestLogTitleHighlight")
-			b.bzSel:SetAllPoints()
-			if b.bzSel.SetBlendMode then b.bzSel:SetBlendMode("ADD") end
-			b.bzHover = b:CreateTexture(nil, "HIGHLIGHT")
-			b.bzHover:SetTexture("Interface\\QuestFrame\\UI-QuestLogTitleHighlight")
-			b.bzHover:SetAllPoints()
-			if b.bzHover.SetBlendMode then b.bzHover:SetBlendMode("ADD") end
-		end
-		if b.bzSel then
-			b.bzSel:SetShown(skinned and on)
-			b.bzSel:SetVertexColor(1, 0.82, 0, 0.55)
-			b.bzHover:SetShown(skinned)
-			b.bzHover:SetVertexColor(1, 0.82, 0, 0.25)
-		end
-		if skinned then
-			b.bar:Hide()
-			QL.Theme.Color(b.bg, { 0, 0, 0, 0 })
 		end
 	end
 	local page = pages[id]
@@ -1100,18 +932,6 @@ local function refresh()
 	end
 	if lineUI.box and lineUI.box.caption then lineUI.box.caption:SetText(L("Preview")) end
 
-	-- theme
-	if themeUI.radios then
-		for i, th in ipairs(QL.Theme.THEMES) do
-			setLabel(themeUI.radios[i], L(th.label))
-			-- the new interface has its own look: a theme chosen here waits until it is switched off
-			local own = db.newUI == true
-			themeUI.radios[i]:SetChecked(own and th.id == "modern" or (not own and (db.theme or "night") == th.id))
-			themeUI.radios[i]:SetAlpha(own and th.id ~= "modern" and 0.4 or 1)
-		end
-		themeUI.note:SetText(db.newUI == true and L("The new interface has its own look. The theme you chose comes back when you switch it off (Settings > General > Interface).") or L("The colours of every QuestLineage window; they change as you click. Blizzard also dresses the windows, tooltips, buttons, boxes and sliders in the game's own frames."))
-	end
-
 	-- the "Where?" bar's icons
 	if barUI.icons then
 		local active = QL.QuickBarActive()
@@ -1145,12 +965,6 @@ local function refresh()
 	-- arrow
 	local a = arrowUI
 	if a.colorLabel then
-		for i, m in ipairs(ARROW_STYLES) do
-			if a.styles[i] then
-				setLabel(a.styles[i], L(m.label))
-				a.styles[i]:SetChecked((db.arrowStyle or "theme") == m.mode)
-			end
-		end
 		for i, m in ipairs(ARROW_COLORS) do
 			setLabel(a.modes[i], L(m.label))
 			a.modes[i]:SetChecked((db.arrowColorMode or "direction") == m.mode)
@@ -1290,8 +1104,8 @@ local function buildRows(pageId, y)
 				if entryOf[s.note] then entryOf[s.note].owner = owner end
 				y = y - 84
 			else
-			-- the new look: a hairline between the rows of a group
-			if modern and not row.build and prevToggle and prevToggle.group == row.group then
+			-- a hairline between the rows of a group
+			if not row.build and prevToggle and prevToggle.group == row.group then
 				local sep = root:CreateTexture(nil, "BORDER")
 				sep:SetTexture(QL.Theme.WHITE)
 				sep:SetHeight(1)
@@ -1308,14 +1122,14 @@ local function buildRows(pageId, y)
 				end
 				refresh()
 			end)
-			c.note = text(y - 24, row.note, 11, QL.Theme.C.muted, x + (modern and 2 or 42))
+			c.note = text(y - 24, row.note, 11, QL.Theme.C.muted, x + 2)
 			-- a setting that depends on another: a thin line on its left, from its switch to its note
 			if row.parent or row.parentOff then
 				local guide = root:CreateTexture(nil, "BORDER")
 				guide:SetTexture(QL.Theme.WHITE)
 				guide:SetWidth(2)
 				guide:SetPoint("TOPLEFT", c, "TOPLEFT", -12, -2)
-				guide:SetPoint("BOTTOMLEFT", c.note, "BOTTOMLEFT", modern and -14 or -54, 0)
+				guide:SetPoint("BOTTOMLEFT", c.note, "BOTTOMLEFT", -14, 0)
 				QL.Theme.Color(guide, QL.Theme.C.lineSoft)
 			end
 			checks[i] = c
@@ -1326,35 +1140,6 @@ local function buildRows(pageId, y)
 		end
 	end
 	return y
-end
-
--- The theme: one radio per theme with a three-colour chip beside it; a click repaints every
--- QuestLineage window at once (QL.Theme.Switch, from the SETTING_CHANGED handler in Theme.lua).
-buildThemeBlock = function(y)
-	local T, C = QL.Theme, QL.Theme.C
-	y = groupHeading(y - 8, "Theme")
-	themeUI.note = text(y, "The colours of every QuestLineage window; they change as you click. Blizzard also dresses the windows, tooltips, buttons, boxes and sliders in the game's own frames.", 11, C.muted, 20)
-	y = y - 24
-	local list = {}
-	for i, th in ipairs(T.THEMES) do list[i] = { mode = th.id, label = th.label } end
-	themeUI.radios, y = radios("QuestLineageTheme", list, "theme", y)
-	-- a chip of three colours beside each radio
-	for i, th in ipairs(T.THEMES) do
-		local colors = T.ThemeColors(th.id)
-		local r = themeUI.radios[i]
-		local x = 210
-		for _, k in ipairs({ "card", "accent", "accent2" }) do
-			local chip = r:CreateTexture(nil, "ARTWORK")
-			chip:SetTexture(T.WHITE)
-			T.keepColor[chip] = true
-			chip:SetSize(14, 14)
-			chip:SetPoint("LEFT", r, "LEFT", x, 0)
-			local v = colors[k]
-			chip:SetVertexColor(v[1], v[2], v[3], 1)
-			x = x + 18
-		end
-	end
-	return y - 44
 end
 
 -- The length unit: yards, metres or kilometres (General page, last group).
@@ -1382,17 +1167,9 @@ local function buildArrowPage(y)
 	y = groupHeading(y, "Look")
 	text(y, "The arrow turns here as a preview while the settings are open. Drag it to move it.", 11, QL.Theme.C.muted, 20)
 	y = y - 30
-	if modern then
-		-- the new interface: the round plate and a card, always (no style to choose)
-		a.styleLabel = text(y, "The arrow sits on a round plate with a card under it: the quest, the distance, the time and what to do there.", 11, QL.Theme.C.muted, 20)
-		a.styles = {}
-		y = y - 40
-	else
-		a.styleLabel = text(y, "Style", 12, QL.Theme.C.text, 20)
-		y = y - 20
-		a.styles, y = radios("QuestLineageArrowStyle", ARROW_STYLES, "arrowStyle", y)
-		y = y - 8
-	end
+	a.styleLabel = text(y, "The arrow sits on a round plate with a card under it: the quest, the distance, the time and what to do there.", 11, QL.Theme.C.muted, 20)
+	a.styles = {}
+	y = y - 40
 	a.colorLabel = text(y, "Colour", 12, QL.Theme.C.text, 20)
 	y = y - 20
 	a.modes, y = radios("QuestLineageArrowMode", ARROW_COLORS, "arrowColorMode", y)
@@ -1553,8 +1330,7 @@ buildLinePreview = function(y, x, i)
 end
 QL.DrawRouteLinePreview = function() if lineUI.box then pcall(drawLinePreview, lineUI.box) end end
 
--- Appearance: a small QuestLineage card drawn with the theme, the font and the window size you pick
--- (it changes as you click: the theme repaints every QuestLineage frame, this one too).
+-- Appearance: a small QuestLineage card drawn with the font and the window size you pick.
 local function buildThemePreview(y)
 	local T, C = QL.Theme, QL.Theme.C
 	local box = CreateFrame("Frame", "QuestLineageThemePreview", root)
@@ -1843,21 +1619,17 @@ local PAGE_ICONS = {
 local function navButton(i, def, y)
 	local T, C = QL.Theme, QL.Theme.C
 	local b = CreateFrame("Button", "QuestLineageOptionsPage" .. i, panel)
-	b:SetSize(NAV_W - 16, modern and 28 or 26)
+	b:SetSize(NAV_W - 16, 28)
 	b:SetPoint("TOPLEFT", 8, y)
-	if modern then
-		-- a rounded highlight: b.bg answers T.Color like the flat ground does
-		local card = T.RoundCard(b, { 0, 0, 0, 0 }, { 0, 0, 0, 0 }, 8)
-		b.bg = { SetVertexColor = function(_, r, g, bl, a) card:SetFill({ r, g, bl, a or 1 }) end }
-	else
-		b.bg = T.Fill(b, { 0, 0, 0, 0 })
-	end
+	-- a rounded highlight: b.bg answers T.Color like a flat ground does
+	local card = T.RoundCard(b, { 0, 0, 0, 0 }, { 0, 0, 0, 0 }, 8)
+	b.bg = { SetVertexColor = function(_, r, g, bl, a) card:SetFill({ r, g, bl, a or 1 }) end }
 	b.bar = b:CreateTexture(nil, "OVERLAY")
 	b.bar:SetTexture(T.WHITE)
 	b.bar:SetPoint("TOPLEFT"); b.bar:SetPoint("BOTTOMLEFT")
 	b.bar:SetWidth(3)
 	T.Gradient(b.bar, "VERTICAL", C.accent2, C.accent)
-	if modern then b.bar:SetWidth(1); b.bar:SetAlpha(0) end
+	b.bar:SetWidth(1); b.bar:SetAlpha(0)
 	b.icon = b:CreateTexture(nil, "ARTWORK")
 	b.icon:SetTexture("Interface\\AddOns\\QuestLineage\\Media\\" .. (PAGE_ICONS[def.id] or "svc_general"))
 	b.icon:SetSize(16, 16)
@@ -1927,21 +1699,8 @@ local function buildWindow()
 			self:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
 		end
 	end)
-	if modern then
-		-- the new look: a rounded window, no frame lines and no glow
-		win.face = T.RoundCard(win, C.bg, C.line, 14)
-	else
-		T.Fill(win, C.bg)
-		T.Border(win, C.line)
-		if T.Glow then T.Glow(win, C.accent) end
-	end
-	local stripe = win:CreateTexture(nil, "OVERLAY")
-	stripe:SetTexture(T.WHITE)
-	stripe:SetPoint("TOPLEFT", 1, -1); stripe:SetPoint("TOPRIGHT", -1, -1)
-	stripe:SetHeight(3)
-	T.Gradient(stripe, "HORIZONTAL", C.accent, C.accent2)
-	win.stripe = stripe
-	if modern then stripe:Hide() end
+	-- a rounded window, no frame lines and no glow
+	win.face = T.RoundCard(win, C.bg, C.line, 14)
 	-- sized from the corner (optionsSize); the pages follow
 	if win.SetResizable then win:SetResizable(true) end
 	local sw = UIParent and UIParent.GetWidth and UIParent:GetWidth() or 1600
@@ -2189,8 +1948,8 @@ buildSearch = function(nav, scroll)
 	highlight:Hide()
 	panel.highlight = highlight
 	-- the box
-	local box = T.Input(nav, modern and (NAV_W - 32) or (NAV_W - 20), modern and 30 or 26)
-	box:SetPoint("TOPLEFT", modern and 16 or 10, modern and -60 or -62)
+	local box = T.Input(nav, NAV_W - 32, 30)
+	box:SetPoint("TOPLEFT", 16, -60)
 	if box.SetMaxLetters then box:SetMaxLetters(40) end
 	box:SetScript("OnTextChanged", function(self)
 		local t = self:GetText() or ""
@@ -2212,13 +1971,10 @@ end
 
 local function build()
 	local T, C = QL.Theme, QL.Theme.C
-	modern = QL.DB().newUI == true
-	if modern then
-		NAV_W = 230
-		WIN_W = NAV_W + CONTENT_W + 34
-		WIN_H = 700
-		MIN_H = 700
-	end
+	NAV_W = 230
+	WIN_W = NAV_W + CONTENT_W + 34
+	WIN_H = 700
+	MIN_H = 700
 	buildWindow()
 	panel = CreateFrame("Frame", "QuestLineageOptionsPanel", win)
 	panel.name = "QuestLineage"
@@ -2227,29 +1983,18 @@ local function build()
 	panel.close = T.CloseButton(win)
 	panel.close:SetPoint("TOPRIGHT", -6, -8)
 	panel.close:SetFrameLevel((panel:GetFrameLevel() or 1) + 20)
-	-- the Blizzard theme: the game's frame edge, "Settings" in the gold plaque, the game's close
-	-- button; made before the pages, so their buttons are red from the start
-	win.plaqueText = T.Text(win, 13, C.text, nil, true)
-	win.plaqueText:SetText(L("Settings"))
-	win.plaqueText:Hide()
-	T.SkinWindow(win, { hide = { win.stripe }, close = panel.close, titleFs = win.plaqueText, glow = C.accent })
 
 	-- the menu
 	local nav = CreateFrame("Frame", nil, panel)
 	nav:SetPoint("TOPLEFT"); nav:SetPoint("BOTTOMLEFT")
 	nav:SetWidth(NAV_W)
-	if modern then
-		-- a rounded column; a square strip on its right edge so only the window's corners are round
-		nav.face = T.RoundCard(nav, C.sidebar, C.sidebar, 14)
-		local strip = nav:CreateTexture(nil, "BACKGROUND", nil, 2)
-		strip:SetTexture(T.WHITE)
-		strip:SetPoint("TOPRIGHT"); strip:SetPoint("BOTTOMRIGHT"); strip:SetWidth(20)
-		T.Color(strip, C.sidebar)
-		T.Line(nav, C.line, "RIGHT")
-	else
-		T.Fill(nav, C.sidebar)
-		T.Line(nav, C.line, "RIGHT")
-	end
+	-- a rounded column; a square strip on its right edge so only the window's corners are round
+	nav.face = T.RoundCard(nav, C.sidebar, C.sidebar, 14)
+	local strip = nav:CreateTexture(nil, "BACKGROUND", nil, 2)
+	strip:SetTexture(T.WHITE)
+	strip:SetPoint("TOPRIGHT"); strip:SetPoint("BOTTOMRIGHT"); strip:SetWidth(20)
+	T.Color(strip, C.sidebar)
+	T.Line(nav, C.line, "RIGHT")
 	local logo = nav:CreateTexture(nil, "ARTWORK")
 	logo:SetTexture("Interface\\AddOns\\QuestLineage\\Media\\icon")
 	logo:SetSize(26, 26)
@@ -2260,7 +2005,7 @@ local function build()
 	panel.version:SetPoint("TOPLEFT", panel.title, "BOTTOMLEFT", 0, -2)
 	-- the menu: section headings, a button per page under them
 	panel.sectionHeads = {}
-	local ny = modern and -108 or -98
+	local ny = -108
 	for i, def in ipairs(PAGES) do
 		if def.section then
 			if i > 1 then ny = ny - 6 end
@@ -2271,9 +2016,9 @@ local function build()
 		end
 		local nb = navButton(i, def, ny)
 		-- "NEW" on pages with new settings (WhatsNew.lua)
-		local spot = def.id == "dungeons" and "optionsDungeons" or def.id == "gear" and "optionsGear" or def.id == "route" and "optionsQuestie" or def.id == "appearance" and "optionsAppearance" or nil
+		local spot = def.id == "dungeons" and "optionsDungeons" or def.id == "gear" and "optionsGear" or def.id == "route" and "optionsQuestie" or nil
 		if spot and nb and QL.NewDot then QL.NewDot(nb, spot, nb, "RIGHT", -12, 0) end
-		ny = ny - (modern and 30 or 28)
+		ny = ny - 30
 	end
 	if QL.Brand then
 		panel.brand = QL.Brand.Badge(nav)
@@ -2293,14 +2038,9 @@ local function build()
 		root = page
 		buildingPage, buildingGroup = def.id, nil
 		page.id = def.id
-		if modern then
-			text(-14, def.title, 24, C.text, 16, true)
-			text(-50, def.hint, 12, C.muted, 16)
-		else
-			text(-14, def.title, 17, C.text, 16, true)
-			text(-38, def.hint, 11, C.muted, 16)
-		end
-		local y = modern and -82 or -62
+		text(-14, def.title, 24, C.text, 16, true)
+		text(-50, def.hint, 12, C.muted, 16)
+		local y = -82
 		if def.info then
 			text(y, def.info, 11, C.dim, 16)
 			y = y - 22
@@ -2311,7 +2051,6 @@ local function build()
 			y = buildPlatePage(y)
 		else
 			if def.id == "appearance" then
-				y = buildThemeBlock(y)
 				y = buildThemePreview(y)
 				y = buildFontBlock(y)
 			end
@@ -2402,7 +2141,6 @@ function QL.OpenOptions(pageId, toggle)
 					if panel and win and win:IsShown() then
 						pcall(refresh)
 						if QL.Theme.RewriteAllTexts then pcall(QL.Theme.RewriteAllTexts) end
-						if QL.Theme.RefreshSkins then pcall(QL.Theme.RefreshSkins) end
 					end
 				end)
 			end
@@ -2413,7 +2151,7 @@ end
 
 function QL.ToggleOptions() QL.OpenOptions(nil, true) end
 
--- test hook: the window built again (a changed newUI setting needs it; the real client does it on /reload)
+-- test hook: the window built again
 function QL.TestRebuildOptions()
 	pages, navButtons, checks, texts, searchIndex, entryOf, flows = {}, {}, {}, {}, {}, {}, {}
 	panel, win = nil, nil

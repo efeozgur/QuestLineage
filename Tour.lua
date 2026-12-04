@@ -76,8 +76,6 @@ QL.TOUR_STEPS = {
 		text = "A short tour: first a few choices, then a walk through what QuestLineage puts on your screen. It takes about two minutes; you can skip it now and start it again any time with /ql tour or from the settings." },
 	{ id = "lang", section = "SETUP", setup = "lang", title = "Language",
 		text = "QuestLineage speaks English and Turkish. Turkish needs the WoWTR addon (it brings the translated quest texts)." },
-	{ id = "theme", section = "SETUP", setup = "theme", title = "Colours",
-		text = "Pick the colours of every QuestLineage window. They change as you click." },
 	{ id = "route", section = "SETUP", setup = "route", title = "The way on the maps",
 		text = "How the way to your quest shows on the world map and the minimap, and how its line looks." },
 	{ id = "parts", section = "SETUP", setup = "parts", title = "On your screen",
@@ -86,37 +84,34 @@ QL.TOUR_STEPS = {
 	{ id = "minimap", section = "BASICS", title = "The minimap button",
 		text = "Click: the QuestLineage window. Right-click: the settings. Shift-click: the \"Where?\" bar. Drag it round the minimap's rim.",
 		target = function() return frameNamed("QuestLineageMinimapButton") end },
-	{ id = "window", section = "BASICS", title = "The QuestLineage window", needs = { "main" }, prepare = page("quests"),
-		text = "Your quests, their chains and where they lead. Every quest click also points the arrow at it.",
+	{ id = "window", section = "BASICS", title = "The QuestLineage window", needs = { "main" }, prepare = page("home"),
+		text = "Home: where you are, the regions for your level and what is going on. Every quest click also points the arrow at it.",
 		target = mainWindow },
-	{ id = "rail", section = "BASICS", title = "The lists", needs = { "main" },
-		text = "My adventure, Quests (most XP first), Chains of your zone, your Class quests, Zones by level band, and Search (quests and creatures).",
+	{ id = "rail", section = "BASICS", title = "The pages", needs = { "main" },
+		text = "Home, Plan, Quests, Chains, Dungeons, Loot and Search; the settings at the bottom.",
 		target = function() return mainPart("rail") end },
 	{ id = "quests", section = "BASICS", title = "Quests", needs = { "main" }, prepare = page("quests"),
-		text = "The quests you can do now. Filter by name; sort by XP, level or distance. The tick boxes build a route.",
-		target = function() return mainPart("side") end },
-	{ id = "tree", section = "BASICS", title = "The chain tree", needs = { "main" }, prepare = page("chains"),
-		text = "A quest's whole chain as a family tree: what comes before it, what it opens, what it closes for good. Drag to move, wheel to scroll.",
-		target = function() return mainPart("main") end },
-	{ id = "detail", section = "BASICS", title = "The detail panel", needs = { "main" },
+		text = "Your log, the quests ready to hand in, the ones you can take here and nearby. Search and sort; Go points the arrow and draws the way, the pin shows the quest on the world map.",
+		target = function() return mainPart("questsView") end },
+	{ id = "detail", section = "BASICS", title = "The detail panel", needs = { "main" }, prepare = page("quests"),
 		text = "The quest giver in 3D, the objectives, the story, the rewards and how to get there (flight paths, boats, the hearthstone).",
-		target = function() local i = mainPart("inspector"); return i and i.frame end },
-	{ id = "zones", section = "BASICS", title = "Zones", needs = { "main" }, prepare = page("zones"),
-		text = "Every zone with quests for you, by level band; open one to see its quests on its map.",
-		target = function() return mainPart("side") end },
+		target = function() local q = mainPart("questsView"); return q and q.inspector and q.inspector.frame end },
+	{ id = "tree", section = "BASICS", title = "Chains", needs = { "main" }, prepare = page("zone"),
+		text = "The chains of your zone: what comes next in each, and the whole chain as a family tree.",
+		target = function() return mainPart("chainsView") end },
 	{ id = "dungeons", section = "BASICS", title = "Dungeons", needs = { "main" }, prepare = page("dungeons"),
 		text = "Every dungeon, raid and battleground with quests for you. Open one: its quests, an arrow to its entrance and one click to put them into your route.",
-		target = function() return mainPart("side") end },
+		target = function() return mainPart("dungeonsView") end },
 	{ id = "card", section = "BASICS", title = "At a quest giver",
 		text = "When you talk to an NPC, QuestLineage's own card shows the offer: the chain it belongs to, warnings (too high, closes another quest), the objectives and the rewards." },
 
 	{ id = "arrow", section = "TRAVELLING", title = "The arrow", needs = { "arrow" },
 		text = "It points at the quest you picked, along the roads, and counts the yards. Right-click it to stop it; drag it anywhere.",
 		target = function() return frameNamed("QuestLineageArrow") end },
-	{ id = "current", section = "TRAVELLING", title = "The current quest window",
-		text = "The quest you are on: its objectives, what you can do nearby and what comes next; below it your other quests. The gear tab opens the settings, the lock pins the window; beside it, Route planner opens My adventure and Zone progress shows how much of your zone is done.",
-		target = function() return frameNamed("QuestLineageCurrent") end },
-	{ id = "adventure", section = "TRAVELLING", title = "My adventure", needs = { "main" }, prepare = page("adventure"),
+	{ id = "current", section = "TRAVELLING", title = "The steps window",
+		text = "Your route one step at a time: who to see and where, what to do there and what comes next. With no route it shows your current quest. The tab beside it opens the QuestLineage window.",
+		target = function() return frameNamed("QuestLineageSteps") end },
+	{ id = "adventure", section = "TRAVELLING", title = "Plan", needs = { "main" }, prepare = page("adventure"),
 		text = "A plan for the quests around you: pick up, do, turn in, nearest first, with nearby work before going back to hand in. Start it as a guide and the arrow leads stop by stop.",
 		target = function() return mainPart("adventurePage") or mainWindow() end },
 	{ id = "routes", section = "TRAVELLING", title = "My routes", needs = { "routes" },
@@ -316,17 +311,6 @@ SETUP.lang = function()
 	choice("Türkçe", db.lang == "tr", 153, h, 145, function() QL.Set("lang", "tr") end, QL.HasWoWTR and QL.HasWoWTR())
 	return 26
 end
-SETUP.theme = function()
-	local db = QL.DB()
-	local y = 0
-	for i, th in ipairs(QL.Theme.THEMES or {}) do
-		local col = (i - 1) % 2
-		choice(L(th.label), (db.theme or "night") == th.id, col * 153, y, 145, function() QL.Set("theme", th.id) end)
-		if col == 1 then y = y + 26 end
-	end
-	if #(QL.Theme.THEMES or {}) % 2 == 1 then y = y + 26 end
-	return y
-end
 SETUP.route = function()
 	local db = QL.DB()
 	local y = 0
@@ -513,7 +497,7 @@ QL.Event("PLAYER_ENTERING_WORLD", function()
 	if C_Timer and C_Timer.After then C_Timer.After(4, begin) else begin() end
 end)
 
--- languages and themes change the card's text and colours: draw it again
+-- the language changes the card's text: draw it again
 QL.On("SETTING_CHANGED", function(key)
-	if key == "lang" or key == "theme" then QL.TourRedraw() end
+	if key == "lang" then QL.TourRedraw() end
 end)

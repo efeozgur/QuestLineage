@@ -729,11 +729,8 @@ local function buildPreview()
 	f.inspector.frame:SetPoint("BOTTOMRIGHT", -1, 1)
 	-- the corner cross above the detail panel (it would hide under its hero)
 	f.close:SetFrameLevel((f.inspector.frame:GetFrameLevel() or 1) + 50)
-	-- the Blizzard theme: the game's frame edge, the kicker in the gold plaque, the game's close
-	-- button, all above the detail panel's hero (3D models climb high)
 	f.stripe = stripe
-	T.SkinWindow(f, { hide = { stripe }, close = f.close, titleFs = f.kicker, glow = C.accent,
-		level = (f.inspector.frame:GetFrameLevel() or 1) - (f:GetFrameLevel() or 1) + 48 })
+	QL.Theme.Glow(f, C.accent)
 	f:Hide()
 	f:SetScript("OnUpdate", function(self, elapsed)
 		if not (self.opts and self.opts.nearby) then return end
@@ -757,7 +754,6 @@ local function drawPreview()
 	local nearby = o.nearby and true or false
 	local radius = math.max(250, math.min(3000, tonumber(db.nearbyRadius) or 1000))
 	f.kicker:SetText(nearby and L("QUESTS NEARBY") or o.kicker or (#ids == 1 and L("A NEW QUEST NEARBY") or L("NEW QUESTS NEARBY")))
-	T.RefreshWindowSkin(f)
 	if nearby then
 		local far = QL.FormatDistance and QL.FormatDistance(radius) or tostring(radius)
 		f.heading:SetText(#ids == 0 and L("Nothing to take within %s"):format(far)

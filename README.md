@@ -52,7 +52,7 @@ QuestLineage itself only calls their public API and stays MIT.
 | Nameplates | A quest badge and counter beside every creature an unfinished objective needs (droppers included). |
 | "Where?" bar | Repair, inn, flight master, trainers, food, mail and more: one click points the arrow at the nearest and marks it on the world map. |
 | Hints | A card when quests for your level are near and not taken yet, when another quest of yours is right here, and the next quest when you hand one in. |
-| Settings | QuestLineage's own settings window (`/ql options`, the minimap button's right-click, the gear tab), themes and page by page. |
+| Settings | QuestLineage's own settings window (`/ql options`, the minimap button's right-click, the gear tab), page by page with a search. |
 
 ## Commands
 

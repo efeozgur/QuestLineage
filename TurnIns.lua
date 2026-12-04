@@ -163,7 +163,7 @@ local function build()
 	f.list:SetPoint("TOPLEFT", 12, -92)
 	f.list:SetPoint("BOTTOMRIGHT", -12, 14)
 	f.rows = {}
-	T.SkinWindow(f, { hide = { stripe }, close = f.close, titleFs = f.kicker, glow = C.accent, level = 20 })
+	QL.Theme.Glow(f, C.accent)
 	f:Hide()
 	if UISpecialFrames then table.insert(UISpecialFrames, "QuestLineageTurnIns") end
 	if T.RewriteOnFirstShow then T.RewriteOnFirstShow(f) end
@@ -180,7 +180,6 @@ local function fill()
 	local list = QL.TurnInsHere(ctx, f.map, true)
 	local _, name = playerMap()
 	f.kicker:SetText(L("HAND-IN TIME") .. (f.place and ("  ·  " .. f.place) or ""):upper())
-	T.RefreshWindowSkin(f)
 	f.heading:SetText(#list == 1 and L("1 quest to hand in here") or L("%d quests to hand in here"):format(#list))
 	f.note:SetText(L("Go points the arrow at who takes the quest · Right-click a row to open it"))
 	local pointed = QL.ArrowQuest and QL.ArrowQuest()

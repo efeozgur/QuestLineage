@@ -244,8 +244,6 @@ local function build()
 	frame.wash:SetPoint("TOPLEFT", 1, -1); frame.wash:SetPoint("TOPRIGHT", -1, -1)
 	frame.wash:SetHeight(HEAD_H)
 	T.Gradient(frame.wash, "VERTICAL", { C.accent[1], C.accent[2], C.accent[3], 0 }, { C.accent[1], C.accent[2], C.accent[3], 0.10 })
-	-- the Blizzard theme: the game's tooltip frame in place of the fill, wash and hairlines
-	T.SkinPanel(frame, "panel", { frame.bg, frame.wash }, function() return 0.92 end)
 	frame.kicker = T.Text(frame, 9, C.accent, nil, true)
 	frame.kicker:SetPoint("TOPLEFT", PAD + 2, -PAD)
 	frame.title = T.Text(frame, 12, C.text, nil, true)

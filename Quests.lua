@@ -245,6 +245,7 @@ end
 -- pick a quest: its detail on the right; a click on a card also points the arrow (not while a route runs)
 function QL.QuestsPageSelect(id, point)
 	selected = id
+	if page then page.focusPick = nil end
 	if point and QL.SetArrowTarget and not (QL.RouteActive and QL.RouteActive()) then pcall(QL.SetArrowTarget, id) end
 	if page and page:IsShown() then QL.RenderQuestsPage() end
 end
@@ -337,10 +338,12 @@ function QL.RenderQuestsPage()
 	local db = QL.DB()
 	local tab = db.questsTab or "log"
 	-- a quest asked for from elsewhere (QL.Open): shown, on the tab that holds it
-	local focus = QL.WindowFocus and QL.WindowFocus()
-	if focus and focus ~= page.lastFocus then
-		page.lastFocus = focus
+	local focus, serial
+	if QL.WindowFocus then focus, serial = QL.WindowFocus() end -- (not `a and f()`: that keeps one value)
+	if focus and (focus ~= page.lastFocus or serial ~= page.lastSerial) then
+		page.lastFocus, page.lastSerial = focus, serial
 		selected = focus
+		page.focusPick = focus
 		page.search:SetText("")
 		tab = (ctx.log and ctx.log[focus]) and "log" or "all"
 		db.questsTab = tab
@@ -367,7 +370,8 @@ function QL.RenderQuestsPage()
 	-- keep the pick if it is in the list, else the first
 	local found
 	for _, r in ipairs(data.rows) do if r.id == selected then found = true end end
-	if not found then selected = data.rows[1] and data.rows[1].id or nil end
+	-- (a quest asked for from elsewhere keeps its detail even when no tab lists it)
+	if not found and not (selected and selected == page.focusPick) then selected = data.rows[1] and data.rows[1].id or nil end
 	for i, q in ipairs(data.rows) do
 		local r = page.rows[i] or newRow(i)
 		r:ClearAllPoints()

@@ -401,7 +401,7 @@ QL.Event("GET_ITEM_INFO_RECEIVED", function(_, item)
 	if lootRedrawDue then return end
 	local w = rawget(_G, "QuestLineageFrame")
 	if not (w and w:IsShown() and QL.DB().page == "loot" and type(QL.DB().lootArea) == "number") then return end
-	local data = w.lootPage and w.lootPage.lootData
+	local data = w.lootView and w.lootView.lootData
 	item = tonumber(item)
 	if not (data and item) then return end
 	local shown = false

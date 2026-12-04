@@ -1,7 +1,7 @@
--- The Steps window: the running route as one step at a time (the redesign's first piece, setting newUI).
+-- The Steps window: the running route as one step at a time (no route: the current quest).
 --   QL.StepModel(ctx)  pure: { title, band, index, total, current, stop (doneCount), thenList, thenAll, more, todo,
 --                      next (person, zone, secs), note, outside, elsewhere, nearby, progress, pace }
---   QL.StepsActive()   the window stands in for the quest window (newUI on, a route running)
+--   QL.StepsActive()   always true: the window stands in for the old quest window
 --   QL.StepsTick(id, stage, on), QL.StepTicked(id, stage): steps ticked by hand (setting stepsTicked, per
 --                      character and route; all of a quest's steps ticked or done = QL.RemoveRouteQuest)
 --   window QuestLineageSteps: laid out like a guide's step list (Polestar's layout, ideas only): the route as a
@@ -182,7 +182,6 @@ function QL.StepModel(ctx)
 		if #stops == 0 then return nil end
 	else
 		-- no route: the current quest as a single stop; nothing to show = an empty window with the way to start one
-		if QL.DB().newUI ~= true then return nil end
 		stops = {}
 		local cur = QL.CurrentQuest and QL.CurrentQuest(ctx)
 		local stage = cur and QL.QuestStage(cur, ctx)
@@ -373,8 +372,9 @@ QL.StepsWidth = curW -- the width the window has (setting stepsWidth, 320-560)
 local W = 340 -- the width at build; the window follows curW() on every draw
 local frame, viewIndex, lastModel
 
+-- the Steps window always stands in for the old quest window (the classic interface is gone)
 function QL.StepsActive()
-	return QL.DB().newUI == true
+	return true
 end
 
 local function hex(c)
@@ -1208,7 +1208,6 @@ function QL.StepsMenu()
 			{ L("Stop the guide"), function() if QL.StopRoute then QL.StopRoute() end end },
 			{ L("My routes"), function() if QL.ShowRoutesWindow then QL.ShowRoutesWindow() end end },
 			{ L("Settings"), function() if QL.OpenOptions then QL.OpenOptions() end end },
-			{ L("Classic interface"), function() QL.Set("newUI", false) end },
 		}
 		for i, e in ipairs(entries) do
 			local b = T.ModernButton(m, 168, 24)
@@ -1237,19 +1236,12 @@ end
 QL.On("STATE_CHANGED", onChange)
 QL.On("ROUTE_CHANGED", onChange)
 QL.On("ARROW_CHANGED", function() if QL.RefreshSteps then QL.RefreshSteps() end end)
-QL.On("SETTING_CHANGED", function(key, value)
-	if key ~= "newUI" then return end
-	onChange()
-	-- the main window is made once: its new rail and Home page come with the next /reload
-	QL.Print(L("The steps window changes at once; the main window changes after /reload."), "info")
-end)
 
 -- /ql steps: why the window is or is not there
 function QL.StepsDebug()
 	local chat = QL.Chat or print
-	chat(("QuestLineage: Steps.lua loaded: yes · newUI: %s · route running: %s · window active: %s · window built: %s · shown: %s"):format(
-		tostring(QL.DB().newUI == true), tostring(QL.RouteActive and QL.RouteActive() == true), tostring(QL.StepsActive()),
-		tostring(frame ~= nil), tostring(frame ~= nil and frame:IsShown() == true)))
+	chat(("QuestLineage: Steps.lua loaded: yes · route running: %s · window built: %s · shown: %s"):format(
+		tostring(QL.RouteActive and QL.RouteActive() == true), tostring(frame ~= nil), tostring(frame ~= nil and frame:IsShown() == true)))
 	local m = QL.StepModel()
 	if m then
 		chat(("  stops: %d · current: %d · steps %d/%d done"):format(m.total, m.current, m.progress.done, m.progress.total))

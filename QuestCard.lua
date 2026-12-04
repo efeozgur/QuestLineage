@@ -444,9 +444,7 @@ local function build()
 	close:SetPoint("TOPRIGHT", -2, -2)
 	close:SetFrameLevel(hero:GetFrameLevel() + 10)
 	card.close = close
-	-- the Blizzard theme: the game's frame edge, the kicker (QUEST, PROGRESS, CHAIN n/m...) in the
-	-- gold plaque, the game's close button; made before the foot's buttons, so they are red at once
-	QL.Theme.SkinWindow(card, { close = close, titleFs = card.kicker, glow = C.accent })
+	QL.Theme.Glow(card, C.accent)
 
 	-- the voice-over speaker
 	local sp = CreateFrame("Button", "QuestLineageQuestCardSpeaker", card)
@@ -663,7 +661,6 @@ function QL.RefreshCardFooter()
 		T.Color(card.accept.bg, C.accent)
 		card.accept.label:SetTextColor(0.04, 0.06, 0.08, 1)
 	end
-	-- the Blizzard theme: red game buttons, whose ground the dark text above was made for is hidden:
 	-- the main one in white (dim while it cannot be pressed), the others in the game's gold
 	if card.accept.qlSkin then
 		local g = T.SKIN_GOLD
@@ -1212,7 +1209,6 @@ function QL.ShowQuestCardMode(mode, id)
 	card.kicker:SetText(L(MODES[mode].kicker) .. (summary and ("  " .. hex(C.accent2) .. "·  " .. L("CHAIN %d/%d"):format(summary.index, summary.total) .. "|r") or ""))
 	local kc = mode == "complete" and T.STATUS.done or C.accent
 	card.kicker:SetTextColor(kc[1], kc[2], kc[3], 1)
-	T.RefreshWindowSkin(card)
 	local title = known and QL.QuestTitle(id) or (call(GetTitleText) or "?")
 	card.title:SetText(title)
 	card.title:SetTextColor(unpack(known and (QL.TitleColor(id, ctx) or C.text) or C.text))
@@ -1337,7 +1333,6 @@ function QL.ShowNpcQuestList(host)
 	local npc = UnitName and call(UnitName, "npc")
 	card.kicker:SetText(L("QUESTS"))
 	card.kicker:SetTextColor(C.accent[1], C.accent[2], C.accent[3], 1)
-	QL.Theme.RefreshWindowSkin(card)
 	card.npc:SetText("")
 	card.meta:ClearAllPoints()
 	card.meta:SetPoint("TOPLEFT", card.title, "BOTTOMLEFT", 0, -6)

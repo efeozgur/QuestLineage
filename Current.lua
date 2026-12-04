@@ -223,15 +223,12 @@ local function build()
 	top:SetHeight(2)
 	T.Gradient(top, "HORIZONTAL", C.accent, C.accent2)
 	frame.topLine = top
-	-- the Blizzard theme: the game's tooltip frame in place of the fill, hairlines and top line
-	T.SkinPanel(frame, "panel", { frame.bgFill, top }, function() return QL.CurrentAlpha and QL.CurrentAlpha() or 0.92 end)
 	frame.label = T.Text(frame, 10, C.accent, nil, true)
 	frame.label:SetPoint("TOPLEFT", 14, -12)
 	frame.meta = T.Text(frame, 11, C.muted)
 	frame.meta:SetPoint("TOPRIGHT", -34, -12) -- room for the minimise button
 	frame.meta:SetJustifyH("RIGHT")
 	frame.label:SetPoint("RIGHT", frame.meta, "LEFT", -6, 0)
-	-- the Blizzard theme: the label in the game's dialog title plaque at the top (placeHeader)
 	frame.plaque = T.Plaque(frame)
 	frame.plaque:Place("TOP", frame, "TOP", 0, -4)
 	frame.title = T.Text(frame, 15, C.text, nil, true)
@@ -380,14 +377,12 @@ local function build()
 	local lang = CreateFrame("Frame", nil, frame)
 	lang:SetSize(52, 22)
 	lang:SetFrameLevel((frame:GetFrameLevel() or 1) + 5)
-	-- the Blizzard theme: each half a red game button (the chosen one pressed), the pill's own ground gone
 	local langFill = T.Fill(lang, { QL.Theme.PanelA(0.94) })
 	T.Border(lang, C.line)
 	lang.lit = lang:CreateTexture(nil, "ARTWORK")
 	lang.lit:SetTexture(T.WHITE)
 	lang.lit:SetSize(25, 20)
 	T.Color(lang.lit, { C.accent[1], C.accent[2], C.accent[3], 0.18 })
-	T.SkinPanel(lang, "bare", { langFill, lang.lit })
 	lang.halves = {}
 	for i, code in ipairs({ "en", "tr" }) do
 		local b = CreateFrame("Button", nil, lang)
@@ -397,7 +392,6 @@ local function build()
 		b.text = T.Text(b, 10, C.muted, nil, true)
 		b.text:SetPoint("CENTER", 0, 0)
 		b.text:SetText(code:upper())
-		T.SkinPanel(b, "button")
 		b:SetScript("OnClick", function()
 			if code == "tr" and not QL.HasWoWTR() then
 				QL.Print(L("Turkish needs WoWTR; showing English until it is loaded."), "warn")
@@ -449,7 +443,6 @@ local function build()
 	-- abandon cross; the same as a right-click on the arrow or the guide's "Back to route".
 	local rel = CreateFrame("Button", nil, frame)
 	-- a solid red pill with white text and a soft halo, so it stands out from the label line
-	-- (a fixed red in every theme: T.keepColor keeps a theme switch from repainting it)
 	local RED = { 0.86, 0.16, 0.16 }
 	rel:SetHeight(18)
 	rel:SetFrameLevel((frame:GetFrameLevel() or 1) + 5)
@@ -461,7 +454,6 @@ local function build()
 	rel.bg:SetTexture(T.WHITE)
 	rel.bg:SetAllPoints()
 	T.Color(rel.bg, { RED[1], RED[2], RED[3], 0.95 })
-	if T.keepColor then T.keepColor[rel.bg], T.keepColor[rel.halo] = true, true end
 	rel.text = T.Text(rel, 10, { 1, 1, 1, 1 }, nil, true)
 	rel.text:SetPoint("CENTER", 0, 0)
 	rel:SetScript("OnClick", function(self)
@@ -522,7 +514,7 @@ local function build()
 	lock:SetSize(26, 22)
 	lock:SetPoint("BOTTOMRIGHT", frame, "TOPRIGHT", 0, -1)
 	lock:SetFrameLevel((frame:GetFrameLevel() or 1) + 5)
-	T.SkinPanel(lock, "button", { T.Fill(lock, { QL.Theme.PanelA(0.94) }) })
+	T.Fill(lock, { QL.Theme.PanelA(0.94) })
 	T.Border(lock, C.line)
 	lock.bg = T.Fill(lock, { 0, 0, 0, 0 }, "ARTWORK")
 	lock.icon = lock:CreateTexture(nil, "OVERLAY")
@@ -554,7 +546,7 @@ local function build()
 	gear:SetSize(26, 22)
 	gear:SetPoint("BOTTOMRIGHT", lock, "BOTTOMLEFT", 2, 0)
 	gear:SetFrameLevel((frame:GetFrameLevel() or 1) + 5)
-	T.SkinPanel(gear, "button", { T.Fill(gear, { QL.Theme.PanelA(0.94) }) })
+	T.Fill(gear, { QL.Theme.PanelA(0.94) })
 	T.Border(gear, C.line)
 	gear.bg = T.Fill(gear, { 0, 0, 0, 0 }, "ARTWORK")
 	gear.icon = gear:CreateTexture(nil, "OVERLAY")
@@ -606,7 +598,6 @@ local function build()
 		b.stripe:SetTexture(T.WHITE)
 		b.stripe:SetWidth(3)
 		T.Gradient(b.stripe, "VERTICAL", C.accent2, C.accent)
-		T.SkinPanel(b, "button", { b.bg, b.stripe })
 		b.icon = b:CreateTexture(nil, "ARTWORK")
 		b.icon:SetTexture("Interface\\AddOns\\QuestLineage\\Media\\" .. icon)
 		b.icon:SetSize(16, 16)
@@ -1338,7 +1329,6 @@ local function drawChips(y, groups, filter)
 		local n = #groups[f.id]
 		b.text:SetText(L(f.label) .. " " .. (b.active and T.Hex(C.text) or T.Hex(C.dim)) .. n .. "|r")
 		b.text:SetTextColor(unpack(b.active and C.accent or (n > 0 and C.muted or C.dim)))
-		-- the Blizzard theme: a red game button, pressed while chosen
 		local skinned = T.PaintTextButton(b, b.text, { b.bg })
 		b.under:SetShown(b.active and not skinned)
 		b:SetWidth(math.max(44, (b.text:GetStringWidth() or 40) + (skinned and 24 or 16)))
@@ -1362,9 +1352,7 @@ function QL.RefreshLangPill()
 	for i, b in ipairs(lang.halves) do
 		b.on = (b.code == "tr") == tr
 		local c = b.on and C.accent or (b.code == "tr" and not QL.HasWoWTR() and C.dim or C.muted)
-		-- the Blizzard theme: the language in use is the pressed button, in white; the other in gold
 		b.active = b.on
-		QL.Theme.RefreshSkin(b)
 		if b.qlSkin then
 			local g = QL.Theme.SKIN_GOLD
 			c = b.on and { 1, 1, 1 } or ((b.code == "tr" and not QL.HasWoWTR()) and C.dim or g)
@@ -2143,7 +2131,6 @@ function QL.RefreshCurrent(flashes)
 		rel.text:SetText("× " .. L(rel.mode == "route" and "Back to route" or "Release arrow"))
 		rel:SetWidth((rel.text:GetStringWidth() or 60) + 16)
 		rel:ClearAllPoints()
-		-- the Blizzard theme: a red game button with white text, on the line under the plaque
 		local relSkin = T.PaintTextButton(rel, rel.text, { rel.bg, rel.halo }, true)
 		rel:SetWidth((rel.text:GetStringWidth() or 60) + (relSkin and 24 or 16))
 		if plaque then
@@ -2308,7 +2295,7 @@ function QL.BuildZoneTab()
 		if self.dragged then self.dragged = nil; return end
 		if button == "LeftButton" and QL.ToggleZoneProgress then QL.ToggleZoneProgress() end
 	end)
-	T.SkinPanel(tab, "button", { T.Fill(tab, { QL.Theme.PanelA(0.94) }) })
+	T.Fill(tab, { QL.Theme.PanelA(0.94) })
 	T.Border(tab, C.line)
 	tab.pin = tab:CreateTexture(nil, "ARTWORK")
 	tab.pin:SetTexture("Interface\\AddOns\\QuestLineage\\Media\\disc")
@@ -2627,7 +2614,6 @@ function QL.ApplyCurrentAlpha()
 	local T, C = QL.Theme, QL.Theme.HUD
 	local a = QL.CurrentAlpha()
 	if frame.bgFill then T.Color(frame.bgFill, { T.PanelA(a) }) end
-	if T.RefreshSkin then T.RefreshSkin(frame) end -- the Blizzard frame's ground follows too
 	for _, r in ipairs(frame.logRows or {}) do
 		if r.card then T.Color(r.card, { C.card[1], C.card[2], C.card[3], 0.55 * a }) end
 	end
@@ -2836,8 +2822,6 @@ local function buildRoutesWindow()
 	f.close = T.CloseButton(f)
 	f.close:SetPoint("TOPRIGHT", -6, -8)
 	f.stripe = stripe
-	-- the Blizzard theme: the game's frame edge, "My routes" in the gold plaque, the game's close button
-	T.SkinWindow(f, { hide = { stripe }, close = f.close, titleFs = f.title })
 	f.rows = {}
 	f.empty = T.Text(f, 11, C.muted)
 	f.empty:SetPoint("TOPLEFT", f, "TOPLEFT", 16, -64)
@@ -2855,7 +2839,6 @@ function QL.RefreshRoutesWindow()
 	local T, C = QL.Theme, QL.Theme.C
 	local ctx = QL.Context()
 	f.title:SetText(L("My routes"))
-	T.RefreshWindowSkin(f)
 	f.sub:SetText(L("%d of %d kept · a new route never drops the running one: it waits here"):format(QL.RouteCount and QL.RouteCount() or 0, QL.MAX_ROUTES or 10))
 	for _, r in ipairs(f.rows) do r:Hide() end
 	local entries = {}

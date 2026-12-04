@@ -202,10 +202,8 @@ local function build()
 	f.band:SetPoint("TOPLEFT", f, "TOPLEFT", 20, -64)
 	f.close = T.CloseButton(f)
 	f.close:SetPoint("TOPRIGHT", -6, -8)
-	-- the Blizzard theme: the game's frame edge, "ZONE PROGRESS" in the gold plaque, the game's close
-	-- button; above the zone map's pins (70 levels up)
 	f.stripe = stripe
-	T.SkinWindow(f, { hide = { stripe }, close = f.close, titleFs = f.kicker, glow = C.accent, level = 70 })
+	QL.Theme.Glow(f, C.accent)
 	-- the ring
 	f.ringBox = CreateFrame("Frame", nil, f)
 	f.ringBox:SetSize(RING_R * 2 + 16, RING_R * 2 + 16)
@@ -349,7 +347,6 @@ function fill(area)
 	for _, r in ipairs(f.rows) do r:Hide() end
 	for _, h in ipairs(f.heads) do h:Hide() end
 	f.kicker:SetText(L("ZONE PROGRESS"))
-	QL.Theme.RefreshWindowSkin(f)
 	if not z then
 		f.title:SetText(QL.AreaName and QL.AreaName(area) or L("Unknown zone"))
 		f.band:SetText("")

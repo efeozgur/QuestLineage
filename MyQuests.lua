@@ -263,10 +263,7 @@ local function build()
 	f.inspector.frame:SetPoint("TOPLEFT", LIST_W + 1, -4)
 	f.inspector.frame:SetPoint("BOTTOMRIGHT", -1, 1)
 	f.close:SetFrameLevel((f.inspector.frame:GetFrameLevel() or 1) + 50)
-	-- the Blizzard theme: the game's frame edge, the kicker in the gold plaque, the game's close
-	-- button, above the detail panel's hero
-	T.SkinWindow(f, { hide = { stripe }, close = f.close, titleFs = f.kicker, glow = C.accent,
-		level = (f.inspector.frame:GetFrameLevel() or 1) - (f:GetFrameLevel() or 1) + 48 })
+	QL.Theme.Glow(f, C.accent)
 	f:Hide()
 	if UISpecialFrames then table.insert(UISpecialFrames, "QuestLineageMyQuests") end
 	if T.RewriteOnFirstShow then T.RewriteOnFirstShow(f) end
@@ -309,7 +306,6 @@ function QL.ShowMyQuests(pick)
 	f.search:SetPlaceholder(L("Find a quest in your log"))
 	local groups, totals = QL.MyQuestGroups(ctx, f.search:GetText())
 	f.kicker:SetText(L("ALL MY QUESTS"))
-	T.RefreshWindowSkin(f)
 	local all = 0
 	for _ in pairs(ctx.log or {}) do all = all + 1 end
 	f.heading:SetText(L("%d quests in your log"):format(all))

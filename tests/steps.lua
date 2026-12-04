@@ -184,12 +184,7 @@ Eq(m.empty, true, "no quest either: an empty window")
 Eq(m.total, 0, "no stops")
 Eq(m.stop, nil, "no stop")
 Eq(m.progress, nil, "no progress bar")
-QL.DB().newUI = false
-Eq(QL.StepModel(ctx), nil, "the setting off: no model")
-QL.DB().newUI = true
 routeOn = true
-Eq(QL.StepsActive(), true, "newUI on with a route: the window stands in")
-QL.DB().newUI = false
-Eq(QL.StepsActive(), false, "newUI off: the classic window stays")
+Eq(QL.StepsActive(), true, "the window always stands in for the quest window")
 
 print("steps: ok")

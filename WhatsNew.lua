@@ -185,9 +185,7 @@ local function build()
 	f.count:SetJustifyH("RIGHT")
 	f.close = T.CloseButton(f)
 	f.close:SetPoint("TOPRIGHT", -8, -8)
-	-- the Blizzard theme: the game's frame edge, "WHAT'S NEW · version" in the gold plaque, the
-	-- game's close button; the accent wash goes
-	T.SkinWindow(f, { hide = { f.wash }, close = f.close, titleFs = f.kicker, glow = C.accent })
+	QL.Theme.Glow(f, C.accent)
 	local line = f:CreateTexture(nil, "ARTWORK")
 	line:SetTexture(T.WHITE)
 	line:SetPoint("TOPLEFT", 28, -84); line:SetPoint("TOPRIGHT", -28, -84)
@@ -355,7 +353,6 @@ local function draw()
 	local s = slides[f.index]
 	if not s then return end
 	f.kicker:SetText(L("WHAT'S NEW · %s"):format(QL.WHATS_NEW.version))
-	T.RefreshWindowSkin(f)
 	f.title:SetText(L("QuestLineage has been updated"))
 	f.count:SetText(L("%d / %d"):format(f.index, #slides))
 	-- the scene

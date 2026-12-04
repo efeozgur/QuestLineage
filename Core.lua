@@ -30,7 +30,6 @@ QL.defaults = {
 	minimapAngle = 215,   -- where on the rim, in degrees
 	arrowColorMode = "direction", -- "direction" (by facing), "accent" (the theme's), "custom"
 	arrowColor = { 0, 1, 0.149 }, -- the custom colour
-	arrowStyle = "classic", -- "theme" (round plate and ring, like the windows) | "classic" (the bare arrow)
 	arrowScale = 0.65,       -- the arrow's size
 	arrowGlow = true,     -- the soft glow behind it
 	arrowShowNext = true,       -- the card says "Then: <next stop>" while a route runs (new interface)
@@ -80,7 +79,6 @@ QL.defaults = {
 	quickBarPick = true, -- a click on a category opens a list of its places to choose from (off: the nearest at once, again for the next)
 	quickBar = true,      -- the "Where?" quick bar under the arrow
 	toasts = true,        -- results and errors as notification cards (off: in the chat)
-	theme = "blizzard",   -- the window palette (Theme.lua THEMES); Blizzard (the game's own frames) by default
 	fontFace = "inter",   -- the text font: "inter" | "arial" | "friz" | "skurri" (Theme.FONT_FACES)
 	distanceUnit = "yd",  -- length unit for distances: "yd" | "m" | "km"
 	currentScale = 100,  -- the current quest window's size in percent (60-160)
@@ -166,7 +164,6 @@ QL.defaults = {
 	questActionsCollapsed = false, -- that panel folded down to its header
 	currentLogZoneSort = "distance", -- order of the zone headings after yours: distance | name
 	bagMarksLater = true, -- a soft blue bag mark on items a quest you will take asks for (Items.lua)
-	newUI = false,        -- the new Steps window in place of the quest window while a route runs (Steps.lua); off while it is built
 	itemSaleWarning = true, -- a card when you sell an item a quest of yours (or a coming one) needs (Items.lua)
 	questieIcons = true,   -- the zone map in the window also draws the icons Questie has on that map (Details.lua QuestieIcons)
 	followQuestie = true, -- with Questie ready, a quest not on its list of available quests is not offered either (Details.lua QuestieAvailable)
@@ -175,7 +172,6 @@ QL.defaults = {
 	currentGuide = false, -- the "Do now" block under the objectives: also here, next, Postpone | Plan
 	currentLogZones = true, -- the quest list under zone headings (not on the Route filter), each head folds
 	currentLogStyle = "cards", -- the quest list's look: cards | simple (titles and objective lines, as the game's tracker)
-	panelBorders = true, -- borders on the quest window, its tabs and the quest tools (Theme.lua T.SkinPanel)
 	currentAlpha = 100,    -- the current quest window's background opacity in percent (0-100)
 	questCard = true,     -- QuestLineage's quest card when an NPC offers a quest
 	questCardStory = true, -- its story section open
@@ -521,7 +517,8 @@ if SlashCmdList then
 end
 
 -- Saved keys of removed features (the flight timer, removed in 0.1.1), dropped at login.
-local RETIRED = { "flightTimer", "flightPoint", "flightTimes", "flightRates", "mapRoute", "minimapRoute", "openOnAccept" }
+local RETIRED = { "flightTimer", "flightPoint", "flightTimes", "flightRates", "mapRoute", "minimapRoute", "openOnAccept",
+	"newUI", "theme", "panelBorders", "arrowStyle" } -- the classic interface and the themes went in 0.2.7
 
 -- The two old route switches (world map, minimap) become one choice, once.
 function QL.MigrateRouteShow(db)

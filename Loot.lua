@@ -462,6 +462,7 @@ function QL.RenderLootPage()
 	local ctx = QL.Context()
 	local info = QL.DungeonInfo and QL.DungeonInfo(area)
 	local data = QL.LootData(nil, area, ctx)
+	page.lootData = data -- (DungeonRoute.lua redraws when an item it shows arrives)
 	page.back:SetLabel("‹  " .. L("Loot"))
 	page.title:SetText(info and info.name or ("#" .. area))
 	local bosses = 0
