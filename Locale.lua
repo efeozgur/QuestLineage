@@ -1116,6 +1116,7 @@ local TR = {
 	["Interface"] = "Arayüz",
 	["New interface (steps window)"] = "Yeni arayüz (adım penceresi)",
 	["A small window shows your route one step at a time: who to see and where, what to do there, what comes next and how far the route is. It takes the place of the quest window while a route runs; off gives the classic window back."] = "Küçük bir pencere rotanı tek adım tek adım gösterir: kimi nerede göreceksin, orada ne yapacaksın, sırada ne var ve rota ne kadar ilerledi. Bir rota çalışırken görev penceresinin yerini alır; kapalıyken klasik pencere geri gelir.",
+	["New interface on. The steps window shows while a guide runs: start one with Start guide on My adventure."] = "Yeni arayüz açık. Adım penceresi bir rehber çalışırken çıkar: Maceram sayfasındaki Rehberi başlat ile bir tane başlat.",
 	["Person"] = "Kişi",
 	["Objectives: no known place"] = "Hedefler: bilinen yer yok",
 	["Click: open this zone's map"] = "Tık: bu bölgenin haritasını aç",

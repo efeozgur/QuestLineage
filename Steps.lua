@@ -474,7 +474,28 @@ end
 QL.On("STATE_CHANGED", onChange)
 QL.On("ROUTE_CHANGED", onChange)
 QL.On("ARROW_CHANGED", function() if QL.RefreshSteps then QL.RefreshSteps() end end)
-QL.On("SETTING_CHANGED", function(key) if key == "newUI" then onChange() end end)
+QL.On("SETTING_CHANGED", function(key, value)
+	if key ~= "newUI" then return end
+	onChange()
+	-- said at once, or switching it on with no route running looks like nothing happened
+	if value == true and not (QL.RouteActive and QL.RouteActive()) then
+		QL.Print(L("New interface on. The steps window shows while a guide runs: start one with Start guide on My adventure."), "info")
+	end
+end)
+
+-- /ql steps: why the window is or is not there
+function QL.StepsDebug()
+	local chat = QL.Chat or print
+	chat(("QuestLineage: Steps.lua loaded: yes · newUI: %s · route running: %s · window active: %s · window built: %s · shown: %s"):format(
+		tostring(QL.DB().newUI == true), tostring(QL.RouteActive and QL.RouteActive() == true), tostring(QL.StepsActive()),
+		tostring(frame ~= nil), tostring(frame ~= nil and frame:IsShown() == true)))
+	local m = QL.StepModel()
+	if m then
+		chat(("  stops: %d · current: %d · steps %d/%d done"):format(m.total, m.current, m.progress.done, m.progress.total))
+	else
+		chat("  no model: no route is running, or it has no steps left")
+	end
+end
 QL.Event("PLAYER_LOGIN", function()
 	local ok, err = pcall(QL.RefreshSteps)
 	if not ok then QL.Debug("steps: " .. tostring(err)) end

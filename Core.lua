@@ -403,6 +403,8 @@ function QL.Command(msg)
 		if QL.FlightCardTest then QL.FlightCardTest(rest) else QL.Chat(L("The arrow is not loaded: quit the game fully and start it again (new files need a restart).")) end
 	elseif cmd == "tour" or cmd == "tur" then
 		if QL.StartTour then QL.StartTour() else QL.Chat(L("The arrow is not loaded: quit the game fully and start it again (new files need a restart).")) end
+	elseif cmd == "steps" or cmd == "adim" or cmd == "adım" then
+		if QL.StepsDebug then QL.StepsDebug() else QL.Chat("QuestLineage: Steps.lua is not loaded: quit the game fully and start it again (a new file needs a restart, /reload is not enough).") end
 	elseif cmd == "bag" or cmd == "canta" or cmd == "çanta" then
 		if QL.BagDebug then QL.BagDebug() end
 	elseif cmd == "item" or cmd == "esya" or cmd == "eşya" then
