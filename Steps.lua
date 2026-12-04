@@ -13,6 +13,7 @@ local function L(s) return QL.L and QL.L(s) or s end
 
 local VERB = { pickup = "Pick up", objective = "Do", turnin = "Turn in" }
 local THEN_MAX, TODO_MAX = 3, 4
+local NEARBY_YD, NEARBY_MAX = 200, 3 -- other work this close to you is offered while you are here
 
 -- the model ---------------------------------------------------------------------------------------
 
@@ -161,6 +162,29 @@ function QL.StepModel(ctx)
 			model.pace = QL.GainText(f.gain) .. (f.unknown > 0 and " +?" or "")
 		end
 	end
+	-- Work of your other logged quests close to where you stand: do it while you are here, so the walk
+	-- is not made twice (the hand-in can wait). Straight-line yards from you, on this map only.
+	model.nearby = {}
+	local inStop = {}
+	for _, s in ipairs(model.stop.steps) do inStop[s.id] = true end
+	for id in pairs(ctx.log or {}) do
+		if not inStop[id] and not (ctx.complete and ctx.complete[id]) and QL.QuestStage(id, ctx) == "objective" then
+			local t = QL.QuestTarget and QL.QuestTarget(id, ctx)
+			if t and t.kind == "objective" and t.points and #t.points > 0 then
+				local loc = QL.Locate and QL.Locate(t)
+				if loc and not loc.otherMap and type(loc.dist) == "number" and loc.dist <= NEARBY_YD then
+					model.nearby[#model.nearby + 1] = { id = id, dist = loc.dist, text = QL.QuestTitle(id), level = QL.QuestLevel and QL.QuestLevel(id) }
+				end
+			end
+		end
+	end
+	table.sort(model.nearby, function(a, b)
+		if a.dist ~= b.dist then return a.dist < b.dist end
+		return a.id < b.id
+	end)
+	while #model.nearby > NEARBY_MAX do model.nearby[#model.nearby] = nil end
+	-- the arrow was turned elsewhere by hand: the route waits, and the window says how to go back
+	model.off = QL.RouteOff and QL.RouteOff() == true or false
 	return model
 end
 
@@ -279,7 +303,10 @@ local function build()
 	frame.person:SetJustifyH("LEFT")
 	frame.zone = textRow(frame, 11, C.muted)
 	frame.zone:SetJustifyH("LEFT")
-	frame.lines, frame.thens, frame.todos = {}, {}, {}
+	frame.lines, frame.thens, frame.todos, frame.nears = {}, {}, {}, {}
+	-- off the route (the arrow was turned elsewhere by hand): one click goes back
+	frame.back = toolButton(frame, L("Back to route"), 120, function() if QL.ResumeRoute then QL.ResumeRoute() end; QL.RefreshSteps() end, L("The route waits: the arrow goes to its next stop again"))
+	frame.nearHead = textRow(frame, 10, C.accent, true)
 	frame.thenHead = textRow(frame, 10, C.dim, true)
 	frame.todoHead = textRow(frame, 10, C.dim, true)
 	-- "Show all (n)" / "Show fewer" under the THEN list
@@ -360,7 +387,9 @@ local function linePool(pool, i, size, color)
 		row.bar = QL.Theme.Bar(row, 2)
 		row.bar:SetPoint("BOTTOMLEFT", 16, 0)
 		row.bar:SetPoint("BOTTOMRIGHT", 0, 0)
-		row:SetScript("OnClick", function(self) if self.questId then QL.Open(self.questId) end end)
+		row:SetScript("OnClick", function(self)
+			if self.action then self.action() elseif self.questId then QL.Open(self.questId) end
+		end)
 		pool[i] = row
 	end
 	return row
@@ -375,6 +404,7 @@ end
 local function putRow(row, y, text, color, alpha, markFile, markColor, questId, indent, count)
 	indent = indent or 0
 	row.questId = questId
+	row.action = nil
 	row:ClearAllPoints()
 	row:SetPoint("TOPLEFT", 14 + indent, y)
 	row:SetWidth(ROW_W - indent)
@@ -408,8 +438,9 @@ local function showBody(shown)
 		frame[key]:SetShown(shown)
 	end
 	if not shown then
+		frame.back:Hide(); frame.nearHead:Hide()
 		frame.thenHead:Hide(); frame.expand:Hide(); frame.todoHead:Hide(); frame.pace:Hide()
-		hidePool(frame.lines, 1); hidePool(frame.thens, 1); hidePool(frame.todos, 1)
+		hidePool(frame.lines, 1); hidePool(frame.thens, 1); hidePool(frame.todos, 1); hidePool(frame.nears, 1)
 	end
 end
 
@@ -469,6 +500,13 @@ function QL.RefreshSteps()
 	frame.map:SetEnabled(stop.point ~= nil)
 
 	local y = navY - 22 - 14
+	-- off the route: the way back, first thing under the header
+	frame.back:SetShown(model.off == true)
+	if model.off then
+		frame.back:ClearAllPoints()
+		frame.back:SetPoint("TOPLEFT", 14, y)
+		y = y - 32
+	end
 	-- the person and zone of the stop, each in full
 	frame.person:ClearAllPoints()
 	frame.person:SetPoint("TOPLEFT", 14, y)
@@ -495,6 +533,26 @@ function QL.RefreshSteps()
 		end
 	end
 	hidePool(frame.lines, n + 1)
+	-- other work close to you: do it while you are here (a click turns the arrow; the route waits)
+	local near = 0
+	local showNear = #model.nearby > 0 and shownIndex == model.current
+	frame.nearHead:SetShown(showNear)
+	if showNear then
+		y = y - 4
+		frame.nearHead:ClearAllPoints()
+		frame.nearHead:SetPoint("TOPLEFT", 14, y)
+		frame.nearHead:SetText(L("CLOSE BY: DO IT WHILE YOU ARE HERE"))
+		y = y - 16
+		for _, item in ipairs(model.nearby) do
+			near = near + 1
+			local row = linePool(frame.nears, near, 12, C.text)
+			local label = (item.level and ("[" .. item.level .. "] ") or "") .. item.text .. "  ·  " .. QL.FormatDistance(item.dist)
+			y = putRow(row, y, label, C.text, 1, "ring", C.accent, item.id)
+			local id = item.id
+			row.action = function() if QL.SetArrowTarget then QL.SetArrowTarget(id) end; QL.RefreshSteps() end
+		end
+	end
+	hidePool(frame.nears, near + 1)
 	-- then: the first few stops, or all of them (Show all / Show fewer)
 	local t = 0
 	local showThen = #model.thenList > 0 and shownIndex == model.current

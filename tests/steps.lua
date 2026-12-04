@@ -21,7 +21,17 @@ QL.QuestStage = function(id) return stageNow[id] end
 QL.QuestLevel = function(id) return ({ [10] = 10, [11] = 12, [12] = 11 })[id] end
 QL.MapName = function(map) return map == 1 and "Durotar" or nil end
 QL.WhoNames = function(label) return label end
-QL.Locate = function() return nil end
+-- quest 12's work is 80 yd from where you stand (the Locate of a target that carries its quest)
+local NEAR = { [12] = 80 }
+QL.QuestTarget = function(id)
+	if id == 12 then return { kind = "objective", points = { { map = 1, x = 0.4, y = 0.5 } }, questId = 12 } end
+end
+QL.Locate = function(t)
+	if t and t.questId and NEAR[t.questId] then return { dist = NEAR[t.questId] } end
+	return nil
+end
+local offRoute = false
+QL.RouteOff = function() return offRoute end
 QL.QuestStageTarget = function(id, stage)
 	if id == 12 and stage == "objective" then return nil end -- the database knows no place
 	local who = ({ [10] = "Bob", [11] = "Alice", [12] = "Boars" })[id]
@@ -34,7 +44,7 @@ QL.ObjectiveRows = function(id)
 	return {}
 end
 QL.DB().newUI = true
-local ctx = QL.TestContext({ level = 10 })
+local ctx = QL.TestContext({ level = 10, log = { [10] = true, [11] = true, [12] = true } })
 
 local m = QL.StepModel(ctx)
 Check(m ~= nil, "a model for a running route")
@@ -59,6 +69,19 @@ Eq(m.progress.total, 6, "six steps in all")
 Eq(m.progress.done, 1, "one done")
 Check(math.abs(m.progress.fraction - 1 / 6) < 1e-9, "a sixth of the way")
 Check(m.pace:find("+0.4 level", 1, true) and m.pace:find("+?", 1, true), "the pace marks unknown XP: " .. tostring(m.pace))
+
+-- close by: another logged quest's work within reach is offered while you are here
+Eq(#m.nearby, 1, "one other quest has work close by")
+Eq(m.nearby[1].id, 12, "quest 12")
+Eq(m.nearby[1].dist, 80, "80 yd away")
+Eq(m.off, false, "on the route")
+NEAR[12] = 500
+m = QL.StepModel(ctx)
+Eq(#m.nearby, 0, "too far to offer")
+NEAR[12] = 80
+offRoute = true
+Eq(QL.StepModel(ctx).off, true, "off the route: the window can offer the way back")
+offRoute = false
 
 -- the work under an objective step, with its counters
 m = QL.StepModel(ctx)
