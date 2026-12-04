@@ -65,7 +65,7 @@ local function placeOf(stop)
 	local person
 	if t then
 		if step.stage == "objective" then
-			person = QL.WhoNames and QL.WhoNames(t.label or "") or t.label
+			person = QL.QuestTitle(step.id)
 		else
 			person = t.who
 		end
@@ -484,12 +484,14 @@ function QL.RefreshSteps()
 	for _, s in ipairs(stop.steps) do
 		n = n + 1
 		local c = s.done and T.STATUS.done or C.text
-		y = putRow(linePool(frame.lines, n, 12, C.text), y, s.text, c, s.done and 0.8 or 1, s.done and "disc" or "ring", c, s.id)
+		-- the headline already names this quest and its work is listed: no "Do: <same name>" line
+		local asHeadline = s.stage == "objective" and s.objectives and #s.objectives > 0 and stop.person == QL.QuestTitle(s.id)
+		if asHeadline then n = n - 1 else y = putRow(linePool(frame.lines, n, 12, C.text), y, s.text, c, s.done and 0.8 or 1, s.done and "disc" or "ring", c, s.id) end
 		for _, o in ipairs(s.objectives or {}) do
 			n = n + 1
 			local oc = o.done and T.STATUS.done or C.muted
 			local count = o.need and { have = o.have or 0, need = o.need, done = o.done } or nil
-			y = putRow(linePool(frame.lines, n, 11, C.muted), y, o.text, oc, o.done and 0.8 or 1, o.done and "disc" or "ring", oc, s.id, 16, count)
+			y = putRow(linePool(frame.lines, n, 11, C.muted), y, o.text, oc, o.done and 0.8 or 1, o.done and "disc" or "ring", oc, s.id, asHeadline and 0 or 16, count)
 		end
 	end
 	hidePool(frame.lines, n + 1)

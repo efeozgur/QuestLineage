@@ -64,6 +64,7 @@ Check(m.pace:find("+0.4 level", 1, true) and m.pace:find("+?", 1, true), "the pa
 m = QL.StepModel(ctx)
 Eq(m.stops[2].steps[1].objectives ~= nil, true, "an objective step lists its work")
 Eq(#m.stops[2].steps[1].objectives, 2, "two objectives")
+Eq(m.stops[2].person, QL.QuestTitle(10), "a work stop is headed by the quest's name, not a creature")
 Eq(m.stops[2].steps[1].objectives[2].text, "Boar Ribs", "the words without the counter")
 Eq(m.stops[2].steps[1].objectives[2].have, 2, "its count")
 Eq(m.stops[2].steps[1].objectives[2].need, 5, "and what is needed")
