@@ -1,0 +1,88 @@
+-- The Steps window's model: the route's steps as stops, the current one, then, no known place, progress.
+local QL = dofile("tests/stubs.lua")
+assert(loadfile("Steps.lua"))("QuestLineage", QL)
+local Check, Eq = QL.Check, QL.Eq
+
+-- a running route with steps: pick up 10 and 11 at one stop, 10's objective, hand both in, then 12's
+-- objective that nobody knows a place for
+local routeOn = true
+local steps = {
+	{ id = 10, stage = "pickup", stop = 1 }, { id = 11, stage = "pickup", stop = 1 },
+	{ id = 10, stage = "objective", stop = 2 },
+	{ id = 10, stage = "turnin", stop = 3 }, { id = 11, stage = "turnin", stop = 3 },
+	{ id = 12, stage = "objective", stop = 4 },
+}
+local stageNow = { [10] = "objective", [11] = "pickup", [12] = "objective" }
+QL.RouteActive = function() return routeOn end
+QL.RouteInfo = function() return { index = 1, total = 3, order = { 11, 10, 12 } } end
+QL.RouteSteps = function() return steps end
+QL.RouteName = function() return "Route 1 · Durotar" end
+QL.QuestStage = function(id) return stageNow[id] end
+QL.QuestLevel = function(id) return ({ [10] = 10, [11] = 12, [12] = 11 })[id] end
+QL.MapName = function(map) return map == 1 and "Durotar" or nil end
+QL.WhoNames = function(label) return label end
+QL.Locate = function() return nil end
+QL.QuestStageTarget = function(id, stage)
+	if id == 12 and stage == "objective" then return nil end -- the database knows no place
+	local who = ({ [10] = "Bob", [11] = "Alice", [12] = "Boars" })[id]
+	return { kind = stage, label = stage .. ": " .. who, who = who, points = { { map = 1, x = 0.4, y = 0.5 } } }
+end
+QL.QuestsForecast = function() return { xp = 1200, unknown = 1, gain = { levels = 0.4 } } end
+QL.GainText = function() return "+0.4 level" end
+QL.DB().newUI = true
+local ctx = QL.TestContext({ level = 10 })
+
+local m = QL.StepModel(ctx)
+Check(m ~= nil, "a model for a running route")
+Eq(m.title, "Route 1 · Durotar", "the route's name")
+Eq(m.band, "10-12", "the level band of its quests")
+Eq(m.total, 4, "four stops")
+Eq(m.current, 1, "11 is not picked up yet: the first stop is the current one")
+Eq(#m.stop.steps, 2, "two steps at that stop")
+Eq(m.stop.steps[1].done, true, "10's pick-up is done (it is past that stage)")
+Eq(m.stop.steps[2].done, false, "11's is not")
+Eq(m.stop.zone, "Durotar", "its zone")
+Check(m.stop.person == "Alice", "the person for the step still to do (11): " .. tostring(m.stop.person))
+Check(m.stop.steps[2].text:find("Loop A", 1, true), "a line names the quest: " .. m.stop.steps[2].text)
+
+-- then, and what has no known place
+Eq(#m.thenList, 3, "three stops come then")
+Eq(m.more, 0, "none beyond")
+Eq(#m.todo, 1, "one step has no known place")
+Eq(m.todo[1].id, 12, "quest 12's objective")
+Eq(m.stops[4].known, false, "said unknown, not guessed")
+Eq(m.progress.total, 6, "six steps in all")
+Eq(m.progress.done, 1, "one done")
+Check(math.abs(m.progress.fraction - 1 / 6) < 1e-9, "a sixth of the way")
+Check(m.pace:find("+0.4 level", 1, true) and m.pace:find("+?", 1, true), "the pace marks unknown XP: " .. tostring(m.pace))
+
+-- 11 is picked up: the stop is done and the next one is current
+stageNow[11] = "objective"
+m = QL.StepModel(ctx)
+Eq(m.current, 2, "the pick-up stop is done: the objective stop is the current one")
+Eq(m.progress.done, 2, "two steps done")
+Eq(#m.thenList, 2, "two stops then")
+
+-- everything but the last: the last stop stays current
+stageNow = { [10] = nil, [11] = nil, [12] = "objective" }
+m = QL.StepModel(ctx)
+Eq(m.current, 4, "only quest 12 is left")
+Eq(#m.thenList, 0, "nothing then")
+
+-- without steps (plain ticks): one stop per quest at the stage it is in now
+stageNow = { [10] = "objective", [11] = "pickup", [12] = "objective" }
+QL.RouteSteps = function() return nil end
+m = QL.StepModel(ctx)
+Eq(m.total, 3, "one stop per quest")
+Eq(m.stops[1].steps[1].id, 11, "in the route's order")
+Eq(m.stops[1].steps[1].stage, "pickup", "at its current stage")
+
+-- no route, no model; the window only stands in with the setting on
+routeOn = false
+Eq(QL.StepModel(ctx), nil, "no route: no model")
+routeOn = true
+Eq(QL.StepsActive(), true, "newUI on with a route: the window stands in")
+QL.DB().newUI = false
+Eq(QL.StepsActive(), false, "newUI off: the classic window stays")
+
+print("steps: ok")

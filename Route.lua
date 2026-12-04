@@ -820,6 +820,16 @@ function QL.AddRouteQuest(id, expected)
 	return true
 end
 
+-- The staged route's steps { {id, stage, stop} } as a copy, nil for a route without steps (plain ticks):
+-- what the Steps window (Steps.lua) lists. Each step stays in the list; whether it is done follows
+-- the quest's stage (QL.QuestStage).
+function QL.RouteSteps()
+	if not route or type(route.steps) ~= "table" or #route.steps == 0 then return nil end
+	local out = {}
+	for i, s in ipairs(route.steps) do out[i] = { id = s.id, stage = s.stage, stop = s.stop } end
+	return out
+end
+
 -- { index = stop number now, total = stops at the start, next = quest id, order = planned ids }
 function QL.RouteInfo()
 	if not route or not route.plan then return nil end

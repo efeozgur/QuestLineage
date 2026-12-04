@@ -2099,6 +2099,8 @@ end
 function QL.RefreshCurrent(flashes)
 	if not frame then return end
 	if QL.DB().currentQuest == false then frame:Hide(); return end
+	-- the new Steps window stands in for this one while a route runs (setting newUI, Steps.lua)
+	if QL.StepsActive and QL.StepsActive() then frame:Hide(); return end
 	local ctx = QL.Context()
 	-- setting currentSection (on): the "Do now" part (label, title, objectives, guide); off = the list alone
 	local id = QL.DB().currentSection ~= false and QL.CurrentQuest(ctx) or nil

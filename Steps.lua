@@ -1,0 +1,481 @@
+-- The Steps window: the running route as one step at a time (the redesign's first piece, setting newUI).
+--   QL.StepModel(ctx)  pure: { title, band, index, total, current, stop, thenList, more, todo, progress, pace }
+--   QL.StepsActive()   the window stands in for the quest window (newUI on, a route running)
+--   window QuestLineageSteps: the step's person and zone, what to do there (with ticks), what comes
+--   then, what has no known place, how far the route is and where it leaves your level.
+-- It reads the route and the plan's own functions; it changes nothing but through them (postpone, stop).
+-- Only post-hooks; its texts go through QL.L; no GameTooltip (QL.Tip).
+
+local _, QL = ...
+QL = QL or {}
+
+local function L(s) return QL.L and QL.L(s) or s end
+
+local VERB = { pickup = "Pick up", objective = "Do", turnin = "Turn in" }
+local THEN_MAX, TODO_MAX = 3, 4
+
+-- the model ---------------------------------------------------------------------------------------
+
+local function rank(stage)
+	local r = QL.PLAN_RANK or { pickup = 1, objective = 2, turnin = 3 }
+	return r[stage] or 0
+end
+
+-- a step is done once its quest is past that stage (or handed in)
+local function stepDone(step, ctx)
+	local now = QL.QuestStage(step.id, ctx)
+	if now == nil then return true end
+	return rank(now) > rank(step.stage)
+end
+
+-- the route's steps grouped into stops: the plan's own stops when it has steps, else one stop per quest
+-- at the stage it is in now
+local function stopsOf(info, ctx)
+	local steps = QL.RouteSteps and QL.RouteSteps()
+	local stops, byKey = {}, {}
+	if steps then
+		for _, s in ipairs(steps) do
+			local key = s.stop or ("q" .. s.id .. s.stage)
+			local stop = byKey[key]
+			if not stop then stop = { steps = {} }; byKey[key] = stop; stops[#stops + 1] = stop end
+			stop.steps[#stop.steps + 1] = { id = s.id, stage = s.stage }
+		end
+	else
+		for _, id in ipairs(info.order or {}) do
+			local stage = QL.QuestStage(id, ctx)
+			if stage then stops[#stops + 1] = { steps = { { id = id, stage = stage } } } end
+		end
+	end
+	return stops
+end
+
+local function lineText(step)
+	local title = QL.QuestTitle(step.id)
+	return L(VERB[step.stage] or "Do") .. ": " .. title
+end
+
+-- who and where for a stop: the first step still to do, its person (pick up, turn in) or the names
+-- of its objectives, the zone of its nearest place, and that place; known = a place was found
+local function placeOf(stop)
+	local step
+	for _, s in ipairs(stop.steps) do if not s.done then step = s; break end end
+	step = step or stop.steps[1]
+	if not step then return nil, nil, nil, false end
+	local t = QL.QuestStageTarget and QL.QuestStageTarget(step.id, step.stage)
+	local person
+	if t then
+		if step.stage == "objective" then
+			person = QL.WhoNames and QL.WhoNames(t.label or "") or t.label
+		else
+			person = t.who
+		end
+	end
+	local point
+	if t and t.points and #t.points > 0 then
+		local loc = QL.Locate and QL.Locate(t)
+		point = loc and loc.point or t.points[1]
+	end
+	local zone = point and point.map and QL.MapName and QL.MapName(point.map) or nil
+	if person == "" then person = nil end
+	return person, zone, point, point ~= nil
+end
+
+function QL.StepModel(ctx)
+	ctx = ctx or QL.Context()
+	local info = QL.RouteActive and QL.RouteActive() and QL.RouteInfo and QL.RouteInfo()
+	if not info then return nil end
+	local stops = stopsOf(info, ctx)
+	if #stops == 0 then return nil end
+	local doneSteps, totalSteps = 0, 0
+	for _, stop in ipairs(stops) do
+		stop.done = true
+		for _, s in ipairs(stop.steps) do
+			s.done = stepDone(s, ctx)
+			s.text = lineText(s)
+			totalSteps = totalSteps + 1
+			if s.done then doneSteps = doneSteps + 1 else stop.done = false end
+		end
+		stop.person, stop.zone, stop.point, stop.known = placeOf(stop)
+	end
+	-- the current stop = the first with work left; none left = the last one
+	local current = #stops
+	for i, stop in ipairs(stops) do if not stop.done then current = i; break end end
+	local model = { stops = stops, current = current, index = current, total = #stops, stop = stops[current] }
+	model.title = QL.RouteName and QL.RouteName() or L("Route")
+	-- the level band of the quests in it
+	local lo, hi
+	local ids, seen = {}, {}
+	for _, stop in ipairs(stops) do
+		for _, s in ipairs(stop.steps) do
+			if not seen[s.id] then
+				seen[s.id] = true
+				if not s.done or QL.QuestStage(s.id, ctx) then ids[#ids + 1] = s.id end
+				local lv = QL.QuestLevel and QL.QuestLevel(s.id)
+				if type(lv) == "number" then lo = math.min(lo or lv, lv); hi = math.max(hi or lv, lv) end
+			end
+		end
+	end
+	if lo then model.band = lo == hi and tostring(lo) or (lo .. "-" .. hi) end
+	-- what comes after the current stop, and the steps with no known place
+	model.thenList, model.more = {}, 0
+	for i = current + 1, #stops do
+		local stop = stops[i]
+		if not stop.done then
+			if #model.thenList < THEN_MAX then
+				model.thenList[#model.thenList + 1] = { index = i, person = stop.person, zone = stop.zone, text = stop.steps[1].text, known = stop.known }
+			else
+				model.more = model.more + 1
+			end
+		end
+	end
+	model.todo = {}
+	for _, stop in ipairs(stops) do
+		if not stop.done and not stop.known then
+			for _, s in ipairs(stop.steps) do
+				if not s.done and #model.todo < TODO_MAX then model.todo[#model.todo + 1] = { id = s.id, stage = s.stage, text = s.text } end
+			end
+		end
+	end
+	model.progress = { done = doneSteps, total = totalSteps, fraction = totalSteps > 0 and (doneSteps / totalSteps) or 0 }
+	-- where the route leaves your level (an estimate from the quests' XP; unknown XP is said so)
+	if QL.QuestsForecast and QL.GainText and #ids > 0 then
+		local f = QL.QuestsForecast(ids, ctx)
+		if f and f.gain and f.xp > 0 then
+			model.pace = QL.GainText(f.gain) .. (f.unknown > 0 and " +?" or "")
+		end
+	end
+	return model
+end
+
+-- the window ----------------------------------------------------------------------------------------
+
+local W = 340
+local frame, viewIndex, lastModel
+
+function QL.StepsActive()
+	return QL.DB().newUI == true and QL.RouteActive and QL.RouteActive() == true
+end
+
+local function savePoint()
+	if not frame then return end
+	local point, _, relPoint, x, y = frame:GetPoint(1)
+	QL.DB().stepsPoint = { point, relPoint, x, y }
+end
+
+local function textRow(parent, size, color, bold)
+	local T = QL.Theme
+	return T.Text(parent, size, color, nil, bold)
+end
+
+local function toolButton(parent, label, w, onClick, tipText)
+	local T, C = QL.Theme, QL.Theme.HUD
+	local b = T.Button(parent, w, 22)
+	b:SetLabel(label)
+	b:SetScript("OnClick", onClick)
+	b:HookScript("OnEnter", function(self)
+		if not tipText then return end
+		local tip = QL.Tip(); tip:SetOwner(self, "ANCHOR_BOTTOM")
+		tip:AddLine(tipText, 1, 1, 1)
+		tip:Show()
+	end)
+	b:HookScript("OnLeave", function() QL.Tip():Hide() end)
+	return b
+end
+
+local function openSearch()
+	if QL.ToggleWindow and not (QuestLineageFrame and QuestLineageFrame.IsShown and QuestLineageFrame:IsShown()) then QL.ToggleWindow() end
+	if QL.ShowPage then QL.ShowPage("search") end
+end
+
+local function build()
+	local T, C = QL.Theme, QL.Theme.HUD
+	frame = CreateFrame("Frame", "QuestLineageSteps", UIParent)
+	frame:SetWidth(W)
+	frame:SetHeight(200)
+	local p = QL.DB().stepsPoint
+	if type(p) == "table" and p[1] then frame:SetPoint(p[1], UIParent, p[2], p[3], p[4]) else frame:SetPoint("RIGHT", UIParent, "RIGHT", -40, 80) end
+	frame:SetFrameStrata("MEDIUM")
+	frame:SetClampedToScreen(true)
+	frame:SetMovable(true)
+	frame:EnableMouse(true)
+	frame:RegisterForDrag("LeftButton")
+	frame:SetScript("OnDragStart", function(self) if not QL.DB().currentLocked then self:StartMoving() end end)
+	frame:SetScript("OnDragStop", function(self) self:StopMovingOrSizing(); savePoint() end)
+	frame.bg = T.Fill(frame, { QL.Theme.PanelA(0.94) })
+	T.Border(frame, C.line)
+	local top = frame:CreateTexture(nil, "ARTWORK")
+	top:SetTexture(T.WHITE)
+	top:SetPoint("TOPLEFT", 1, -1); top:SetPoint("TOPRIGHT", -1, -1)
+	top:SetHeight(2)
+	T.Gradient(top, "HORIZONTAL", C.accent, C.accent2)
+	-- header: the route and the level band of its quests
+	frame.title = textRow(frame, 12, C.text, true)
+	frame.title:SetPoint("TOPLEFT", 14, -12)
+	frame.band = textRow(frame, 11, C.muted)
+	frame.band:SetPoint("TOPRIGHT", -14, -12)
+	frame.band:SetJustifyH("RIGHT")
+	frame.title:SetPoint("RIGHT", frame.band, "LEFT", -8, 0)
+	frame.title:SetJustifyH("LEFT")
+	-- the step counter with arrows, and the tools
+	frame.prev = toolButton(frame, "<", 22, function() QL.StepsBrowse(-1) end, L("Previous stop"))
+	frame.prev:SetPoint("TOPLEFT", 12, -34)
+	frame.counter = T.Button(frame, 56, 22)
+	frame.counter:SetPoint("LEFT", frame.prev, "RIGHT", 4, 0)
+	frame.counter:SetScript("OnClick", function() QL.StepsBrowse(nil) end)
+	frame.next = toolButton(frame, ">", 22, function() QL.StepsBrowse(1) end, L("Next stop"))
+	frame.next:SetPoint("LEFT", frame.counter, "RIGHT", 4, 0)
+	frame.more = toolButton(frame, "...", 28, function() QL.StepsMenu() end, L("More"))
+	frame.more:SetPoint("TOPRIGHT", -12, -34)
+	frame.search = toolButton(frame, L("Search"), 54, openSearch, L("Search quests, creatures and items"))
+	frame.search:SetPoint("RIGHT", frame.more, "LEFT", -4, 0)
+	frame.map = toolButton(frame, L("Map"), 40, function()
+		local stop = lastModel and lastModel.stops[viewIndex or lastModel.current]
+		if stop and stop.point and QL.ShowSpotOnWorldMap then QL.ShowSpotOnWorldMap(stop.point) end
+	end, L("Show this stop on the map"))
+	frame.map:SetPoint("RIGHT", frame.search, "LEFT", -4, 0)
+	frame.skip = toolButton(frame, L("Skip"), 40, function()
+		local stop = lastModel and lastModel.stops[lastModel.current]
+		local step
+		for _, s in ipairs(stop and stop.steps or {}) do if not s.done then step = s; break end end
+		if step and QL.PostponeCurrent then QL.PostponeCurrent(step.id) end
+	end, L("Do this stop later: it goes to the end of the route"))
+	frame.skip:SetPoint("RIGHT", frame.map, "LEFT", -4, 0)
+	-- the step card
+	frame.person = textRow(frame, 15, C.text, true)
+	frame.person:SetJustifyH("LEFT")
+	frame.zone = textRow(frame, 11, C.muted)
+	frame.zone:SetJustifyH("LEFT")
+	frame.lines, frame.thens, frame.todos = {}, {}, {}
+	frame.thenHead = textRow(frame, 10, C.dim, true)
+	frame.todoHead = textRow(frame, 10, C.dim, true)
+	frame.moreText = textRow(frame, 11, C.dim)
+	frame.pace = textRow(frame, 11, C.muted)
+	frame.pace:SetJustifyH("LEFT")
+	frame.bar = T.Bar(frame, 4)
+	frame.percent = textRow(frame, 11, C.text, true)
+	frame.percent:SetJustifyH("RIGHT")
+	frame:Hide()
+end
+
+local function linePool(pool, i, size, color)
+	local T = QL.Theme
+	local row = pool[i]
+	if not row then
+		row = CreateFrame("Button", nil, frame)
+		row:SetHeight(18)
+		row.mark = row:CreateTexture(nil, "ARTWORK")
+		row.mark:SetTexture("Interface\\AddOns\\QuestLineage\\Media\\ring")
+		row.mark:SetSize(10, 10)
+		row.mark:SetPoint("LEFT", 0, 0)
+		row.text = textRow(row, size, color)
+		row.text:SetPoint("LEFT", 16, 0)
+		row.text:SetPoint("RIGHT", row, "RIGHT", 0, 0)
+		row.text:SetJustifyH("LEFT")
+		if row.text.SetWordWrap then row.text:SetWordWrap(false) end
+		row:SetScript("OnClick", function(self) if self.questId then QL.Open(self.questId) end end)
+		pool[i] = row
+	end
+	return row
+end
+
+local function hidePool(pool, from)
+	for i = from, #pool do pool[i]:Hide() end
+end
+
+-- draw the model; `index` is the stop shown (the current one unless browsing)
+function QL.RefreshSteps()
+	if not QL.StepsActive() then
+		if frame then frame:Hide() end
+		return
+	end
+	if not frame then
+		if not CreateFrame then return end
+		local ok, err = pcall(build)
+		if not ok then QL.Debug("steps build: " .. tostring(err)); return end
+	end
+	local T, C = QL.Theme, QL.Theme.HUD
+	local model = QL.StepModel()
+	if not model then frame:Hide(); return end
+	lastModel = model
+	if viewIndex and (viewIndex < 1 or viewIndex > model.total) then viewIndex = nil end
+	local shownIndex = viewIndex or model.current
+	local stop = model.stops[shownIndex]
+	model.index = shownIndex
+	frame.title:SetText(model.title)
+	frame.band:SetText(model.band and (L("Lv %s"):format(model.band)) or "")
+	frame.counter:SetLabel(("%d / %d"):format(shownIndex, model.total))
+	frame.counter:SetActive(shownIndex == model.current)
+	frame.prev:SetEnabled(shownIndex > 1)
+	frame.next:SetEnabled(shownIndex < model.total)
+	frame.map:SetEnabled(stop.point ~= nil)
+
+	local y = -66
+	-- the person and zone of the stop
+	frame.person:ClearAllPoints()
+	frame.person:SetPoint("TOPLEFT", 14, y)
+	frame.person:SetPoint("RIGHT", frame, "RIGHT", -14, 0)
+	frame.person:SetText(stop.person or QL.QuestTitle(stop.steps[1].id))
+	y = y - 20
+	frame.zone:ClearAllPoints()
+	frame.zone:SetPoint("TOPLEFT", 14, y)
+	frame.zone:SetPoint("RIGHT", frame, "RIGHT", -14, 0)
+	frame.zone:SetText(stop.zone or L("place not known"))
+	frame.zone:SetTextColor(unpack(stop.zone and C.muted or C.dim))
+	y = y - 22
+	-- what to do there, each with its tick
+	local n = 0
+	for _, s in ipairs(stop.steps) do
+		n = n + 1
+		local row = linePool(frame.lines, n, 12, C.text)
+		row.questId = s.id
+		row:ClearAllPoints()
+		row:SetPoint("TOPLEFT", 14, y)
+		row:SetPoint("TOPRIGHT", -14, y)
+		row.text:SetText(s.text)
+		local c = s.done and T.STATUS.done or C.text
+		row.text:SetTextColor(c[1], c[2], c[3], s.done and 0.8 or 1)
+		row.mark:SetTexture("Interface\\AddOns\\QuestLineage\\Media\\" .. (s.done and "disc" or "ring"))
+		row.mark:SetVertexColor(c[1], c[2], c[3], 1)
+		row:Show()
+		y = y - 20
+	end
+	hidePool(frame.lines, n + 1)
+	-- then
+	local t = 0
+	frame.thenHead:SetShown(#model.thenList > 0 and shownIndex == model.current)
+	if #model.thenList > 0 and shownIndex == model.current then
+		y = y - 6
+		frame.thenHead:ClearAllPoints()
+		frame.thenHead:SetPoint("TOPLEFT", 14, y)
+		frame.thenHead:SetText(L("THEN"))
+		y = y - 16
+		for _, item in ipairs(model.thenList) do
+			t = t + 1
+			local row = linePool(frame.thens, t, 11, C.muted)
+			row.questId = nil
+			row:ClearAllPoints()
+			row:SetPoint("TOPLEFT", 14, y)
+			row:SetPoint("TOPRIGHT", -14, y)
+			local who = item.person or item.text
+			row.text:SetText(who .. (item.zone and ("  ·  " .. item.zone) or ""))
+			row.text:SetTextColor(C.muted[1], C.muted[2], C.muted[3], 1)
+			row.mark:SetTexture("Interface\\AddOns\\QuestLineage\\Media\\ring")
+			row.mark:SetVertexColor(C.dim[1], C.dim[2], C.dim[3], 1)
+			row:Show()
+			y = y - 18
+		end
+		if model.more > 0 then
+			frame.moreText:ClearAllPoints()
+			frame.moreText:SetPoint("TOPLEFT", 30, y)
+			frame.moreText:SetText(L("+%d more"):format(model.more))
+			frame.moreText:Show()
+			y = y - 18
+		else
+			frame.moreText:Hide()
+		end
+	else
+		frame.moreText:Hide()
+	end
+	hidePool(frame.thens, t + 1)
+	-- steps with no known place: said so, never guessed
+	local d = 0
+	frame.todoHead:SetShown(#model.todo > 0)
+	if #model.todo > 0 then
+		y = y - 8
+		frame.todoHead:ClearAllPoints()
+		frame.todoHead:SetPoint("TOPLEFT", 14, y)
+		frame.todoHead:SetText(L("STILL TO DO, PLACE UNKNOWN"))
+		y = y - 16
+		for _, item in ipairs(model.todo) do
+			d = d + 1
+			local row = linePool(frame.todos, d, 11, C.muted)
+			row.questId = item.id
+			row:ClearAllPoints()
+			row:SetPoint("TOPLEFT", 14, y)
+			row:SetPoint("TOPRIGHT", -14, y)
+			row.text:SetText(item.text)
+			row.text:SetTextColor(C.muted[1], C.muted[2], C.muted[3], 1)
+			row.mark:SetTexture("Interface\\AddOns\\QuestLineage\\Media\\ring")
+			row.mark:SetVertexColor(T.STATUS.toolow[1], T.STATUS.toolow[2], T.STATUS.toolow[3], 1)
+			row:Show()
+			y = y - 18
+		end
+	end
+	hidePool(frame.todos, d + 1)
+	-- the footer: where the route leaves you, and how far it is
+	y = y - 12
+	frame.pace:ClearAllPoints()
+	frame.pace:SetPoint("TOPLEFT", 14, y)
+	frame.pace:SetPoint("RIGHT", frame, "RIGHT", -14, 0)
+	frame.pace:SetText(model.pace or "")
+	frame.pace:SetShown(model.pace ~= nil)
+	if model.pace then y = y - 18 end
+	frame.bar:ClearAllPoints()
+	frame.bar:SetPoint("TOPLEFT", 14, y - 4)
+	frame.bar:SetPoint("TOPRIGHT", -56, y - 4)
+	frame.bar:SetValue(model.progress.fraction)
+	frame.percent:ClearAllPoints()
+	frame.percent:SetPoint("TOPRIGHT", -14, y)
+	frame.percent:SetText(("%d%%"):format(math.floor(model.progress.fraction * 100)))
+	y = y - 22
+	frame:SetHeight(-y + 8)
+	frame:Show()
+end
+
+-- ‹ ›: browse the stops (nil = back to the current one); a state change sets the view back
+function QL.StepsBrowse(delta)
+	if not lastModel then return end
+	if delta == nil then viewIndex = nil
+	else viewIndex = math.max(1, math.min(lastModel.total, (viewIndex or lastModel.current) + delta)) end
+	QL.RefreshSteps()
+end
+
+-- the ... menu: stop the guide, My routes, Settings, the classic interface
+function QL.StepsMenu()
+	local T, C = QL.Theme, QL.Theme.HUD
+	if not frame then return end
+	if not frame.menu then
+		local m = CreateFrame("Frame", nil, frame)
+		m:SetFrameLevel(frame:GetFrameLevel() + 20)
+		m:SetWidth(180)
+		T.Fill(m, { QL.Theme.PanelA(0.98) })
+		T.Border(m, C.line)
+		m.items = {}
+		local entries = {
+			{ L("Stop the guide"), function() if QL.StopRoute then QL.StopRoute() end end },
+			{ L("My routes"), function() if QL.ShowRoutesWindow then QL.ShowRoutesWindow() end end },
+			{ L("Settings"), function() if QL.OpenOptions then QL.OpenOptions() end end },
+			{ L("Classic interface"), function() QL.Set("newUI", false) end },
+		}
+		for i, e in ipairs(entries) do
+			local b = T.Button(m, 168, 22)
+			b:SetLabel(e[1])
+			b:SetPoint("TOPLEFT", 6, -6 - (i - 1) * 26)
+			b:SetScript("OnClick", function() m:Hide(); e[2]() end)
+			m.items[i] = b
+		end
+		m:SetHeight(12 + #entries * 26)
+		m:Hide()
+		frame.menu = m
+	end
+	local m = frame.menu
+	m:ClearAllPoints()
+	m:SetPoint("TOPRIGHT", frame.more, "BOTTOMRIGHT", 0, -4)
+	m:SetShown(not m:IsShown())
+end
+
+-- events: the model is rebuilt on the quest log and route changes (once per burst, as everything here)
+local function onChange()
+	viewIndex = nil
+	if QL.RefreshSteps then QL.RefreshSteps() end
+	-- while the Steps window stands in, the quest window steps aside (and comes back with the route's end)
+	if QL.RefreshCurrent then pcall(QL.RefreshCurrent) end
+end
+QL.On("STATE_CHANGED", onChange)
+QL.On("ROUTE_CHANGED", onChange)
+QL.On("ARROW_CHANGED", function() if QL.RefreshSteps then QL.RefreshSteps() end end)
+QL.On("SETTING_CHANGED", function(key) if key == "newUI" then onChange() end end)
+QL.Event("PLAYER_LOGIN", function()
+	local ok, err = pcall(QL.RefreshSteps)
+	if not ok then QL.Debug("steps: " .. tostring(err)) end
+end)

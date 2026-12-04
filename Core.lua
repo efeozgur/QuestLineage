@@ -154,6 +154,7 @@ QL.defaults = {
 	questActionsCollapsed = false, -- that panel folded down to its header
 	currentLogZoneSort = "distance", -- order of the zone headings after yours: distance | name
 	bagMarksLater = true, -- a soft blue bag mark on items a quest you will take asks for (Items.lua)
+	newUI = false,        -- the new Steps window in place of the quest window while a route runs (Steps.lua); off while it is built
 	itemSaleWarning = true, -- a card when you sell an item a quest of yours (or a coming one) needs (Items.lua)
 	questieIcons = true,   -- the zone map in the window also draws the icons Questie has on that map (Details.lua QuestieIcons)
 	followQuestie = true, -- with Questie ready, a quest not on its list of available quests is not offered either (Details.lua QuestieAvailable)

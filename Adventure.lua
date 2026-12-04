@@ -87,6 +87,8 @@ local function whoNames(label)
 	return table.concat(names, ", ")
 end
 
+QL.WhoNames = whoNames -- shared with the Steps window (Steps.lua)
+
 -- where it happens: the step labels (giver, objective, finisher), each once
 local function stopPlace(stop)
 	local seen, out = {}, {}

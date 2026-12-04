@@ -156,7 +156,7 @@ Settings = { RegisterCanvasLayoutCategory = function() return { GetID = function
 -- Load ------------------------------------------------------------------------------
 QuestLineageDB = nil
 local QL = {}
-for _, file in ipairs({ "Core.lua", "Locale.lua", "Data.lua", "Zone.lua", "State.lua", "Chain.lua", "Details.lua", "Nav.lua", "Theme.lua", "Brand.lua", "Tree.lua", "Inspector.lua", "ZoneMap.lua", "Window.lua", "Adventure.lua", "Arrow.lua", "Route.lua", "Plan.lua", "MapRoute.lua", "Services.lua", "Travel.lua", "FlightTimer.lua", "FlightCard.lua", "QuickBar.lua", "Toast.lua", "Current.lua", "ZoneProgress.lua", "TurnIns.lua", "Spells.lua", "QuestActions.lua", "Plates.lua", "QuestAreas.lua", "Corpse.lua", "QuestIcons.lua", "Paths.lua", "FDRDungeons.lua", "FDRFloors.lua", "FDREncounters.lua", "FDRTaxiNodes.lua", "DungeonLocator.lua", "DungeonMap.lua", "DungeonRoute.lua", "Nearby.lua", "MyQuests.lua", "Trainer.lua", "Gather.lua", "Gear.lua", "Auction.lua", "QuestCard.lua", "MinimapButton.lua", "Hooks.lua", "Items.lua", "Options.lua", "WhatsNew.lua", "Tour.lua" }) do
+for _, file in ipairs({ "Core.lua", "Locale.lua", "Data.lua", "Zone.lua", "State.lua", "Chain.lua", "Details.lua", "Nav.lua", "Theme.lua", "Brand.lua", "Tree.lua", "Inspector.lua", "ZoneMap.lua", "Window.lua", "Adventure.lua", "Arrow.lua", "Route.lua", "Plan.lua", "MapRoute.lua", "Services.lua", "Travel.lua", "FlightTimer.lua", "FlightCard.lua", "QuickBar.lua", "Toast.lua", "Current.lua", "Steps.lua", "ZoneProgress.lua", "TurnIns.lua", "Spells.lua", "QuestActions.lua", "Plates.lua", "QuestAreas.lua", "Corpse.lua", "QuestIcons.lua", "Paths.lua", "FDRDungeons.lua", "FDRFloors.lua", "FDREncounters.lua", "FDRTaxiNodes.lua", "DungeonLocator.lua", "DungeonMap.lua", "DungeonRoute.lua", "Nearby.lua", "MyQuests.lua", "Trainer.lua", "Gather.lua", "Gear.lua", "Auction.lua", "QuestCard.lua", "MinimapButton.lua", "Hooks.lua", "Items.lua", "Options.lua", "WhatsNew.lua", "Tour.lua" }) do
 	assert(loadfile(file))("QuestLineage", QL)
 	if file == "Core.lua" then QL0.UseTestBaseline(QL) end -- the settings the tests were written against
 end
@@ -5602,4 +5602,33 @@ end)()
 	Check(routeNote(2) and routeNote(2):find("In your route", 1, true), "a stop: " .. tostring(routeNote(2)))
 	Check(routeNote(3) and routeNote(3):find("Not in your route", 1, true), "not a stop: " .. tostring(routeNote(3)))
 	QL.StopRoute()
+end)()
+
+-- the Steps window (newUI): a running route as one step at a time; the quest window steps aside
+;(function()
+	QL.StopRoute()
+	QL.DB().newUI = false
+	QL.StartRoute({ 5, 2 }, true)
+	QL.RefreshSteps()
+	local w = rawget(_G, "QuestLineageSteps")
+	Check(not w or not w:IsShown(), "newUI off: no Steps window")
+	QL.DB().newUI = true
+	Check(QL.StepsActive(), "newUI on with a route: it stands in")
+	QL.RefreshSteps()
+	w = rawget(_G, "QuestLineageSteps")
+	Check(w and w:IsShown(), "the Steps window shows")
+	Eq(w.title.text, QL.RouteName(), "its title is the route's name")
+	Check((w.person.text or "") ~= "", "it names the person or quest of the stop: " .. tostring(w.person.text))
+	local cur = rawget(_G, "QuestLineageCurrent")
+	if cur then
+		QL.RefreshCurrent()
+		Check(not cur:IsShown(), "the quest window steps aside while it shows")
+	end
+	QL.StepsBrowse(1)
+	Check(w:IsShown(), "browsing keeps it")
+	QL.StepsBrowse(nil)
+	QL.StopRoute()
+	QL.RefreshSteps()
+	Check(not w:IsShown(), "the route ends: the window goes")
+	QL.DB().newUI = false
 end)()

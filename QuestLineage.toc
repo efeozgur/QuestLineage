@@ -50,6 +50,7 @@ FlightCard.lua
 QuickBar.lua
 Toast.lua
 Current.lua
+Steps.lua
 ZoneProgress.lua
 TurnIns.lua
 QuestActions.lua
