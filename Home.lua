@@ -11,7 +11,8 @@ QL = QL or {}
 local function L(s) return QL.L and QL.L(s) or s end
 
 local PANEL_W = 400 -- the detail panel on the right
-local OTHERS_MAX = 4
+local OTHERS_MAX = 3
+local SHIFT = 80 -- the row of quest counts above the cards
 
 -- the data -----------------------------------------------------------------------------------------
 
@@ -96,8 +97,25 @@ function QL.BuildHome(f, left, top)
 	page.sub = T.Text(page, 13, C.muted)
 	page.sub:SetPoint("TOPLEFT", page.title, "BOTTOMLEFT", 0, -8)
 
+	-- quest counts: what waits for you, each a button to its tab on the Quests page
+	page.tiles = {}
+	for i, key in ipairs({ "ready", "available", "nearby", "log" }) do
+		local b = CreateFrame("Button", nil, page)
+		b:SetPoint("TOPLEFT", 32 + (i - 1) * 4, -112) -- spread in RenderHome
+		b:SetSize(120, 64)
+		b.key = key
+		b.face = T.RoundCard(b, C.card, C.line, 10)
+		b.num = T.Text(b, 22, C.text, nil, true)
+		b.num:SetPoint("TOPLEFT", 16, -10)
+		b.cap = T.Text(b, 11, C.muted)
+		b.cap:SetPoint("BOTTOMLEFT", 16, 10)
+		b:SetScript("OnEnter", function(self) self.face:SetFill(C.cardHover); self.face:SetLine(C.muted) end)
+		b:SetScript("OnLeave", function(self) self.face:SetFill(C.card); self.face:SetLine(C.line) end)
+		b:SetScript("OnClick", function(self) QL.Set("questsTab", self.key == "log" and "log" or self.key); QL.ShowPage("quests") end)
+		page.tiles[i] = b
+	end
 	-- the running route
-	page.active = card(page, -112, 140)
+	page.active = card(page, -112 - SHIFT, 140)
 	local a = page.active
 	a.bar = T.Bar(a, 4)
 	a.bar:SetPoint("BOTTOMLEFT", 24, 28)
@@ -113,7 +131,7 @@ function QL.BuildHome(f, left, top)
 	a.menu:SetScript("OnClick", function() if QL.ShowRoutesWindow then QL.ShowRoutesWindow() end end)
 
 	-- the suggestion
-	page.next = card(page, -272, 132, true)
+	page.next = card(page, -272 - SHIFT, 132, true)
 	local n = page.next
 	n.go = T.ModernButton(n, 96, 34, true)
 	n.go:SetPoint("RIGHT", -24, 0)
@@ -127,12 +145,12 @@ function QL.BuildHome(f, left, top)
 
 	-- other regions for your level
 	page.othersHead = T.Text(page, 10, C.dim, nil, true)
-	page.othersHead:SetPoint("TOPLEFT", 32, -424)
+	page.othersHead:SetPoint("TOPLEFT", 32, -424 - SHIFT)
 	page.others = {}
 	for i = 1, OTHERS_MAX do
 		local r = CreateFrame("Button", nil, page)
-		r:SetPoint("TOPLEFT", 32, -446 - (i - 1) * 46)
-		r:SetPoint("TOPRIGHT", page, "TOPRIGHT", -(PANEL_W + 48), -446 - (i - 1) * 46)
+		r:SetPoint("TOPLEFT", 32, -446 - SHIFT - (i - 1) * 46)
+		r:SetPoint("TOPRIGHT", page, "TOPRIGHT", -(PANEL_W + 48), -446 - SHIFT - (i - 1) * 46)
 		r:SetHeight(40)
 		r.face = T.RoundCard(r, C.card, C.line, 8)
 		r.name = T.Text(r, 13, C.text, nil, true)
@@ -208,6 +226,22 @@ function QL.RenderHome()
 	if data.class then who[#who + 1] = data.class end
 	if data.zone then who[#who + 1] = data.zone end
 	page.sub:SetText(table.concat(who, "  ·  "))
+	-- quest counts
+	local okc, qd = pcall(QL.QuestsPageData)
+	local counts = okc and qd and qd.counts or {}
+	local caps = { ready = L("Ready to turn in"), available = L("Available"), nearby = L("Nearby"), log = L("In your log") }
+	local tw = (page:GetWidth() or 0) - (PANEL_W + 48) - 32
+	if type(tw) ~= "number" or tw < 400 then tw = 640 end
+	local tileW = math.floor((tw - 3 * 10) / 4)
+	for i, b in ipairs(page.tiles) do
+		b:ClearAllPoints()
+		b:SetPoint("TOPLEFT", 32 + (i - 1) * (tileW + 10), -112)
+		b:SetWidth(tileW)
+		b.num:SetText(tostring(counts[b.key] or 0))
+		b.cap:SetText(caps[b.key])
+		local c = (b.key == "ready" and (counts.ready or 0) > 0) and QL.Theme.C.accent or QL.Theme.C.text
+		b.num:SetTextColor(c[1], c[2], c[3], 1) -- slot 4 may be a label
+	end
 	-- the running route
 	local a = page.active
 	if data.active then
