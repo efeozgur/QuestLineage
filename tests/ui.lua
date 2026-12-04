@@ -5735,23 +5735,39 @@ end)()
 		QL.DB().zonesArea = 5
 		QL.ShowPage("zones")
 		Eq(QL.DB().page, "zones", "one region's page stays")
-		-- the chain list: the zone's chains or the class's, search, sort; Class is its switch now
-		QL.DB().page, QL.DB().chainsScope = "zone", nil
+		-- the chain page: tabs, scope, sort, a card per chain, steps, tree view; Class is its switch now
+		QL.DB().page, QL.DB().chainsScope, QL.DB().chainsTab = "zone", nil, nil
 		QL.RenderWindow()
 		local cv = w.chainsView
-		Check(cv:IsShown() and not w.zonePage:IsShown(), "the new chain list shows")
+		Check(cv:IsShown() and not w.zonePage:IsShown(), "the new chain page shows")
+		Eq(#cv.tabs, 4, "four tabs")
 		Eq(#cv.scopes, 2, "two scopes")
 		Check(not w.classTab:IsShown(), "no Class button in the rail")
+		for _, t in ipairs(cv.tabs) do t.scripts.OnClick(t); Eq(QL.DB().chainsTab, t.tab, "chains tab " .. t.tab) end
 		cv.scopes[2].scripts.OnClick(cv.scopes[2])
 		Eq(QL.DB().chainsScope, "class", "My class")
-		for _, b in ipairs(cv.sorts) do b.scripts.OnClick(b); Eq(QL.DB().sortChains, b.mode, "sort " .. b.mode); b.scripts.OnClick(b); Eq(QL.DB().sortChains, nil, "a second click clears " .. b.mode) end
-		local cd = QL.ChainsPageData(QL.Context(), "class", "xp", "")
-		Check(cd.rows ~= nil and cd.open ~= nil, "the chain data")
-		Eq(#QL.ChainsPageData(QL.Context(), "zone", nil, "zzzzqq").rows, 0, "a search that finds nothing")
+		local seen = {}
+		for i = 1, 5 do cv.sort.scripts.OnClick(cv.sort); seen[tostring(QL.DB().sortChains)] = true end
+		Check(seen["xp"] and seen["level"] and seen["distance"] and seen["nil"], "the sort button cycles through the orders")
+		local cd = QL.ChainsPageData(QL.Context(), "class", "all", "xp", "")
+		Check(cd.rows ~= nil and cd.counts.all ~= nil, "the chain data")
+		Eq(#QL.ChainsPageData(QL.Context(), "zone", "all", nil, "zzzzqq").rows, 0, "a search that finds nothing")
+		-- a card: the next quest, the dots; its button; the tree view and back
+		QL.DB().chainsScope = "zone"
+		QL.DB().chainsTab = "all"
+		QL.RenderWindow()
+		local card = cv.cards[1]
+		if card and card:IsShown() then
+			Check(card.next.text ~= "", "a card says what is next: " .. tostring(card.next.text))
+			cv.detail.tree.scripts.OnClick(cv.detail.tree)
+			Check(cv.treeView:IsShown() and not cv.listSide:IsShown(), "the tree view")
+			cv.treeView.back.scripts.OnClick(cv.treeView.back)
+			Check(cv.listSide:IsShown() and not cv.treeView:IsShown(), "back to the list")
+		end
 		QL.ShowPage("class")
 		Eq(QL.DB().page, "zone", "the class page is the chains page")
 		Eq(QL.DB().chainsScope, "class", "on My class")
-		QL.DB().chainsScope = nil
+		QL.DB().chainsScope, QL.DB().chainsTab = nil, nil
 		QL.ShowPage("home")
 		-- the dungeon list: categories, rows, a panel; an open dungeon is still the old page
 		QL.DB().dungeonsArea = nil

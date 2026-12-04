@@ -2669,7 +2669,12 @@ function QL.RenderWindow(animate)
 		if win.questsView then safe("quests", QL.RenderQuestsPage); return end
 		safe("quest list", renderQuests)
 	elseif page == "zone" then
-		if win.chainsView then safe("chains", QL.RenderChainsPage) else safe("zone list", renderZone) end
+		if win.chainsView then
+			win.zoneMap:Hide()
+			safe("chains", QL.RenderChainsPage)
+			return
+		end
+		safe("zone list", renderZone)
 	elseif page == "class" then safe("class list", renderClass)
 	elseif page == "zones" then
 		if win.regionView then
@@ -3596,7 +3601,7 @@ local function createWindow()
 	if newShell and QL.BuildDungeonsPage then QL.BuildDungeonsPage(f, RAIL_W, HEADER_H) end
 	if newShell and QL.BuildDungeonPage then QL.BuildDungeonPage(f, RAIL_W, HEADER_H) end
 	-- the chain list of the new interface (Chains.lua): the sidebar's place, the tree and details stay
-	if newShell and QL.BuildChainsPage then QL.BuildChainsPage(f, RAIL_W, HEADER_H, SIDEBAR_W) end
+	if newShell and QL.BuildChainsPage then QL.BuildChainsPage(f, RAIL_W, HEADER_H) end
 
 	f:SetScript("OnShow", function() f.errorFlag:Hide(); QL.RenderWindow() end)
 	local since = 0
