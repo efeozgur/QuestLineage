@@ -744,6 +744,8 @@ end
 function QL.ResumeRoute()
 	if not route then return false end
 	route.off, route.offId = nil, nil
+	-- a way mark you went to on the way is done with (Waypoint.lua)
+	if QL.WaypointDrop then QL.WaypointDrop() end
 	local first = route.plan and route.plan[1]
 	if first and QL.SetArrowTarget then
 		route.steering = true

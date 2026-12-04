@@ -37,8 +37,7 @@ QL.QuestStageTarget = function(id, stage)
 	local who = ({ [10] = "Bob", [11] = "Alice", [12] = "Boars" })[id]
 	return { kind = stage, label = stage .. ": " .. who, who = who, points = { { map = 1, x = 0.4, y = 0.5 } } }
 end
-QL.QuestsForecast = function() return { xp = 1200, unknown = 1, gain = { levels = 0.4 } } end
-QL.GainText = function() return "+0.4 level" end
+QL.QuestsForecast = function() return { xp = 1200, unknown = 1, gain = { levels = 0.4, level = 10, frac = 0.4 } } end
 QL.ObjectiveRows = function(id)
 	if id == 10 then return { { text = "Bob questioned", done = true }, { text = "Boar Ribs: 2/5", done = false, have = 2, need = 5 } } end
 	return {}
@@ -68,7 +67,41 @@ Eq(m.stops[4].known, false, "said unknown, not guessed")
 Eq(m.progress.total, 6, "six steps in all")
 Eq(m.progress.done, 1, "one done")
 Check(math.abs(m.progress.fraction - 1 / 6) < 1e-9, "a sixth of the way")
-Check(m.pace:find("+0.4 level", 1, true) and m.pace:find("+?", 1, true), "the pace marks unknown XP: " .. tostring(m.pace))
+Eq(m.pace, "By stop 4: ~Lv 10.4 (estimate, some XP unknown)", "the level by the last stop, said to be an estimate")
+
+-- the next stop, the note when the route leaves the zone, the log's quests the route does not take
+Eq(m.next and m.next.index, 2, "the next stop is the second")
+Eq(m.note, nil, "the same zone: no note")
+local logCtx = QL.TestContext({ level = 10, log = { [10] = true, [11] = true, [12] = true, [2] = true, [3] = true }, complete = { [3] = true } })
+local lm = QL.StepModel(logCtx)
+Eq(#lm.outside, 1, "quest 2 is in the log but not in the route")
+Eq(lm.outside[1].id, 2, "quest 2")
+Eq(#lm.elsewhere, 1, "quest 3 is ready to hand in outside the route")
+Eq(lm.elsewhere[1].id, 3, "quest 3")
+Eq(#m.outside, 0, "every logged quest in the route: none outside")
+
+-- a step ticked by hand counts as done (for this route only); unticked it is open again
+local removed
+QL.RemoveRouteQuest = function(id) removed = id end
+QL.Context = function() return ctx end
+QL.StepsTick(11, "pickup", true)
+m = QL.StepModel(ctx)
+Eq(m.stops[1].steps[2].done, true, "ticked: done")
+Eq(m.stops[1].steps[2].ticked, true, "marked as done by hand")
+Eq(m.stops[1].doneCount, 2, "both steps of the stop are done")
+Eq(m.current, 2, "the next stop is the current one")
+Eq(removed, nil, "11 still has its hand-in in the route: the route keeps it")
+QL.StepsTick(11, "turnin", true)
+Eq(removed, 11, "every step of 11 ticked: the route lets it go")
+QL.StepsTick(11, "pickup", false)
+QL.StepsTick(11, "turnin", false)
+m = QL.StepModel(ctx)
+Eq(m.stops[1].steps[2].done, false, "unticked: open again")
+QL.RouteName = function() return "Route 2" end
+QL.StepsTick(11, "pickup", true)
+QL.RouteName = function() return "Route 1 · Durotar" end
+Eq(QL.StepTicked(11, "pickup"), false, "ticks belong to the route they were made on")
+QL.RemoveRouteQuest = nil
 
 -- close by: another logged quest's work within reach is offered while you are here
 Eq(#m.nearby, 1, "one other quest has work close by")

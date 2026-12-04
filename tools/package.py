@@ -1,6 +1,8 @@
-"""Builds the release zip for CurseForge: dist/QuestLineage-<version>.zip with one folder
+"""Builds the release zip for CurseForge: dist/QuestLineage-<version>.zip with the folder
 "QuestLineage" holding only what the game loads (toc, Lua files listed in it, Media) plus LICENSE
-and README. Refuses when a file the toc lists is missing or the tests fail.
+and README, and beside it the walking-map addons QuestLineage_Nav, QuestLineage_Nav_EK and
+QuestLineage_Nav_Kalimdor (GPL-3.0-or-later, their own LICENSE and NOTICE.md; QuestLineage stays MIT).
+Refuses when a file the toc lists is missing or the tests fail.
 Usage: python tools/package.py [--skip-tests]"""
 import os
 import re
@@ -35,7 +37,21 @@ for base, dirs, names in os.walk("Media"):
 
 os.makedirs("dist", exist_ok=True)
 out = os.path.join("dist", "%s-%s.zip" % (NAME, version))
+# the walking-map addons, each its own top-level folder (the game loads no nested addon)
+NAV = ["QuestLineage_Nav", "QuestLineage_Nav_EK", "QuestLineage_Nav_Kalimdor"]
+navFiles = []
+for folder in NAV:
+    if not os.path.isfile(os.path.join(folder, folder + ".toc")):
+        sys.exit("missing walking-map addon: " + folder)
+    for base, dirs, names in os.walk(folder):
+        dirs[:] = [d for d in dirs if not d.startswith((".", "__"))]
+        for n in names:
+            if not n.startswith(".") and n != "PACK.json":
+                navFiles.append(os.path.join(base, n))
+
 with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
     for f in files:
         z.write(f, NAME + "/" + f.replace(os.sep, "/"))
-print("%s: %d files, %.0f KB" % (out, len(files), os.path.getsize(out) / 1024))
+    for f in navFiles:
+        z.write(f, f.replace(os.sep, "/"))
+print("%s: %d files (+%d walking-map files), %.0f KB" % (out, len(files), len(navFiles), os.path.getsize(out) / 1024))

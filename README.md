@@ -24,6 +24,12 @@ The dungeon floors, boss encounters, flight master places and the locator that f
 dungeons come from [ForeverDungeonRoutes](https://github.com/Checkov23/ForeverDungeonRoutes) by Checkov23
 (MIT; see `LICENSE-ForeverDungeonRoutes.txt`); the locator's technique is that of Dungeon Maps Navigation by
 Stiven_RS. Its routes and the maps of the new dungeons are not included.
+The walking path of the route line and the arrow comes from the walking-map addons that ship beside QuestLineage
+in the same package: `QuestLineage_Nav`, `QuestLineage_Nav_EK` and `QuestLineage_Nav_Kalimdor`, a modified copy of
+[Polestar](https://github.com/fitzforge/polestar)'s Polestar_Nav (by way of ForeverTrail_Nav): its router started from
+[Shortest Path Forever](https://github.com/cjber/shortest-path-forever) by Cillian Berragan, its maps are Leffe's
+navigation maps. Those three folders are **GPL-3.0-or-later** (their own `LICENSE`, `NOTICE.md` and `CREDITS.md`);
+QuestLineage itself only calls their public API and stays MIT.
 
 ## Features
 
@@ -33,7 +39,7 @@ Stiven_RS. Its routes and the maps of the new dungeons are not included.
 | Main window (`/ql`) | Lists on the left: **My adventure**, **Quests** (what you can do now, most XP first), **Chains** (chains of your zone), **Class** (your class quests), **Zones** (every zone with quests for you, by level band, with the zone's map and quest pins) and **Search** (quests and creatures). Filters and XP · Level · Near sorting. Picking a quest opens its family tree and a detail panel: the quest giver in 3D, objective, **how to get there**, story, tasks with portraits and item icons, rewards and the quests before and after it. |
 | My adventure | A plan for the quests around you in steps: pick up, do, turn in, nearest first, nearby work before going back to hand in (chain turn-ins never wait). Move or remove stops, include quests not taken yet, see the regions that suit your class, and where the plan leaves you (level and XP, an estimate). Start it as a guide and the arrow leads stop by stop. Opens from the Route planner button beside the current quest window. |
 | Routes | Tick quests and build a route, or start one from My adventure. Up to ten routes: a new one never drops the running one, it waits under **My routes**. Pointing the arrow elsewhere keeps the route ("Back to route"). Draw your own routes and detours on the world map (Shift+click). |
-| On the maps | The way to your quest on the world map and the minimap: line on both maps, on one of them, icons only, or nothing; five line styles (glowing, thin, dashed, dotted, arrows), the theme's colours or your own, any thickness, with a live preview. Objective areas of your quests, a zone's quest pins, the way back to your corpse. Roads from Mapzeroth: the arrow and the line follow them, and walk straight where the road would loop away. |
+| On the maps | The way to your quest on the world map and the minimap: line on both maps, on one of them, icons only, or nothing; five line styles (glowing, thin, dashed, dotted, arrows), the theme's colours or your own, any thickness, with a live preview. Objective areas of your quests, a zone's quest pins, the way back to your corpse. Only the way to the next point is drawn, along the walking path (QuestLineage Nav), else the roads from Mapzeroth; a stretch with no known path is dashed and faint. The arrow follows the same way. |
 | Getting there | When a quest is in another zone or on another continent, the quickest way as a timeline: ride, flight paths you know, zeppelins, boats, the Deeprun Tram and your hearthstone. Click a step and the arrow points there. |
 | Arrow | Turns toward the quest giver, the nearest creature or object you still need, or where to hand the quest in, with the distance; follows roads; on a long trip it leads you to the flight master or dock first. Colour, size and glow are settings. |
 | Current quest window | The quest you are doing with live counters and bars, what you can do nearby and what comes next, every other quest in your log as cards with filters (Route, Zone, Class, Chain). A gear tab opens the settings, a lock pins the window. Can replace the game's quest tracker. |
@@ -95,4 +101,5 @@ No build step. Tests run in plain Lua 5.1 without the game: `python tests/run.py
 
 MIT (see `LICENSE`). The Inter font in `Media/Fonts` is by The Inter Project Authors under the SIL
 Open Font License 1.1 (`Media/Fonts/Inter-OFL.txt`). Quest data comes from the QuestieDB addon at
-run time and is not bundled.
+run time and is not bundled. The walking-map folders beside it (`QuestLineage_Nav*`) are GPL-3.0-or-later
+(see `QuestLineage_Nav/NOTICE.md`).

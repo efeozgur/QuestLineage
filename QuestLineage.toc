@@ -22,6 +22,8 @@ Nav.lua
 MapzerothRoads.lua
 MapzerothCityPaths.lua
 RoadNavigation.lua
+RouteGeom.lua
+WalkPath.lua
 Theme.lua
 Brand.lua
 Tree.lua

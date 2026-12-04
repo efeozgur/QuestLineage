@@ -325,11 +325,13 @@ local function workDistance(id)
 	return nil
 end
 
--- "Show on map": the world map on that spot, the way mark on it
-function QL.ShowQuestOnMap(id, stage)
+-- "Show on map": the world map on that spot, the way mark on it; opts.focus = only a ring with the
+-- quest's name there (the Quests page), the arrow left alone
+function QL.ShowQuestOnMap(id, stage, opts)
 	local loc = workSpot(id, stage)
 	local spot = loc and (loc.point or loc.otherMap) -- otherMap is the spot itself
-	if not spot or not (QL.ShowSpotOnWorldMap and QL.ShowSpotOnWorldMap(spot)) then
+	local how = opts and opts.focus and { focus = true, title = QL.QuestTitle(id) } or nil
+	if not spot or not (QL.ShowSpotOnWorldMap and QL.ShowSpotOnWorldMap(spot, how)) then
 		QL.Print(L("No location data"), "warn")
 	end
 end

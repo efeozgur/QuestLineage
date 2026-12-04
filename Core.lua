@@ -45,6 +45,14 @@ QL.defaults = {
 	routeShow = "both",
 	routeLineStyle = "arrows", -- the line's look: glow | thin | dashed | dotted | arrows
 	routeLineColorMode = "theme", -- theme | custom (routeLineColor, always a new table)
+	routeLineOutline = true, -- a dark edge under the route line (reads on light ground)
+	routeLineAnimate = true, -- the line's pattern moves towards the next point
+	routeLineSpacing = 100, -- per cent: how far apart dashes, dots and arrows are (50-200)
+	routeLineWorldAlpha = 100, -- per cent: the line's opacity on the world map (20-100)
+	routeLineMinimapAlpha = 100, -- per cent: on the minimap (20-100)
+	routeLineMinimapSize = 100, -- per cent: the minimap line's size beside the world map's (50-150)
+	arrowCardFolded = false, -- the arrow's card folded to the distance alone (new interface)
+	walkPaths = true, -- the route line and the arrow follow the walking path of QuestLineage_Nav (else roads, else straight)
 	routeLineWidth = 90, -- per cent: lines, dots and arrows (50-200)   -- the way on the maps: both | minimap | world | icons | none (lines or only icons)
 	worldMapPins = true,  -- the Zones tab's picked zone: its quest pins on the world map too
 	quickBarLocked = false, -- the "Where?" bar pinned where it stands
@@ -384,6 +392,8 @@ function QL.Command(msg)
 		if QL.RouteLineDebug then QL.RouteLineDebug() end
 	elseif cmd == "road" then
 		if QL.RoadDebug then QL.RoadDebug() end
+	elseif cmd == "walk" or cmd == "yuru" or cmd == "yürü" then
+		if QL.WalkDebug then QL.WalkDebug() else QL.Chat(L("The arrow is not loaded: quit the game fully and start it again (new files need a restart).")) end
 	elseif cmd == "actions" or cmd == "eylem" then
 		if QL.QuestActionsDebug then QL.QuestActionsDebug() else QL.Chat(L("The arrow is not loaded: quit the game fully and start it again (new files need a restart).")) end
 	elseif cmd == "maden" or cmd == "ore" or cmd == "mining" then

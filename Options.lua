@@ -173,7 +173,7 @@ local ROWS = {
 			{ value = "none", label = "Nothing on the maps" },
 		}, note = "For a route and for the arrow's target. Icons: the stop you go to, numbered, without a line. The way to your corpse has its own setting (Maps page); editing your own route or a detour always shows its line." },
 	{ key = "corpseRoute", page = "maps", group = "When you die",
-		label = "The way to my corpse", note = "A glowing path on both maps, and the arrow points at the corpse." },
+		label = "The way to my corpse", note = "While you are dead the arrow points at your corpse, along the walking path to it." },
 
 	{ key = "voiceAutoplay", parent = "questCard", page = "npc", group = "Turkish voice-over",
 		label = "Read the quest aloud as soon as the card opens", note = "Off: nothing plays until you click the speaker on the card. Needs WoWTR Voices." },
@@ -311,16 +311,15 @@ local ROWS = {
 			{ value = "dashed", label = "Dashed: the dashes crawl towards the next stop" },
 			{ value = "dotted", label = "Dotted, like breadcrumbs: the dots march on" },
 			{ value = "arrows", label = "Arrows pointing the way" },
-		}, note = "On the world map and the minimap, wherever the line shows (see above). The leg to the next stop moves; the legs after it stay still and fade." },
+			{ value = "solid", label = "Thick solid line" },
+		}, note = "On the world map and the minimap, wherever the line shows (see above): only the way from you to the next point, and its pattern moves." },
 	{ key = "routeLineColorMode", page = "route", group = "Route line",
 		label = "Line colour", choice = {
 			{ value = "theme", label = "The theme's colours" },
 			{ value = "custom", label = "My own colour" },
-		}, note = "The theme: the next leg in the accent, the later ones in its second colour. Your own: the swatch beside it picks the colour; later legs fade." },
+		}, note = "The theme: the line in the accent. Your own: the swatch beside it picks the colour." },
 	{ key = "routeLineWidth", page = "route", group = "Route line",
 		slider = { min = 50, max = 200, step = 10, text = "Line thickness: %d%%" }, note = "Lines, dots and arrows grow or shrink together." },
-	{ key = "routeLinePreview", page = "route", group = "Route line",
-		build = function(y, x, i) return buildLinePreview(y, x, i) end },
 	{ key = "zoneProgressAuto", page = "tracking", group = "Current quest window",
 		label = "Show a zone's progress on entering it", note = "The first time you enter a zone, and again once you have done one of its quests since: how much of it is done, what is left, its map. It fades after a few seconds. The Zone progress button beside the window and the zone tab open it any time." },
 	{ key = "currentPlannerButton", page = "tracking", group = "Current quest window", parent = "currentQuest",
@@ -453,6 +452,24 @@ local ROWS = {
 		slider = { min = 20, max = 100, step = 5, text = "Opacity in combat: %d%%" }, note = "How solid the arrow is while you fight." },
 	{ key = "arrowMountAlpha", page = "arrow", group = "Behaviour",
 		slider = { min = 20, max = 100, step = 5, text = "Opacity on a mount: %d%%" }, note = "How solid the arrow is while you ride." },
+	{ key = "walkPaths", page = "route", group = "Route line",
+		label = "Follow the walking path", note = "The line and the arrow go the way you would walk, round hills and buildings (the walking maps of QuestLineage Nav, which ships with QuestLineage). Without them: along the roads. A stretch with no known path is drawn dashed and faint: an estimate. /ql walk says what it uses." },
+	{ key = "routeLineOutline", page = "route", group = "Route line",
+		label = "A dark edge under the line", note = "A thin shadow along both sides, so the line reads on the light parchment of the world map and on busy minimap ground." },
+	{ key = "routeLineAnimate", page = "route", group = "Route line",
+		label = "Move the line towards the next point", note = "Dashes crawl, dots and arrows march on, the glowing line's lights flow. Off: the line stands still." },
+	{ key = "routeLineSpacing", page = "route", group = "Route line",
+		slider = { min = 50, max = 200, step = 10, text = "Pattern spacing: %d%%" }, note = "How far apart the dashes, dots and arrows are. Lower: denser." },
+	{ key = "routeLineWorldAlpha", page = "route", group = "Route line",
+		slider = { min = 20, max = 100, step = 5, text = "Opacity on the world map: %d%%" }, note = "Fainter lets the map show through the line." },
+	{ key = "routeLineMinimapAlpha", page = "route", group = "Route line",
+		slider = { min = 20, max = 100, step = 5, text = "Opacity on the minimap: %d%%" }, note = "Fainter keeps herbs, ore and the game's marks easy to see under it." },
+	{ key = "routeLineMinimapSize", page = "route", group = "Route line",
+		slider = { min = 50, max = 150, step = 10, text = "Size on the minimap: %d%%" }, note = "The minimap's line beside the world map's (100%: half its thickness, as the minimap is small)." },
+	{ key = "routeLinePreview", page = "route", group = "Route line",
+		build = function(y, x, i) return buildLinePreview(y, x, i) end },
+	{ key = "arrowCardFolded", page = "arrow", group = "Behaviour",
+		label = "Fold the card under the arrow", note = "Only the distance shows. The small arrow on the card folds and opens it too. (New interface.)" },
 }
 
 -- which kinds each map shows (QuestIcons.lua: wIcon_<group> world map, mIcon_<group> minimap)
@@ -1400,70 +1417,84 @@ local function buildArrowPage(y)
 	return y - 44
 end
 
--- The route line preview: a small dark card with a sample way (you -> the next stop -> a later
--- stop) drawn with the chosen style, colour and thickness (MapRoute.lua's QL.RouteStrokePieces and
--- QL.RouteLineColor), moving like on the maps. The colour swatch sits beside "My own colour".
+-- The route line preview: a small dark card with a sample way from you to the next point, bending as a
+-- walking path does, its last stretch an estimate (dashed and faint, as on the maps), drawn with the
+-- chosen style, colour, thickness, spacing, edge and opacity (QL.RouteGeom.Pieces, QL.RouteLineOpts),
+-- moving like on the maps. The colour swatch sits beside "My own colour".
 local function drawLinePreview(box)
 	local style, w = QL.RouteLineLook()
-	for _, pool in ipairs({ box.lines, box.dots, box.arrows }) do for _, o in ipairs(pool) do o:Hide() end end
+	local o = QL.RouteLineOpts and QL.RouteLineOpts() or { spacing = 1, outline = 0, animate = true, worldAlpha = 1 }
+	local G = QL.RouteGeom
+	for _, pool in ipairs({ box.lines, box.dots, box.arrows }) do for _, x in ipairs(pool) do x:Hide() end end
 	local nl, nd, na = 0, 0, 0
 	local W = box:GetWidth() or 300
-	local pts = { { 18, -40 }, { W * 0.5, -20 }, { W - 22, -38 } }
-	for k = 1, 2 do
-		local a, b = pts[k], pts[k + 1]
-		local c, fade = QL.RouteLineColor(k)
-		local phase = (k == 1 and QL.RouteLineMoves(style)) and (box.clock * 22 * w) or 0
-		for _, pc in ipairs(QL.RouteStrokePieces(a[1], a[2], b[1], b[2], style, w, phase)) do
-			if pc.kind == "line" then
-				nl = nl + 1
-				local l = box.lines[nl]
-				if not l then l = box:CreateLine(nil, pc.glow and "BORDER" or "ARTWORK"); box.lines[nl] = l end
-				l:SetThickness(pc.thick)
-				l:SetColorTexture(c[1], c[2], c[3], pc.alpha * fade)
-				l:SetStartPoint("TOPLEFT", box, pc.x1, pc.y1)
-				l:SetEndPoint("TOPLEFT", box, pc.x2, pc.y2)
-				l:Show()
+	if W < 120 then W = 300 end
+	-- a winding way: you on the left, the next point on the right; the last stretch has no known path
+	local pts = {}
+	local n = 9
+	for k = 0, n do
+		local f = k / n
+		pts[#pts + 1] = { 18 + (W - 40) * f * 0.86, -34 - 12 * math.sin(f * math.pi * 1.6) }
+	end
+	local stop = { W - 22, -30, guess = true }
+	pts[#pts + 1] = stop
+	local c, fade = QL.RouteLineColor(1)
+	local alpha = fade * (o.worldAlpha or 1)
+	local moving = o.animate and QL.RouteLineMoves(style)
+	local phase = moving and (box.clock * 22 * w) or 0
+	local pieces = G and G.Pieces(pts, style, w, phase, 0, o) or {}
+	for _, pc in ipairs(pieces) do
+		local col = pc.color or c
+		if pc.kind == "line" then
+			nl = nl + 1
+			local l = box.lines[nl]
+			if not l then l = box:CreateLine(nil, "ARTWORK"); box.lines[nl] = l end
+			if l.SetDrawLayer then l:SetDrawLayer((pc.glow or pc.outline) and "BORDER" or "ARTWORK") end
+			l:SetThickness(pc.thick)
+			l:SetColorTexture(col[1], col[2], col[3], pc.alpha * alpha)
+			l:SetStartPoint("TOPLEFT", box, pc.x1, pc.y1)
+			l:SetEndPoint("TOPLEFT", box, pc.x2, pc.y2)
+			l:Show()
+		else
+			local t
+			if pc.kind == "dot" then
+				nd = nd + 1
+				t = box.dots[nd]
+				if not t then t = box:CreateTexture(nil, "OVERLAY"); t:SetTexture("Interface\\AddOns\\QuestLineage\\Media\\disc"); box.dots[nd] = t end
+				if t.SetDrawLayer then t:SetDrawLayer(pc.outline and "ARTWORK" or "OVERLAY") end
 			else
-				local t
-				if pc.kind == "dot" then
-					nd = nd + 1
-					t = box.dots[nd]
-					if not t then t = box:CreateTexture(nil, "OVERLAY"); t:SetTexture("Interface\\AddOns\\QuestLineage\\Media\\disc"); box.dots[nd] = t end
-				else
-					na = na + 1
-					t = box.arrows[na]
-					if not t then t = box:CreateTexture(nil, "OVERLAY"); t:SetTexture("Interface\\AddOns\\QuestLineage\\Media\\arrow"); box.arrows[na] = t end
-					if t.SetRotation then t:SetRotation(pc.angle or 0) end
-				end
-				t:SetSize(pc.size, pc.size)
-				t:SetVertexColor(c[1], c[2], c[3], pc.alpha * fade)
-				t:ClearAllPoints()
-				t:SetPoint("CENTER", box, "TOPLEFT", pc.x, pc.y)
-				t:Show()
+				na = na + 1
+				t = box.arrows[na]
+				if not t then t = box:CreateTexture(nil, "OVERLAY"); t:SetTexture("Interface\\AddOns\\QuestLineage\\Media\\arrow"); box.arrows[na] = t end
+				if t.SetRotation then t:SetRotation(pc.angle or 0) end
 			end
-		end
-		-- glowing: a light flowing along the next leg
-		if k == 1 and style == "glow" then
-			local f = (box.clock * 0.6) % 1
-			nd = nd + 1
-			local t = box.dots[nd]
-			if not t then t = box:CreateTexture(nil, "OVERLAY"); t:SetTexture("Interface\\AddOns\\QuestLineage\\Media\\disc"); box.dots[nd] = t end
-			t:SetSize(7 * w, 7 * w)
-			t:SetVertexColor(c[1], c[2], c[3], 0.4 + 0.6 * math.sin(f * math.pi))
+			t:SetSize(pc.size, pc.size)
+			t:SetVertexColor(col[1], col[2], col[3], pc.alpha * alpha)
 			t:ClearAllPoints()
-			t:SetPoint("CENTER", box, "TOPLEFT", a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f)
+			t:SetPoint("CENTER", box, "TOPLEFT", pc.x, pc.y)
 			t:Show()
 		end
 	end
-	-- the stops: the next one in the accent, the later one in the second colour
-	local C = QL.Theme.HUD or QL.Theme.C
-	for k, bdg in ipairs({ box.stop1, box.stop2 }) do
-		local p = pts[k + 1]
-		local c = QL.RouteLineColor(k)
-		bdg.ring:SetVertexColor(c[1], c[2], c[3], 1)
-		bdg:ClearAllPoints()
-		bdg:SetPoint("CENTER", box, "TOPLEFT", p[1], p[2])
+	-- glowing: a light flowing along the way
+	if style == "glow" and o.animate and G then
+		local len = G.Length(pts)
+		local f = (box.clock * 0.6) % 1
+		local x, y = G.At(pts, f * len)
+		nd = nd + 1
+		local t = box.dots[nd]
+		if not t then t = box:CreateTexture(nil, "OVERLAY"); t:SetTexture("Interface\\AddOns\\QuestLineage\\Media\\disc"); box.dots[nd] = t end
+		t:SetSize(7 * w, 7 * w)
+		t:SetVertexColor(c[1], c[2], c[3], alpha * (0.4 + 0.6 * math.sin(f * math.pi)))
+		t:ClearAllPoints()
+		t:SetPoint("CENTER", box, "TOPLEFT", x, y)
+		t:Show()
 	end
+	-- the next point (only it: the maps draw no later stops)
+	local C = QL.Theme.HUD or QL.Theme.C
+	box.stop1.ring:SetVertexColor(c[1], c[2], c[3], 1)
+	box.stop1:ClearAllPoints()
+	box.stop1:SetPoint("CENTER", box, "TOPLEFT", stop[1], stop[2])
+	box.stop2:Hide()
 	box.you:ClearAllPoints()
 	box.you:SetPoint("CENTER", box, "TOPLEFT", pts[1][1], pts[1][2])
 	box.you:SetVertexColor(C.accent[1], C.accent[2], C.accent[3], 1)

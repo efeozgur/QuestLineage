@@ -595,7 +595,8 @@ local function buildPanel()
 	end
 	panel.toggle = button(86, L("My route"), 0, 0, function()
 		panel.open = not panel.open
-		if panel.open then viewing = true else editing = false end
+		-- closed: your own route steps aside and the quest route is drawn again
+		if panel.open then viewing = true else editing = false; viewing = false end
 		if not panel.open then detourEdit = false end
 		panel:SetHeight(panel.open and 118 or 26)
 		refreshPanel(); changed()

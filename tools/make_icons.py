@@ -20,6 +20,7 @@ Needs Pillow. White on transparent, 64x64; the game tints them (muted, or the ac
   lock_open.tga    an open padlock (the window can be dragged)
   gear.tga         the settings gear (the current quest window's settings button)
   ozgurx.tga       the author's mark (in colour): "OX" on a dark disc with a teal -> violet rim
+  step_*.tga       the Steps window: skip, pin, check, chev (down), chev_r (right), cross, up (double chevron)
 """
 import os
 from PIL import Image, ImageDraw
@@ -569,8 +570,46 @@ def gather_glow():
     save(img, "gather_glow.tga")
 
 
+def step_icons():
+    """The Steps window's small glyphs (white, tinted in game): skip, map pin, tick, the fold chevrons,
+    the cross of "not in your route" and the double chevron of the level pace."""
+    img, d = canvas()
+    poly(d, [(12, 12), (42, 32), (12, 52)])
+    d.rectangle((s(44), s(12), s(52), s(52)), fill=W)
+    save(img, "step_skip.tga")
+
+    img, d = canvas()
+    d.ellipse((s(14), s(6), s(50), s(42)), fill=W)
+    poly(d, [(17, 32), (47, 32), (32, 58)])
+    d.ellipse((s(25), s(17), s(39), s(31)), fill=(0, 0, 0, 0))
+    save(img, "step_pin.tga")
+
+    img, d = canvas()
+    d.line([(s(10), s(34)), (s(26), s(48)), (s(54), s(16))], fill=W, width=s(8), joint="curve")
+    save(img, "step_check.tga")
+
+    img, d = canvas()
+    d.line([(s(14), s(24)), (s(32), s(42)), (s(50), s(24))], fill=W, width=s(7), joint="curve")
+    save(img, "step_chev.tga")
+
+    img, d = canvas()
+    d.line([(s(24), s(14)), (s(42), s(32)), (s(24), s(50))], fill=W, width=s(7), joint="curve")
+    save(img, "step_chev_r.tga")
+
+    img, d = canvas()
+    d.line([(s(14), s(14)), (s(50), s(50))], fill=W, width=s(7))
+    d.line([(s(50), s(14)), (s(14), s(50))], fill=W, width=s(7))
+    save(img, "step_cross.tga")
+
+    img, d = canvas()
+    for y in (26, 44):
+        d.line([(s(14), s(y + 6)), (s(32), s(y - 12)), (s(50), s(y + 6))], fill=W, width=s(7), joint="curve")
+    save(img, "step_up.tga")
+
+
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
+    step_icons()
     gather_ore()
     gather_herb()
     gather_glow()

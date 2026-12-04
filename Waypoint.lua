@@ -1,6 +1,7 @@
 -- Waypoint.lua: a way mark on the world map. Ctrl+click or Alt+click on the map puts a line from you
--- to that spot (a second click on the mark takes it away, a click elsewhere moves it). It has nothing
--- to do with routes, plans or the arrow: only a spot and a line, to find the way. The click is read
+-- to that spot (a second click on the mark takes it away, a click elsewhere moves it). A stop on the
+-- way: the arrow and the route line (MapRoute.lua's leg, along the walking path) go there; a running
+-- route waits (off) and is taken up again when you reach the mark, take it away, or press Back to route. The click is read
 -- from the cursor's place on the map, never from the frame under it, so it works over any quest icon
 -- (Questie's included) without touching them. MapRoute.lua draws it (QL.WaypointPoints).
 -- QL.WaypointSet(map, x, y), QL.WaypointClear(), QL.Waypoint() -> {map, x, y} | nil,
@@ -23,14 +24,45 @@ function QL.WaypointSet(map, x, y)
 	return true
 end
 
-function QL.WaypointClear()
+-- The mark goes (reached, or taken away). The arrow lets go only if it is still on the mark (not
+-- pointed elsewhere since); a route that waited for it (the mark was a stop on the way) is taken up
+-- again: the arrow and the line go back to the route's next stop.
+function QL.WaypointClear(reached)
 	if not wp then return end
 	wp = nil
-	-- the arrow lets go only if it is still on the mark (not pointed elsewhere since)
 	local t = QL.ArrowTarget and QL.ArrowTarget()
-	if t and t.waypoint and QL.ClearArrow then pcall(QL.ClearArrow) end
+	if t and t.waypoint then
+		if QL.RouteOff and QL.RouteOff() and QL.ResumeRoute then
+			pcall(QL.ResumeRoute)
+			if QL.Print then QL.Print(reached and QL.L("Way mark reached. Back to the route.") or QL.L("Way mark removed. Back to the route."), "success") end
+		elseif QL.ClearArrow then
+			pcall(QL.ClearArrow)
+			if reached and QL.Print then QL.Print(QL.L("Way mark reached."), "success") end
+		end
+	end
 	QL.Fire("WAYPOINT_CHANGED")
 end
+
+-- Back to the route (QL.ResumeRoute, the steps window's button): the stop on the way is over, the mark goes
+-- without touching the arrow (the route has just turned it to its next stop)
+function QL.WaypointDrop()
+	if not wp then return end
+	wp = nil
+	QL.Fire("WAYPOINT_CHANGED")
+end
+
+-- However the route is taken up again (Back to route, the arrow pointed at its next stop by hand, the
+-- quest you left it for handed in, Recalculate): the mark that took you off it goes with its line. A
+-- mark put without a route, or while the route already waited for something else, is left alone.
+local wasOff = false
+QL.On("ROUTE_CHANGED", function()
+	local off = QL.RouteActive and QL.RouteActive() and QL.RouteOff and QL.RouteOff() or false
+	if wasOff and not off and wp and QL.RouteActive and QL.RouteActive() then
+		local t = QL.ArrowTarget and QL.ArrowTarget()
+		if not (t and t.waypoint) then QL.WaypointDrop() end
+	end
+	wasOff = off
+end)
 
 -- a click on the map at (map, x, y): the mark there goes, else it is put there (moved if it was elsewhere)
 function QL.WaypointClick(map, x, y)
@@ -55,7 +87,7 @@ end
 -- arrived: the mark goes
 function QL.WaypointCheck()
 	local d = QL.WaypointDistance()
-	if d and d <= REACHED then QL.WaypointClear() end
+	if d and d <= REACHED then QL.WaypointClear(true) end
 end
 
 -- What MapRoute.lua draws on the map mapID of w x h pixels (y down, so negative): your spot, the mark,
@@ -117,8 +149,34 @@ function QL.MinimapWaypointPoints(half)
 	return out
 end
 
--- Open the game's world map on a spot's map and put the way mark there (the quest card's "Show on map").
-function QL.ShowSpotOnWorldMap(spot)
+-- A spot only shown (the Quests page's "Show on map"): a pulsing ring with a name on the world map,
+-- nothing else (no arrow, no line). It goes when the map closes or after FOCUS_LIFE seconds.
+local FOCUS_LIFE = 30
+local focus
+
+function QL.MapFocus()
+	if focus and GetTime and GetTime() - focus.at > FOCUS_LIFE then focus = nil end
+	return focus
+end
+
+function QL.MapFocusSet(spot, title)
+	if type(spot) ~= "table" or type(spot.map) ~= "number" or type(spot.x) ~= "number" or type(spot.y) ~= "number" then return false end
+	local mine = { map = spot.map, x = spot.x, y = spot.y, title = title, at = GetTime and GetTime() or 0 }
+	focus = mine -- (it runs out in QL.MapFocus; the drawn ring checks it every frame)
+
+	QL.Fire("WAYPOINT_CHANGED")
+	return true
+end
+
+function QL.MapFocusClear()
+	if not focus then return end
+	focus = nil
+	QL.Fire("WAYPOINT_CHANGED")
+end
+
+-- Open the game's world map on a spot's map and put the way mark there (the quest card's "Show on map");
+-- with opts.focus only the focus ring (opts.title its name): the arrow is left alone.
+function QL.ShowSpotOnWorldMap(spot, opts)
 	if type(spot) ~= "table" or type(spot.map) ~= "number" or not WorldMapFrame then return false end
 	if InCombatLockdown and InCombatLockdown() and not WorldMapFrame:IsShown() then
 		QL.Print(QL.L("The world map cannot be opened in combat."), "warn")
@@ -131,6 +189,7 @@ function QL.ShowSpotOnWorldMap(spot)
 		if not ok then pcall(WorldMapFrame.Show, WorldMapFrame) end
 	end
 	if WorldMapFrame.SetMapID then pcall(WorldMapFrame.SetMapID, WorldMapFrame, spot.map) end
+	if opts and opts.focus then return QL.MapFocusSet(spot, opts.title) end
 	return QL.WaypointSet(spot.map, spot.x, spot.y)
 end
 
@@ -166,6 +225,8 @@ local function hook()
 	QL.waypointHooked = true
 	-- over empty ground the map's own script gets the click ...
 	WorldMapFrame.ScrollContainer:HookScript("OnMouseUp", function(_, button) pcall(QL.WaypointMouseUp, button) end)
+	-- the focus ring of "Show on map" goes with the map
+	if WorldMapFrame.HookScript then WorldMapFrame:HookScript("OnHide", function() pcall(QL.MapFocusClear) end) end
 end
 
 -- ... over an icon the icon does, so the game's global mouse event is listened to as well

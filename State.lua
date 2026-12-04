@@ -216,9 +216,52 @@ local function fireState()
 	pending = false
 	QL.Fire("STATE_CHANGED")
 end
+-- An update inside the quiet moment may be a real one (a kill, a loot) arriving just after a scan, not
+-- only the scan's echo: it used to be dropped, and the log stayed as it was (a quest done but still
+-- counted) until the next quest event, minutes later. Now it is noted and checked once the moment is
+-- over: each logged quest's completion by its id (no header is touched, so no new echo), the cache
+-- dropped only when one changed, and STATE_CHANGED fired either way (the counters are read live, the
+-- windows only redraw on it). The check sets off no scan of its own, so it cannot loop.
+local missed, checking = false, false
+local function questComplete(id)
+	local Q = C_QuestLog
+	if Q and Q.IsComplete then
+		local c = call(Q.IsComplete, id)
+		if c ~= nil then return c == true or c == 1 end
+	end
+	if rawget(_G, "IsQuestComplete") then
+		local c = call(IsQuestComplete, id)
+		if c ~= nil then return c == true or c == 1 end
+	end
+	return nil
+end
+function QL.CheckMissedLogUpdate()
+	checking = false
+	if not missed then return end
+	missed = false
+	if cache then
+		for id in pairs(cache.log or {}) do
+			local now = questComplete(id)
+			if now ~= nil and now ~= (cache.complete[id] == true) and not cache.failed[id] then
+				cache = nil
+				break
+			end
+		end
+	end
+	QL.Fire("STATE_CHANGED")
+end
+
 QL.Event("QUEST_LOG_UPDATE", function()
-	-- the echo of the scan's own header toggles (withHeadersOpen): what it read is current
-	if cache and (call(GetTime) or 0) < quietUntil then return end
+	-- inside the quiet moment after a scan: maybe its own echo, maybe a real change; checked once it ends
+	local t = call(GetTime) or 0
+	if cache and t < quietUntil then
+		missed = true
+		if not checking and C_Timer and C_Timer.After then
+			checking = true
+			C_Timer.After(quietUntil - t + 0.05, QL.CheckMissedLogUpdate)
+		end
+		return
+	end
 	cache = nil
 	if pending then return end
 	if C_Timer and C_Timer.After then

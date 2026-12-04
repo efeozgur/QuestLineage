@@ -117,6 +117,40 @@ local function zoneOf(id)
 	end
 end
 
+local MEDIA = "Interface\\AddOns\\QuestLineage\\Media\\"
+
+-- a small glyph button on a card: thin rounded line, lit on hover, a short tip above it
+local function cardButton(parent, file, tip, onClick)
+	local T, C = QL.Theme, QL.Theme.C
+	local b = T.IconButton(parent, MEDIA .. file, 28)
+	b.face = T.RoundCard(b, { 0, 0, 0, 0 }, C.line, 7)
+	b.icon:ClearAllPoints()
+	b.icon:SetPoint("CENTER")
+	b.icon:SetSize(15, 15)
+	b.tipText = tip
+	b:SetScript("OnClick", onClick)
+	b:HookScript("OnEnter", function(self)
+		if self.face.SetLine then self.face:SetLine(C.accent) end
+		local t = QL.Tip and QL.Tip()
+		if t then t:SetOwner(self, "ANCHOR_TOP"); t:AddLine(self.tipText); t:Show() end
+	end)
+	b:HookScript("OnLeave", function(self)
+		if self.face.SetLine then self.face:SetLine(self.active and C.accent or C.line) end
+		local t = QL.Tip and QL.Tip()
+		if t then t:Hide() end
+	end)
+	return b
+end
+
+-- "Go" on a quest: the arrow turns to it and the route line goes there (MapRoute.lua draws the line to
+-- the arrow's target; a running route waits, off, until Back to route or the quest is handed in)
+function QL.GoToQuest(id)
+	id = tonumber(id)
+	if not (id and QL.SetArrowTarget) then return end
+	pcall(QL.SetArrowTarget, id)
+	if page and page:IsShown() then QL.RenderQuestsPage() end
+end
+
 -- a quest card (also used by the region page): QL.QuestCardNew(parent, onClick(questId)), QL.QuestCardFill(r, q, ctx, selected)
 function QL.QuestCardNew(parent, onClick)
 	local T, C = QL.Theme, QL.Theme.C
@@ -132,12 +166,12 @@ function QL.QuestCardNew(parent, onClick)
 	r.level.text:SetJustifyH("CENTER")
 	r.title = T.Text(r, 15, C.text, nil, true)
 	r.title:SetPoint("TOPLEFT", 72, -16)
-	r.title:SetPoint("RIGHT", r, "RIGHT", -150, 0)
+	r.title:SetPoint("RIGHT", r, "RIGHT", -214, 0)
 	r.title:SetJustifyH("LEFT")
 	if r.title.SetWordWrap then r.title:SetWordWrap(false) end
 	r.sub = T.Text(r, 11, C.muted)
 	r.sub:SetPoint("TOPLEFT", 72, -42)
-	r.sub:SetPoint("RIGHT", r, "RIGHT", -150, 0)
+	r.sub:SetPoint("RIGHT", r, "RIGHT", -214, 0)
 	r.sub:SetJustifyH("LEFT")
 	if r.sub.SetWordWrap then r.sub:SetWordWrap(false) end
 	r.pill = T.Pill(r)
@@ -151,6 +185,15 @@ function QL.QuestCardNew(parent, onClick)
 		if not self.questId then return end
 		onClick(self.questId)
 	end)
+	-- Go (the arrow and the route line to the quest) and Show on map (only shown there), left of the
+	-- status/XP column; their own clicks, the card's click is not fired
+	r.goBtn = cardButton(r, "arrow", L("Go"), function() if r.questId then QL.GoToQuest(r.questId) end end)
+	r.goBtn:SetPoint("RIGHT", r, "RIGHT", -150, 0)
+	r.goBtn.icon:SetRotation(-math.pi / 2) -- the arrow picture points up: turned to the right
+	r.mapBtn = cardButton(r, "step_pin", L("Show on map"), function()
+		if r.questId and QL.ShowQuestOnMap then QL.ShowQuestOnMap(r.questId, nil, { focus = true }) end
+	end)
+	r.mapBtn:SetPoint("RIGHT", r.goBtn, "LEFT", -6, 0)
 	return r
 end
 
@@ -171,6 +214,10 @@ function QL.QuestCardFill(r, q, ctx, selected)
 	local tc = QL.TitleColor(q.id, ctx) or C.text
 	r.level.text:SetTextColor(tc[1], tc[2], tc[3], 1)
 	local arrow = QL.ArrowQuest and QL.ArrowQuest() == q.id
+	if r.goBtn then
+		r.goBtn:SetActive(arrow)
+		r.goBtn.face:SetLine(arrow and C.accent or C.line)
+	end
 	r.title:SetText((arrow and (T.Hex(C.accent) .. "» |r") or "") .. (q.prefix or "") .. QL.QuestTitle(q.id))
 	local bits = {}
 	local zone = zoneOf(q.id)

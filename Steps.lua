@@ -1,8 +1,13 @@
 -- The Steps window: the running route as one step at a time (the redesign's first piece, setting newUI).
---   QL.StepModel(ctx)  pure: { title, band, index, total, current, stop, thenList, more, todo, progress, pace }
+--   QL.StepModel(ctx)  pure: { title, band, index, total, current, stop (doneCount), thenList, thenAll, more, todo,
+--                      next (person, zone, secs), note, outside, elsewhere, nearby, progress, pace }
 --   QL.StepsActive()   the window stands in for the quest window (newUI on, a route running)
---   window QuestLineageSteps: the step's person and zone, what to do there (with ticks), what comes
---   then, what has no known place, how far the route is and where it leaves your level.
+--   QL.StepsTick(id, stage, on), QL.StepTicked(id, stage): steps ticked by hand (setting stepsTicked, per
+--                      character and route; all of a quest's steps ticked or done = QL.RemoveRouteQuest)
+--   window QuestLineageSteps: laid out like a guide's step list (Polestar's layout, ideas only): the route as a
+--   tab, counter and icon tools, the stop's head, finished work folded (stepsDoneOpen), open steps with a box,
+--   the zone note, quests outside the route (stepsOutsideOpen), close by, next, then, still to do, the pace.
+--   Icons Media/step_*.tga (tools/make_icons.py step_icons).
 -- It reads the route and the plan's own functions; it changes nothing but through them (postpone, stop).
 -- Only post-hooks; its texts go through QL.L; no GameTooltip (QL.Tip).
 
@@ -23,10 +28,59 @@ local function rank(stage)
 end
 
 -- a step is done once its quest is past that stage (or handed in)
-local function stepDone(step, ctx)
+local function gameDone(step, ctx)
 	local now = QL.QuestStage(step.id, ctx)
 	if now == nil then return true end
 	return rank(now) > rank(step.stage)
+end
+
+-- Steps ticked by hand (the box on a step's row), per character and for the running route only: a
+-- new route starts with none. { route = name, keys = { ["id:stage"] = true } }
+local function charKey()
+	local name = UnitName and UnitName("player") or "?"
+	local realm = GetRealmName and GetRealmName() or "?"
+	return tostring(name) .. "-" .. tostring(realm)
+end
+
+local function tickStore(create)
+	local db = QL.DB()
+	local key, routeName = charKey(), (QL.RouteName and QL.RouteName()) or ""
+	local t = type(db.stepsTicked) == "table" and db.stepsTicked[key] or nil
+	if type(t) ~= "table" or t.route ~= routeName or type(t.keys) ~= "table" then
+		if not create then return nil end
+		if type(db.stepsTicked) ~= "table" then db.stepsTicked = {} end
+		t = { route = routeName, keys = {} }
+		db.stepsTicked[key] = t
+	end
+	return t
+end
+
+function QL.StepTicked(id, stage)
+	local t = tickStore(false)
+	return t ~= nil and t.keys[id .. ":" .. tostring(stage)] == true
+end
+
+-- Tick (or untick) a step by hand. Once every step of that quest in the route is done or ticked, the
+-- route lets the quest go (QL.RemoveRouteQuest: not abandoned, not counted as completed), so the
+-- arrow moves on with the window.
+function QL.StepsTick(id, stage, on)
+	local t = tickStore(true)
+	t.keys[id .. ":" .. tostring(stage)] = on and true or nil
+	if on and QL.RemoveRouteQuest and QL.RouteActive and QL.RouteActive() then
+		local ctx = QL.Context()
+		local all = true
+		for _, s in ipairs(QL.RouteSteps and QL.RouteSteps() or {}) do
+			if s.id == id and not (gameDone(s, ctx) or t.keys[s.id .. ":" .. tostring(s.stage)]) then all = false end
+		end
+		if all then QL.RemoveRouteQuest(id) end
+	end
+	if QL.RefreshSteps then QL.RefreshSteps() end
+end
+
+local function stepDone(step, ctx)
+	if gameDone(step, ctx) then return true, false end
+	if QL.StepTicked(step.id, step.stage) then return true, true end
+	return false, false
 end
 
 -- the route's steps grouped into stops: the plan's own stops when it has steps, else one stop per quest
@@ -137,8 +191,10 @@ function QL.StepModel(ctx)
 	local doneSteps, totalSteps = 0, 0
 	for _, stop in ipairs(stops) do
 		stop.done = true
+		stop.doneCount = 0
 		for _, s in ipairs(stop.steps) do
-			s.done = stepDone(s, ctx)
+			s.done, s.ticked = stepDone(s, ctx)
+			if s.done then stop.doneCount = stop.doneCount + 1 end
 			s.text = lineText(s)
 			-- the work itself, with its counters ("Boar Ribs: 2/5"), for a step of the objective stage
 			if s.stage == "objective" and not s.done and QL.ObjectiveRows then
@@ -209,12 +265,66 @@ function QL.StepModel(ctx)
 	else
 		model.progress = { done = doneSteps, total = totalSteps, fraction = totalSteps > 0 and (doneSteps / totalSteps) or 0 }
 	end
-	-- where the route leaves your level (an estimate from the quests' XP; unknown XP is said so)
-	if not idle and QL.QuestsForecast and QL.GainText and #ids > 0 then
+	-- where the route leaves your level by its last stop (an estimate from the quests' XP, said so;
+	-- unknown XP is said too)
+	if not idle and QL.QuestsForecast and #ids > 0 then
 		local f = QL.QuestsForecast(ids, ctx)
-		if f and f.gain and f.xp > 0 then
-			model.pace = QL.GainText(f.gain) .. (f.unknown > 0 and " +?" or "")
+		if f and f.gain and (f.xp or 0) > 0 then
+			local g = f.gain
+			if g.capped and (g.levels or 0) <= 0 then
+				model.pace = L("max level")
+			else
+				local lv = ("%.1f"):format((tonumber(g.level) or 0) + (tonumber(g.frac) or 0))
+				if QL.UseTurkish and QL.UseTurkish() then lv = (lv:gsub("%.", ",")) end
+				local fmt = (f.unknown or 0) > 0 and L("By stop %d: ~Lv %s (estimate, some XP unknown)") or L("By stop %d: ~Lv %s (estimate)")
+				model.pace = fmt:format(#stops, lv)
+			end
 		end
+	end
+	-- the next stop to go to: who, where, and the time to walk there from this stop (a straight line
+	-- at your speed: an estimate); a note when the route leaves this stop's zone
+	local nx = model.thenAll[1]
+	if nx then
+		model.next = { index = nx.index, person = nx.person, zone = nx.zone, text = nx.text, known = nx.known }
+		local a, b = model.stop and model.stop.point, stops[nx.index].point
+		if a and b and QL.WorldPoint and QL.TravelSeconds then
+			local i1, x1, y1 = QL.WorldPoint(a.map, a.x, a.y)
+			local i2, x2, y2 = QL.WorldPoint(b.map, b.x, b.y)
+			if i1 ~= nil and i1 == i2 and x1 and x2 then
+				model.next.secs = QL.TravelSeconds(math.sqrt((x2 - x1) ^ 2 + (y2 - y1) ^ 2))
+			end
+		end
+		if model.stop and model.stop.zone and nx.zone and nx.zone ~= model.stop.zone then
+			model.note = L("After this stop the route leaves %s for %s."):format(model.stop.zone, nx.zone)
+		end
+	end
+	-- the quests in your log the route does not take: those ready to hand in go under Still to do
+	-- (with their XP), the rest are counted on a row that unfolds
+	model.outside, model.elsewhere = {}, {}
+	if not idle then
+		local inRoute = {}
+		for _, stop in ipairs(stops) do for _, s in ipairs(stop.steps) do inRoute[s.id] = true end end
+		for id in pairs(ctx.log or {}) do
+			if not inRoute[id] then
+				local item = { id = id, text = QL.QuestTitle(id), level = QL.QuestLevel and QL.QuestLevel(id) or nil }
+				if ctx.complete and ctx.complete[id] then
+					local lvl = ctx.level or (QL.PlayerLevel and QL.PlayerLevel())
+					local ok, xp = false, nil
+					if QL.QuestXPAt and lvl then ok, xp = pcall(QL.QuestXPAt, id, lvl) end
+					item.xp = ok and type(xp) == "number" and xp > 0 and xp or nil
+					model.elsewhere[#model.elsewhere + 1] = item
+				else
+					model.outside[#model.outside + 1] = item
+				end
+			end
+		end
+		local function byLevel(a, b)
+			local la, lb = tonumber(a.level) or 0, tonumber(b.level) or 0
+			if la ~= lb then return la < lb end
+			return a.id < b.id
+		end
+		table.sort(model.outside, byLevel)
+		table.sort(model.elsewhere, byLevel)
 	end
 	-- Close by: work of your other logged quests within reach of where you stand, then quests you can
 	-- take here: do it while you are here, so the walk is not made twice (the hand-in can wait).
@@ -250,7 +360,13 @@ function QL.StepModel(ctx)
 end
 
 -- the window ----------------------------------------------------------------------------------------
+-- Laid out top to bottom like a guide's step list: the route as a tab (name, level band, put aside, a
+-- new one, fold), the stop counter with icon tools, the stop's person (a click shows it on the map),
+-- its finished work folded on one row, its open work with a box to tick by hand, a note when the route
+-- leaves the zone, the quests of your log it does not take, close-by work, the next stop, the rest,
+-- what is still to do, and the level pace with the route's progress.
 
+local MEDIA = "Interface\\AddOns\\QuestLineage\\Media\\"
 local W_MIN, W_MAX = 320, 560
 local function curW() return math.max(W_MIN, math.min(W_MAX, tonumber(QL.DB().stepsWidth) or 340)) end
 QL.StepsWidth = curW -- the width the window has (setting stepsWidth, 320-560)
@@ -259,6 +375,15 @@ local frame, viewIndex, lastModel
 
 function QL.StepsActive()
 	return QL.DB().newUI == true
+end
+
+local function hex(c)
+	local function b(v) return math.floor(math.max(0, math.min(1, tonumber(v) or 0)) * 255 + 0.5) end
+	return ("|cff%02x%02x%02x"):format(b(c[1]), b(c[2]), b(c[3]))
+end
+
+local function tint(region, c, a)
+	region:SetVertexColor(c[1], c[2], c[3], a or 1)
 end
 
 -- anchored at the top left: a wider window grows to the right, a longer one downward
@@ -279,28 +404,113 @@ local function savePoint()
 end
 
 local function textRow(parent, size, color, bold)
-	local T = QL.Theme
-	return T.Text(parent, size, color, nil, bold)
+	return QL.Theme.Text(parent, size, color, nil, bold)
 end
 
-local function toolButton(parent, label, w, onClick, tipText, primary)
-	local T, C = QL.Theme, QL.Theme.HUD
-	local b = T.ModernButton(parent, w, 24, primary)
-	b:SetLabel(label)
-	b:SetScript("OnClick", onClick)
+local function addTip(b, tipText)
 	b:HookScript("OnEnter", function(self)
-		if not tipText then return end
+		local text = type(tipText) == "function" and tipText(self) or tipText
+		if not text then return end
 		local tip = QL.Tip(); tip:SetOwner(self, "ANCHOR_BOTTOM")
-		tip:AddLine(tipText, 1, 1, 1)
+		tip:AddLine(text, 1, 1, 1)
 		tip:Show()
 	end)
 	b:HookScript("OnLeave", function() QL.Tip():Hide() end)
+end
+
+local function toolButton(parent, label, w, onClick, tipText, primary)
+	local b = QL.Theme.ModernButton(parent, w, 24, primary)
+	b:SetLabel(label)
+	b:SetScript("OnClick", onClick)
+	addTip(b, tipText)
+	return b
+end
+
+-- a glyph button with a thin rounded line (the tools row)
+local function iconButton(parent, file, onClick, tipText)
+	local T, C = QL.Theme, QL.Theme.HUD
+	local b = T.IconButton(parent, MEDIA .. file, 26)
+	b.face = T.RoundCard(b, { 0, 0, 0, 0 }, C.line, 6)
+	b.icon:ClearAllPoints()
+	b.icon:SetPoint("CENTER")
+	b.icon:SetSize(14, 14)
+	b:SetScript("OnClick", onClick)
+	addTip(b, tipText)
+	function b:SetUsable(on)
+		self:SetEnabled(on)
+		self:SetAlpha(on and 1 or 0.4)
+	end
+	return b
+end
+
+-- a word or sign with no frame around it (‹ › and the counter): muted, lit on hover
+local function flatButton(parent, label, size, onClick, tipText)
+	local C = QL.Theme.HUD
+	local b = CreateFrame("Button", nil, parent)
+	b.label = textRow(b, size, C.muted, true)
+	b.label:SetPoint("CENTER")
+	b.color = C.muted
+	function b:SetColor(c) self.color = c; self.label:SetTextColor(c[1], c[2], c[3], 1) end
+	function b:SetLabel(text)
+		self.label:SetText(text)
+		local w = self.label.GetStringWidth and self.label:GetStringWidth()
+		self:SetSize(math.max(18, (type(w) == "number" and w > 0 and w or #text * 7) + 8), size + 10)
+	end
+	function b:SetUsable(on)
+		self:SetEnabled(on)
+		self:SetAlpha(on and 1 or 0.35)
+	end
+	b:SetScript("OnClick", onClick)
+	b:SetScript("OnEnter", function(self) self.label:SetTextColor(C.text[1], C.text[2], C.text[3], 1) end)
+	b:SetScript("OnLeave", function(self) local c = self.color; self.label:SetTextColor(c[1], c[2], c[3], 1) end)
+	addTip(b, tipText)
+	b:SetLabel(label)
+	return b
+end
+
+-- a row that folds a list open and shut: an icon, a text and a chevron on the right
+local function foldRow(parent, iconFile, iconColor, onClick)
+	local C = QL.Theme.HUD
+	local b = CreateFrame("Button", nil, parent)
+	b:SetHeight(20)
+	b.icon = b:CreateTexture(nil, "ARTWORK")
+	b.icon:SetTexture(MEDIA .. iconFile)
+	b.icon:SetSize(13, 13)
+	b.icon:SetPoint("LEFT", 0, 0)
+	tint(b.icon, iconColor)
+	b.text = textRow(b, 12, C.text)
+	b.text:SetPoint("LEFT", 22, 0)
+	b.text:SetPoint("RIGHT", -22, 0)
+	b.text:SetJustifyH("LEFT")
+	if b.text.SetWordWrap then b.text:SetWordWrap(false) end
+	b.chev = b:CreateTexture(nil, "ARTWORK")
+	b.chev:SetSize(12, 12)
+	b.chev:SetPoint("RIGHT", -4, 0)
+	tint(b.chev, C.muted)
+	function b:SetOpen(open) self.open = open and true or false; self.chev:SetTexture(MEDIA .. (open and "step_chev" or "step_chev_r")) end
+	b:SetScript("OnClick", onClick)
+	b:SetScript("OnEnter", function(self) self.text:SetTextColor(C.text[1], C.text[2], C.text[3], 1); tint(self.chev, C.text) end)
+	b:SetScript("OnLeave", function(self) tint(self.chev, C.muted) end)
+	b:SetOpen(false)
 	return b
 end
 
 local function openSearch()
 	if QL.ToggleWindow and not (QuestLineageFrame and QuestLineageFrame.IsShown and QuestLineageFrame:IsShown()) then QL.ToggleWindow() end
 	if QL.ShowPage then QL.ShowPage("search") end
+end
+
+local function shownStop()
+	return lastModel and lastModel.stops[viewIndex or lastModel.current]
+end
+
+local function hline(parent)
+	local t = parent:CreateTexture(nil, "ARTWORK")
+	t:SetTexture(QL.Theme.WHITE)
+	t:SetHeight(1)
+	local c = QL.Theme.HUD.line
+	t:SetVertexColor(c[1], c[2], c[3], 1)
+	return t
 end
 
 local function build()
@@ -316,68 +526,175 @@ local function build()
 	frame:EnableMouse(true)
 	frame:RegisterForDrag("LeftButton")
 	frame:SetScript("OnDragStart", function(self) if not QL.DB().currentLocked then self:StartMoving() end end)
-	frame:SetScript("OnDragStop", function(self) self:StopMovingOrSizing(); savePoint() end)
+	frame:SetScript("OnDragStop", function(self) self:StopMovingOrSizing(); savePoint(); if self.mainTab then self.mainTab:Place(false) end end)
 	frame.face = T.RoundCard(frame, { QL.Theme.PanelA(0.97) }, C.line, 10)
 	local top = frame:CreateTexture(nil, "ARTWORK")
 	top:SetTexture(T.WHITE)
 	top:SetPoint("TOPLEFT", 14, -1); top:SetPoint("TOPRIGHT", -14, -1)
 	top:SetHeight(2)
 	T.Gradient(top, "HORIZONTAL", C.accent, C.accent2)
-	-- header: the route and the level band of its quests
-	frame.title = textRow(frame, 12, C.text, true)
-	frame.title:SetPoint("TOPLEFT", 14, -12)
-	-- minimise: the window folds to the header and the progress bar
-	frame.mini = toolButton(frame, "-", 22, function() QL.Set("stepsMinimized", not QL.DB().stepsMinimized); QL.RefreshSteps() end, L("Fold or unfold the window"))
-	frame.mini:SetPoint("TOPRIGHT", -10, -8)
-	frame.band = textRow(frame, 11, C.muted)
-	frame.band:SetPoint("TOPRIGHT", -40, -12)
-	frame.band:SetJustifyH("RIGHT")
-	frame.title:SetPoint("RIGHT", frame.band, "LEFT", -8, 0)
+
+	-- the route as a tab: its name and level band, × puts it aside (it waits in My routes); a click on
+	-- the tab opens My routes
+	local tab = CreateFrame("Button", nil, frame)
+	tab:SetHeight(26)
+	tab:SetPoint("TOPLEFT", 10, -10)
+	tab.face = T.RoundCard(tab, { C.accent[1], C.accent[2], C.accent[3], 0.07 }, { 0, 0, 0, 0 }, 6)
+	tab.under = tab:CreateTexture(nil, "ARTWORK")
+	tab.under:SetTexture(T.WHITE)
+	tab.under:SetPoint("BOTTOMLEFT", 2, 0); tab.under:SetPoint("BOTTOMRIGHT", -2, 0)
+	tab.under:SetHeight(2)
+	tint(tab.under, C.accent)
+	tab:SetScript("OnClick", function() if QL.ShowRoutesWindow then QL.ShowRoutesWindow() end end)
+	addTip(tab, function() return lastModel and not lastModel.idle and L("My routes") or nil end)
+	frame.tab = tab
+	frame.title = textRow(tab, 12, C.text, true)
+	frame.title:SetPoint("LEFT", 10, 1)
 	frame.title:SetJustifyH("LEFT")
-	-- the step counter with arrows, and the tools
-	frame.prev = toolButton(frame, "<", 22, function() QL.StepsBrowse(-1) end, L("Previous stop"))
-	frame.prev:SetPoint("TOPLEFT", 12, -34)
-	frame.counter = T.ModernButton(frame, 56, 24)
-	frame.counter:SetPoint("LEFT", frame.prev, "RIGHT", 4, 0)
-	frame.counter:SetScript("OnClick", function() QL.StepsBrowse(nil) end)
-	frame.next = toolButton(frame, ">", 22, function() QL.StepsBrowse(1) end, L("Next stop"))
-	frame.next:SetPoint("LEFT", frame.counter, "RIGHT", 4, 0)
-	frame.more = toolButton(frame, "...", 28, function() QL.StepsMenu() end, L("More"))
-	frame.more:SetPoint("TOPRIGHT", -12, -34)
-	frame.search = toolButton(frame, L("Search"), 54, openSearch, L("Search quests, creatures and items"))
-	frame.search:SetPoint("RIGHT", frame.more, "LEFT", -4, 0)
-	frame.map = toolButton(frame, L("Map"), 40, function()
-		local stop = lastModel and lastModel.stops[viewIndex or lastModel.current]
+	if frame.title.SetWordWrap then frame.title:SetWordWrap(false) end
+	frame.band = textRow(tab, 11, C.muted)
+	frame.band:SetJustifyH("LEFT")
+	frame.close = flatButton(tab, "×", 14, function()
+		if QL.ParkRoute then QL.ParkRoute() end
+	end, L("Put the guide aside: it waits in My routes"))
+	frame.close:SetPoint("RIGHT", -2, 1)
+	frame.mini = toolButton(frame, "-", 24, function() QL.Set("stepsMinimized", not QL.DB().stepsMinimized); QL.RefreshSteps() end, L("Fold or unfold the window"))
+	frame.mini:SetHeight(24)
+	frame.mini:SetPoint("TOPRIGHT", -10, -11)
+	frame.add = toolButton(frame, "+", 24, function() if QL.OpenPlan then QL.OpenPlan() end end, L("A new guide: open My adventure"))
+	frame.add:SetPoint("RIGHT", frame.mini, "LEFT", -4, 0)
+	tab:SetPoint("RIGHT", frame.add, "LEFT", -6, 0)
+
+	-- the stop counter between ‹ ›, and the tools as glyphs
+	frame.prev = flatButton(frame, "‹", 18, function() QL.StepsBrowse(-1) end, L("Previous stop"))
+	frame.counter = flatButton(frame, "", 14, function() QL.StepsBrowse(nil) end, L("Back to the current stop"))
+	frame.counter:SetPoint("LEFT", frame.prev, "RIGHT", 0, 0)
+	frame.next = flatButton(frame, "›", 18, function() QL.StepsBrowse(1) end, L("Next stop"))
+	frame.next:SetPoint("LEFT", frame.counter, "RIGHT", 0, 0)
+	frame.more = iconButton(frame, "svc_more", function() QL.StepsMenu() end, L("More"))
+	frame.search = iconButton(frame, "nav_search", openSearch, L("Search quests, creatures and items"))
+	frame.search:SetPoint("RIGHT", frame.more, "LEFT", -6, 0)
+	frame.map = iconButton(frame, "step_pin", function()
+		local stop = shownStop()
 		if stop and stop.point and QL.ShowSpotOnWorldMap then QL.ShowSpotOnWorldMap(stop.point) end
 	end, L("Show this stop on the map"))
-	frame.map:SetPoint("RIGHT", frame.search, "LEFT", -4, 0)
-	frame.skip = toolButton(frame, L("Skip"), 40, function()
+	frame.map:SetPoint("RIGHT", frame.search, "LEFT", -6, 0)
+	frame.skip = iconButton(frame, "step_skip", function()
 		local stop = lastModel and lastModel.stops[lastModel.current]
 		local step
 		for _, s in ipairs(stop and stop.steps or {}) do if not s.done then step = s; break end end
 		if step and QL.PostponeCurrent then QL.PostponeCurrent(step.id) end
 	end, L("Do this stop later: it goes to the end of the route"))
-	frame.skip:SetPoint("RIGHT", frame.map, "LEFT", -4, 0)
-	-- the step card
-	frame.person = textRow(frame, 15, C.text, true)
+	frame.skip:SetPoint("RIGHT", frame.map, "LEFT", -6, 0)
+	frame.sep1 = hline(frame)
+
+	-- the stop: an accent bar, a talk or work sign, the person (a click shows the stop on the map)
+	local head = CreateFrame("Button", nil, frame)
+	head.bg = T.Fill(head, { C.accent[1], C.accent[2], C.accent[3], 0.07 }, "BACKGROUND")
+	head.bar = head:CreateTexture(nil, "ARTWORK")
+	head.bar:SetTexture(T.WHITE)
+	head.bar:SetPoint("TOPLEFT"); head.bar:SetPoint("BOTTOMLEFT")
+	head.bar:SetWidth(3)
+	tint(head.bar, C.accent)
+	head.icon = head:CreateTexture(nil, "ARTWORK")
+	head.icon:SetSize(18, 18)
+	head.icon:SetPoint("TOPLEFT", 14, -9)
+	head:SetScript("OnClick", function()
+		local stop = shownStop()
+		if stop and stop.point and QL.ShowSpotOnWorldMap then QL.ShowSpotOnWorldMap(stop.point) end
+	end)
+	addTip(head, function() local s = shownStop(); return s and s.point and L("Show this stop on the map") or nil end)
+	frame.head = head
+	local link = T.STATUS.active
+	frame.person = textRow(head, 15, { link[1], link[2], link[3], 1 }, true)
 	frame.person:SetJustifyH("LEFT")
-	frame.zone = textRow(frame, 11, C.muted)
+	frame.person:SetPoint("TOPLEFT", 40, -7)
+	frame.zone = textRow(head, 11, C.muted)
 	frame.zone:SetJustifyH("LEFT")
-	frame.lines, frame.thens, frame.todos, frame.nears = {}, {}, {}, {}
+
+	frame.steps, frame.lines, frame.thens, frame.todos, frame.nears, frame.outs = {}, {}, {}, {}, {}, {}
+	-- the finished work of the stop, folded on one row
+	frame.doneRow = foldRow(frame, "step_check", T.STATUS.done, function()
+		QL.Set("stepsDoneOpen", not QL.DB().stepsDoneOpen); QL.RefreshSteps()
+	end)
+	-- a note when the route leaves the zone
+	-- (a row of its own, like every list row: texts made straight on the window did not show in game)
+	frame.notes = {}
+	-- the quests of your log the route does not take
+	frame.outRow = foldRow(frame, "step_cross", C.muted, function()
+		QL.Set("stepsOutsideOpen", not QL.DB().stepsOutsideOpen); QL.RefreshSteps()
+	end)
 	-- off the route (the arrow was turned elsewhere by hand): one click goes back
 	-- with no route: the way to start one
 	frame.start = toolButton(frame, L("Start a guide"), 130, function() if QL.OpenPlan then QL.OpenPlan() end end, L("Open My adventure to plan a guide and start it"), true)
 	frame.back = toolButton(frame, L("Back to route"), 120, function() if QL.ResumeRoute then QL.ResumeRoute() end; QL.RefreshSteps() end, L("The route waits: the arrow goes to its next stop again"), true)
 	frame.nearHead = textRow(frame, 10, C.accent, true)
+	-- the next stop, then the rest
+	frame.nexts = {}
 	frame.thenHead = textRow(frame, 10, C.dim, true)
 	frame.todoHead = textRow(frame, 10, C.dim, true)
 	-- "Show all (n)" / "Show fewer" under the THEN list
 	frame.expand = toolButton(frame, "", 130, function() QL.Set("stepsThenOpen", not QL.DB().stepsThenOpen); QL.RefreshSteps() end, nil)
-	frame.pace = textRow(frame, 11, C.muted)
+	-- the footer: the level pace and how far the route is
+	frame.sep2 = hline(frame)
+	frame.paceIcon = frame:CreateTexture(nil, "ARTWORK")
+	frame.paceIcon:SetTexture(MEDIA .. "step_up")
+	frame.paceIcon:SetSize(13, 13)
+	tint(frame.paceIcon, T.STATUS.done)
+	frame.pace = textRow(frame, 12, C.text)
 	frame.pace:SetJustifyH("LEFT")
-	frame.bar = T.Bar(frame, 4)
-	frame.percent = textRow(frame, 11, C.text, true)
+	frame.bar = T.Bar(frame, 5)
+	frame.percent = textRow(frame, 12, C.text, true)
 	frame.percent:SetJustifyH("RIGHT")
+	-- the way to the main window: a small tab peeking out of the window's side, on the side towards the
+	-- middle of the screen (the window on the left half: its right side; on the right half: its left),
+	-- with QuestLineage's mark; it slides out a little under the mouse (no tooltip: it would cover the
+	-- tab); a click opens or closes the main window
+	local mainTab = CreateFrame("Button", "QuestLineageStepsMainTab", frame)
+	mainTab:SetSize(34, 36)
+	mainTab:SetFrameLevel(math.max(0, frame:GetFrameLevel() - 1))
+	mainTab.face = T.RoundCard(mainTab, { QL.Theme.PanelA(0.97) }, C.line, 8)
+	mainTab.icon = mainTab:CreateTexture(nil, "ARTWORK")
+	mainTab.icon:SetTexture(MEDIA .. "icon")
+	mainTab.icon:SetSize(22, 22)
+	mainTab.glow = mainTab:CreateTexture(nil, "BORDER")
+	mainTab.glow:SetTexture(MEDIA .. "disc")
+	mainTab.glow:SetSize(30, 30)
+	mainTab.glow:SetPoint("CENTER", mainTab.icon, "CENTER")
+	tint(mainTab.glow, C.accent, 0)
+	function mainTab:Place(out)
+		local right = false
+		local left, width = frame.GetLeft and frame:GetLeft(), frame.GetWidth and frame:GetWidth()
+		local screen = UIParent and UIParent.GetWidth and UIParent:GetWidth()
+		if type(left) == "number" and type(width) == "number" and type(screen) == "number" and screen > 0 then
+			right = left + width / 2 < screen / 2
+		end
+		self.right = right
+		local slide = out and 6 or 0
+		self:ClearAllPoints()
+		self.icon:ClearAllPoints()
+		if right then
+			self:SetPoint("TOPLEFT", frame, "TOPRIGHT", -8 + slide, -12)
+			self.icon:SetPoint("CENTER", 4, 0)
+		else
+			self:SetPoint("TOPRIGHT", frame, "TOPLEFT", 8 - slide, -12)
+			self.icon:SetPoint("CENTER", -4, 0)
+		end
+	end
+	mainTab:SetScript("OnClick", function()
+		if QL.ToggleWindow then QL.ToggleWindow() end
+	end)
+	mainTab:SetScript("OnEnter", function(self)
+		self:Place(true)
+		tint(self.glow, C.accent, 0.22)
+	end)
+	mainTab:SetScript("OnLeave", function(self)
+		self:Place(false)
+		tint(self.glow, C.accent, 0)
+	end)
+	mainTab:Place(false)
+	frame.mainTab = mainTab
+
 	-- the size grip at the bottom right: drag to set the width (the height follows the text)
 	local grip = CreateFrame("Button", nil, frame)
 	grip:SetSize(16, 16)
@@ -412,7 +729,7 @@ local function build()
 	end)
 	-- once laid out the window is re-anchored at its top left
 	frame:HookScript("OnShow", function()
-		if C_Timer and C_Timer.After then C_Timer.After(0, anchorTopLeft) else anchorTopLeft() end
+		if C_Timer and C_Timer.After then C_Timer.After(0, function() anchorTopLeft(); if frame.mainTab then frame.mainTab:Place(false) end end) else anchorTopLeft() end
 	end)
 	frame:Hide()
 end
@@ -435,7 +752,7 @@ local function linePool(pool, i, size, color)
 		row = CreateFrame("Button", nil, frame)
 		row:SetWidth(ROW_W)
 		row.mark = row:CreateTexture(nil, "ARTWORK")
-		row.mark:SetTexture("Interface\\AddOns\\QuestLineage\\Media\\ring")
+		row.mark:SetTexture(MEDIA .. "ring")
 		row.mark:SetSize(10, 10)
 		row.mark:SetPoint("TOPLEFT", 0, -3)
 		row.text = textRow(row, size, color)
@@ -473,37 +790,114 @@ local function putRow(row, y, text, color, alpha, markFile, markColor, questId, 
 	row.text:SetText(text)
 	row.text:SetTextColor(color[1], color[2], color[3], alpha or 1)
 	-- a counted objective keeps room for its number on the right and gets a bar under the text
-	local room = count and 52 or 0
+	local room = count and (count.text and 84 or 52) or 0
 	local h = fit(row.text, ROW_W - indent - 16 - room, 14)
 	if count then
-		row.count:SetText(("%d/%d"):format(count.have, count.need))
-		local cc = count.done and QL.Theme.STATUS.done or QL.Theme.HUD.text
+		local cc = count.done and QL.Theme.STATUS.done or (count.color or QL.Theme.HUD.text)
 		row.count:SetTextColor(cc[1], cc[2], cc[3], 1)
 		row.count:Show()
-		row.bar:SetValue(count.need > 0 and (count.have / count.need) or 0, count.done and QL.Theme.STATUS.done or nil)
-		row.bar:Show()
-		h = h + 4
+		if count.text then
+			-- a label (the XP of a quest): never wrapped, no bar
+			row.count:SetText(count.text)
+			row.bar:Hide()
+		else
+			row.count:SetText(("%d/%d"):format(count.have, count.need))
+			row.bar:SetValue(count.need > 0 and (count.have / count.need) or 0, count.done and QL.Theme.STATUS.done or nil)
+			row.bar:Show()
+			h = h + 4
+		end
 	else
 		row.count:Hide()
 		row.bar:Hide()
 	end
 	row:SetHeight(h + 2)
-	row.mark:SetTexture("Interface\\AddOns\\QuestLineage\\Media\\" .. markFile)
+	row.mark:SetTexture(MEDIA .. markFile)
 	row.mark:SetVertexColor(markColor[1], markColor[2], markColor[3], 1)
 	row:Show()
 	return y - (h + 6)
 end
 
+-- a step of the stop: its sign (! to pick up, ? to hand in, a ring for work, a tick when done), the
+-- verb and the quest's name, and on the right the box to tick it by hand (not on work the game has
+-- already counted as done)
+local function stepRow(i)
+	local row = frame.steps[i]
+	if row then return row end
+	local T, C = QL.Theme, QL.Theme.HUD
+	row = CreateFrame("Button", nil, frame)
+	row.icon = row:CreateTexture(nil, "ARTWORK")
+	row.icon:SetSize(14, 14)
+	row.icon:SetPoint("TOPLEFT", 0, -1)
+	row.text = textRow(row, 13, C.text, true)
+	row.text:SetPoint("TOPLEFT", 22, 0)
+	row.text:SetJustifyH("LEFT")
+	row.text:SetJustifyV("TOP")
+	local box = CreateFrame("Button", nil, row)
+	box:SetSize(15, 15)
+	box:SetPoint("TOPRIGHT", -2, -1)
+	box.face = T.RoundCard(box, { 0, 0, 0, 0 }, C.muted, 3)
+	box.check = box:CreateTexture(nil, "OVERLAY")
+	box.check:SetTexture(MEDIA .. "step_check")
+	box.check:SetSize(12, 12)
+	box.check:SetPoint("CENTER")
+	tint(box.check, T.STATUS.done)
+	box:SetScript("OnClick", function(self)
+		local s = self.step
+		if s then QL.StepsTick(s.id, s.stage, not s.ticked) end
+	end)
+	addTip(box, function(self)
+		return self.step and (self.step.ticked and L("Done by hand: click to undo") or L("Mark as done by hand (the route lets it go)")) or nil
+	end)
+	row.box = box
+	row:SetScript("OnClick", function(self) if self.questId then QL.Open(self.questId) end end)
+	frame.steps[i] = row
+	return row
+end
+
+local function putStep(row, y, s)
+	local T, C = QL.Theme, QL.Theme.HUD
+	row.questId = s.id
+	row.box.step = s
+	row:ClearAllPoints()
+	row:SetPoint("TOPLEFT", 14, y)
+	row:SetWidth(ROW_W)
+	local verbC = s.done and C.muted or C.text
+	local titleC = s.done and C.muted or T.STATUS.ready
+	row.text:SetText(hex(verbC) .. L(VERB[s.stage] or "Do") .. ":|r " .. hex(titleC) .. "\226\128\156" .. QL.QuestTitle(s.id) .. "\226\128\157|r")
+	local h = fit(row.text, ROW_W - 22 - 24, 16)
+	if s.done and not s.ticked then
+		row.icon:SetTexture(MEDIA .. "step_check"); tint(row.icon, T.STATUS.done)
+	elseif s.stage == "pickup" then
+		row.icon:SetTexture(MEDIA .. "mark_excl"); tint(row.icon, T.STATUS.ready)
+	elseif s.stage == "turnin" then
+		row.icon:SetTexture(MEDIA .. "mark_query"); tint(row.icon, T.STATUS.ready)
+	else
+		row.icon:SetTexture(MEDIA .. "ring"); tint(row.icon, C.accent)
+	end
+	-- the box: open work and work ticked by hand; work the game counted as done has none
+	row.box:SetShown(not (s.done and not s.ticked))
+	row.box.check:SetShown(s.ticked == true)
+	row:SetHeight(h + 2)
+	row:Show()
+	return y - (h + 8)
+end
+
 -- the parts under the header, hidden together while the window is folded
+local BODY = { "prev", "counter", "next", "more", "search", "map", "skip", "head", "person", "zone", "grip", "sep1" }
 local function showBody(shown)
-	for _, key in ipairs({ "prev", "counter", "next", "more", "search", "map", "skip", "person", "zone", "grip" }) do
-		frame[key]:SetShown(shown)
-	end
+	for _, key in ipairs(BODY) do frame[key]:SetShown(shown) end
 	if not shown then
-		frame.back:Hide(); frame.start:Hide(); frame.nearHead:Hide()
-		frame.thenHead:Hide(); frame.expand:Hide(); frame.todoHead:Hide(); frame.pace:Hide()
-		hidePool(frame.lines, 1); hidePool(frame.thens, 1); hidePool(frame.todos, 1); hidePool(frame.nears, 1)
+		frame.back:Hide(); frame.start:Hide(); frame.nearHead:Hide(); frame.doneRow:Hide(); frame.outRow:Hide()
+		frame.thenHead:Hide(); frame.expand:Hide(); frame.todoHead:Hide(); frame.pace:Hide(); frame.paceIcon:Hide(); frame.sep2:Hide()
+		for _, pool in ipairs({ frame.steps, frame.lines, frame.thens, frame.todos, frame.nears, frame.outs, frame.notes, frame.nexts }) do hidePool(pool, 1) end
 	end
+end
+
+local function placeLine(t, y)
+	t:ClearAllPoints()
+	t:SetPoint("TOPLEFT", 12, y)
+	t:SetPoint("TOPRIGHT", -12, y)
+	t:Show()
 end
 
 -- draw the model; `index` is the stop shown (the current one unless browsing)
@@ -515,7 +909,7 @@ function QL.RefreshSteps()
 	if not frame then
 		if not CreateFrame then return end
 		local ok, err = pcall(build)
-		if not ok then QL.Debug("steps build: " .. tostring(err)); return end
+		if not ok then QL.Debug("steps build: " .. tostring(err)); if frame then frame:Hide() end; frame = nil; return end
 	end
 	local T, C = QL.Theme, QL.Theme.HUD
 	local model = QL.StepModel()
@@ -528,19 +922,27 @@ function QL.RefreshSteps()
 	local shownIndex = viewIndex or model.current
 	local stop = model.stops[shownIndex]
 	model.index = shownIndex
-	local minimized = QL.DB().stepsMinimized == true
-	frame.mini:SetLabel(minimized and "+" or "-")
-	-- the header: the route's name wraps beside the level band; the counter and tools sit under it
-	frame.band:SetText(model.band and (L("Lv %s"):format(model.band)) or "")
-	local bandW = (frame.band.GetStringWidth and frame.band:GetStringWidth()) or 40
-	frame.title:ClearAllPoints()
-	frame.title:SetPoint("TOPLEFT", 14, -12)
+	local current = shownIndex == model.current
+	local db = QL.DB()
+	local minimized = db.stepsMinimized == true
+	frame.mini:SetLabel(minimized and "+" or "–")
+	-- the tab: the name cut to its room, the level band after it, × to put the guide aside
+	frame.close:SetShown(not model.idle)
+	frame.band:SetText(model.band and ("(" .. L("Lv %s"):format(model.band) .. ")") or "")
+	local tabW = W - 10 - 6 - 24 - 4 - 24 - 10
+	local bandW = (frame.band.GetStringWidth and frame.band:GetStringWidth()) or 0
+	if type(bandW) ~= "number" then bandW = 0 end
+	local closeW = model.idle and 0 or 20
 	frame.title:SetText(model.title)
-	local titleH = fit(frame.title, math.max(80, ROW_W - bandW - 8 - 28), 16)
-	local navY = -(12 + titleH + 8)
+	local natural = frame.title.GetStringWidth and frame.title:GetStringWidth()
+	local room = math.max(60, tabW - 10 - closeW - (bandW > 0 and bandW + 6 or 0) - 6)
+	frame.title:SetWidth((type(natural) == "number" and natural > 0) and math.min(natural + 2, room) or room)
+	frame.band:ClearAllPoints()
+	frame.band:SetPoint("LEFT", frame.title, "RIGHT", 6, 0)
 	showBody(not minimized)
+	local navY = -44
 	if minimized then
-		-- only the header and how far the route is
+		-- only the tab and how far the route is
 		local y = navY - 4
 		frame.bar:SetShown(model.progress ~= nil)
 		frame.percent:SetShown(model.progress ~= nil)
@@ -548,9 +950,9 @@ function QL.RefreshSteps()
 			frame.bar:ClearAllPoints()
 			frame.bar:SetPoint("TOPLEFT", 14, y)
 			frame.bar:SetPoint("TOPRIGHT", -56, y)
-			frame.bar:SetValue(model.progress.fraction)
+			frame.bar:SetValue(model.progress.fraction, T.STATUS.ready)
 			frame.percent:ClearAllPoints()
-			frame.percent:SetPoint("TOPRIGHT", -14, y + 4)
+			frame.percent:SetPoint("TOPRIGHT", -14, y + 5)
 			frame.percent:SetText(("%d%%"):format(math.floor(model.progress.fraction * 100)))
 		else
 			y = y + 12
@@ -559,59 +961,120 @@ function QL.RefreshSteps()
 		frame:Show()
 		return
 	end
-	frame.prev:ClearAllPoints(); frame.prev:SetPoint("TOPLEFT", 12, navY)
+	-- the counter and the tools
+	frame.prev:ClearAllPoints(); frame.prev:SetPoint("TOPLEFT", 8, navY)
 	frame.more:ClearAllPoints(); frame.more:SetPoint("TOPRIGHT", -12, navY)
 	frame.counter:SetLabel(("%d / %d"):format(shownIndex, model.total))
-	frame.counter:SetActive(shownIndex == model.current)
-	frame.prev:SetEnabled(shownIndex > 1)
-	frame.next:SetEnabled(shownIndex < model.total)
-	frame.map:SetEnabled(stop ~= nil and stop.point ~= nil)
+	frame.counter:SetColor(current and C.text or C.accent)
+	frame.prev:SetUsable(shownIndex > 1)
+	frame.next:SetUsable(shownIndex < model.total)
+	frame.map:SetUsable(stop ~= nil and stop.point ~= nil)
 	-- no route: no stops to browse and nothing to skip; the way to start a guide stands there instead
 	for _, key in ipairs({ "prev", "counter", "next", "skip" }) do frame[key]:SetShown(not model.idle) end
 	frame.start:ClearAllPoints()
 	frame.start:SetPoint("TOPLEFT", 12, navY)
 	frame.start:SetShown(model.idle == true)
-
-	local y = navY - 22 - 14
-	-- off the route: the way back, first thing under the header
+	local y = navY - 34
+	placeLine(frame.sep1, y)
+	y = y - 8
+	-- off the route: the way back, first thing under the tools
 	frame.back:SetShown(model.off == true)
 	if model.off then
 		frame.back:ClearAllPoints()
 		frame.back:SetPoint("TOPLEFT", 14, y)
 		y = y - 32
 	end
-	-- the person and zone of the stop, each in full
-	frame.person:ClearAllPoints()
-	frame.person:SetPoint("TOPLEFT", 14, y)
+	-- the stop: its person and zone, each in full
+	local head = frame.head
+	head:ClearAllPoints()
+	head:SetPoint("TOPLEFT", 1, y)
+	head:SetPoint("TOPRIGHT", -1, y)
+	local work = stop and stop.steps[1] and stop.steps[1].stage == "objective" and stop.person == QL.QuestTitle(stop.steps[1].id)
+	head.icon:SetTexture(MEDIA .. (work and "obj_slay" or "obj_talk"))
+	tint(head.icon, C.muted)
 	frame.person:SetText(stop and (stop.person or QL.QuestTitle(stop.steps[1].id)) or L("No quest is open right now"))
-	y = y - (fit(frame.person, ROW_W, 18) + 4)
+	local ph = fit(frame.person, ROW_W - 30, 18)
 	frame.zone:ClearAllPoints()
-	frame.zone:SetPoint("TOPLEFT", 14, y)
+	frame.zone:SetPoint("TOPLEFT", frame.person, "BOTTOMLEFT", 0, -2)
 	frame.zone:SetText(stop and (stop.zone or L("place not known")) or L("Take a quest, or start a guide from My adventure."))
 	frame.zone:SetTextColor(unpack((stop and stop.zone) and C.muted or C.dim))
-	y = y - (fit(frame.zone, ROW_W, 14) + 10)
-	-- what to do there, each with its tick, and under an objective step its work with the counters
-	local n = 0
+	local zh = fit(frame.zone, ROW_W - 30, 14)
+	local headH = 7 + ph + 2 + zh + 8
+	head:SetHeight(headH)
+	head:Show()
+	y = y - headH - 10
+	-- the stop's work: what is done folds on one row (open: listed with its ticks); what is left, each
+	-- with its box, and under a work step its objectives with their counters
+	local done = stop and stop.doneCount or 0
+	local doneOpen = db.stepsDoneOpen == true
+	frame.doneRow:SetShown(done > 0)
+	if done > 0 then
+		frame.doneRow:ClearAllPoints()
+		frame.doneRow:SetPoint("TOPLEFT", 14, y)
+		frame.doneRow:SetWidth(ROW_W)
+		frame.doneRow.text:SetText(L("%d done"):format(done))
+		frame.doneRow.text:SetTextColor(C.muted[1], C.muted[2], C.muted[3], 1)
+		frame.doneRow:SetOpen(doneOpen)
+		y = y - 26
+	end
+	local n, nl = 0, 0
 	for _, s in ipairs(stop and stop.steps or {}) do
-		n = n + 1
-		local c = s.done and T.STATUS.done or C.text
-		-- the headline already names this quest and its work is listed: no "Do: <same name>" line
-		local asHeadline = s.stage == "objective" and s.objectives and #s.objectives > 0 and stop.person == QL.QuestTitle(s.id)
-		if asHeadline then n = n - 1 else y = putRow(linePool(frame.lines, n, 12, C.text), y, s.text, c, s.done and 0.8 or 1, s.done and "disc" or "ring", c, s.id) end
-		for _, o in ipairs(s.objectives or {}) do
+		if s.done and doneOpen then
 			n = n + 1
-			local oc = o.done and T.STATUS.done or C.muted
-			local count = o.need and { have = o.have or 0, need = o.need, done = o.done } or nil
-			y = putRow(linePool(frame.lines, n, 11, C.muted), y, o.text, oc, o.done and 0.8 or 1, o.done and "disc" or "ring", oc, s.id, asHeadline and 0 or 16, count)
+			y = putStep(stepRow(n), y, s)
+		elseif not s.done then
+			-- the headline already names this quest and its work is listed: no "Do: <same name>" row
+			local asHeadline = s.stage == "objective" and s.objectives and #s.objectives > 0 and stop.person == QL.QuestTitle(s.id)
+			if not asHeadline then
+				n = n + 1
+				y = putStep(stepRow(n), y, s)
+			end
+			for _, o in ipairs(s.objectives or {}) do
+				nl = nl + 1
+				local oc = o.done and T.STATUS.done or C.muted
+				local count = o.need and { have = o.have or 0, need = o.need, done = o.done } or nil
+				y = putRow(linePool(frame.lines, nl, 11, C.muted), y, o.text, oc, o.done and 0.8 or 1, o.done and "disc" or "ring", oc, s.id, asHeadline and 0 or 22, count)
+			end
 		end
 	end
-	hidePool(frame.lines, n + 1)
+	hidePool(frame.steps, n + 1)
+	hidePool(frame.lines, nl + 1)
+	-- the note: the route leaves this zone after the stop
+	local showNote = current and model.note ~= nil
+	if showNote then
+		y = y - 2
+		y = putRow(linePool(frame.notes, 1, 12, C.text), y, model.note, C.text, 1, "step_pin", C.muted, nil)
+		y = y - 2
+	end
+	hidePool(frame.notes, showNote and 2 or 1)
+	-- the quests of your log the route does not take (a click on one opens it)
+	local outs = model.outside or {}
+	local o = 0
+	frame.outRow:SetShown(#outs > 0 and current)
+	if #outs > 0 and current then
+		local open = db.stepsOutsideOpen == true
+		frame.outRow:ClearAllPoints()
+		frame.outRow:SetPoint("TOPLEFT", 14, y)
+		frame.outRow:SetWidth(ROW_W)
+		frame.outRow.text:SetText(#outs == 1 and L("1 quest isn't part of your route") or L("%d quests aren't part of your route"):format(#outs))
+		frame.outRow.text:SetTextColor(C.text[1], C.text[2], C.text[3], 1)
+		frame.outRow:SetOpen(open)
+		y = y - 26
+		if open then
+			for _, item in ipairs(outs) do
+				o = o + 1
+				local label = (item.level and ("[" .. item.level .. "] ") or "") .. item.text
+				y = putRow(linePool(frame.outs, o, 11, C.muted), y, label, C.muted, 1, "ring", C.dim, item.id, 22)
+			end
+		end
+	end
+	hidePool(frame.outs, o + 1)
 	-- other work close to you: do it while you are here (a click turns the arrow; the route waits)
 	local near = 0
-	local showNear = #model.nearby > 0 and shownIndex == model.current
+	local showNear = #model.nearby > 0 and current
 	frame.nearHead:SetShown(showNear)
 	if showNear then
-		y = y - 4
+		y = y - 6
 		frame.nearHead:ClearAllPoints()
 		frame.nearHead:SetPoint("TOPLEFT", 14, y)
 		frame.nearHead:SetText(L("CLOSE BY: DO IT WHILE YOU ARE HERE"))
@@ -627,10 +1090,25 @@ function QL.RefreshSteps()
 		end
 	end
 	hidePool(frame.nears, near + 1)
-	-- then: the first few stops, or all of them (Show all / Show fewer)
+	-- the next stop: who, and where with the time to walk there (an estimate)
+	local nx = current and model.next or nil
+	if nx then
+		y = y - 6
+		local what = nx.person and nx.person ~= nx.text and (nx.person .. ": " .. nx.text) or nx.text
+		local parts = { nx.zone or L("place not known") }
+		local eta = nx.secs and QL.TravelText and QL.TravelText(nx.secs)
+		if eta then parts[#parts + 1] = L("%s, straight line"):format(eta) end
+		local text = L("Next: %s"):format(what or "") .. "\n" .. hex(C.muted) .. table.concat(parts, "  \194\183  ") .. "|r"
+		y = putRow(linePool(frame.nexts, 1, 12, C.text), y, text, C.text, 1, "step_chev_r", C.accent, nil)
+		y = y - 2
+	end
+	hidePool(frame.nexts, nx and 2 or 1)
+	-- then: the stops after the next one, the first few or all of them (Show all / Show fewer)
 	local t = 0
-	local showThen = #model.thenList > 0 and shownIndex == model.current
-	local open = QL.DB().stepsThenOpen == true
+	local open = db.stepsThenOpen == true
+	local rest = {}
+	for i, item in ipairs(open and model.thenAll or model.thenList) do if i > 1 then rest[#rest + 1] = item end end
+	local showThen = #rest > 0 and current
 	frame.thenHead:SetShown(showThen)
 	if showThen then
 		y = y - 6
@@ -638,59 +1116,72 @@ function QL.RefreshSteps()
 		frame.thenHead:SetPoint("TOPLEFT", 14, y)
 		frame.thenHead:SetText(L("THEN"))
 		y = y - 16
-		for _, item in ipairs(open and model.thenAll or model.thenList) do
+		for _, item in ipairs(rest) do
 			t = t + 1
 			local who = item.person or item.text
 			y = putRow(linePool(frame.thens, t, 11, C.muted), y, who .. (item.zone and ("  ·  " .. item.zone) or ""), C.muted, 1, "ring", C.dim, nil)
 		end
-		if model.more > 0 then
-			frame.expand:ClearAllPoints()
-			frame.expand:SetPoint("TOPLEFT", 14, y)
-			frame.expand:SetLabel(open and L("Show fewer") or L("Show all %d"):format(#model.thenAll))
-			frame.expand:Show()
-			y = y - 28
-		else
-			frame.expand:Hide()
-		end
+	end
+	if showThen and model.more > 0 then
+		frame.expand:ClearAllPoints()
+		frame.expand:SetPoint("TOPLEFT", 14, y)
+		frame.expand:SetLabel(open and L("Show fewer") or L("Show all %d"):format(#model.thenAll))
+		frame.expand:Show()
+		y = y - 28
 	else
 		frame.expand:Hide()
 	end
 	hidePool(frame.thens, t + 1)
-	-- steps with no known place: said so, never guessed
+	-- still to do: finished quests the route does not hand in (with their XP), and steps with no known
+	-- place (said so, never guessed)
 	local d = 0
-	frame.todoHead:SetShown(#model.todo > 0)
-	if #model.todo > 0 then
+	local elsewhere = model.elsewhere or {}
+	local hasTodo = #model.todo > 0 or #elsewhere > 0
+	frame.todoHead:SetShown(hasTodo)
+	if hasTodo then
 		y = y - 8
 		frame.todoHead:ClearAllPoints()
 		frame.todoHead:SetPoint("TOPLEFT", 14, y)
-		frame.todoHead:SetText(L("STILL TO DO, PLACE UNKNOWN"))
-		y = y - 16
+		frame.todoHead:SetText(L("STILL TO DO"))
+		y = y - 18
+		for _, item in ipairs(elsewhere) do
+			d = d + 1
+			local xp = item.xp and { text = QL.XPText(item.xp), color = C.muted } or nil
+			y = putRow(linePool(frame.todos, d, 12, C.text), y, L("Hand in elsewhere: %s"):format(item.text), C.text, 1, "mark_query", T.STATUS.ready, item.id, nil, xp)
+		end
 		for _, item in ipairs(model.todo) do
 			d = d + 1
-			y = putRow(linePool(frame.todos, d, 11, C.muted), y, item.text, C.muted, 1, "ring", T.STATUS.toolow, item.id)
+			y = putRow(linePool(frame.todos, d, 12, C.text), y, item.text .. "  " .. hex(C.dim) .. "· " .. L("place not known") .. "|r", C.text, 1, "ring", T.STATUS.toolow, item.id)
 		end
 	end
 	hidePool(frame.todos, d + 1)
-	-- the footer: where the route leaves you, and how far it is
-	y = y - 8
-	frame.pace:ClearAllPoints()
-	frame.pace:SetPoint("TOPLEFT", 14, y)
-	frame.pace:SetText(model.pace or "")
+	-- the footer: where the route leaves your level, and how far it is
+	y = y - 4
+	placeLine(frame.sep2, y)
+	y = y - 10
 	frame.pace:SetShown(model.pace ~= nil)
-	if model.pace then y = y - (fit(frame.pace, ROW_W, 14) + 6) end
+	frame.paceIcon:SetShown(model.pace ~= nil)
+	if model.pace then
+		frame.paceIcon:ClearAllPoints()
+		frame.paceIcon:SetPoint("TOPLEFT", 14, y - 1)
+		frame.pace:ClearAllPoints()
+		frame.pace:SetPoint("TOPLEFT", 36, y)
+		frame.pace:SetText(model.pace)
+		y = y - (fit(frame.pace, ROW_W - 22, 14) + 8)
+	end
 	frame.bar:SetShown(model.progress ~= nil)
 	frame.percent:SetShown(model.progress ~= nil)
 	if model.progress then
 		frame.bar:ClearAllPoints()
-		frame.bar:SetPoint("TOPLEFT", 14, y - 4)
-		frame.bar:SetPoint("TOPRIGHT", -56, y - 4)
-		frame.bar:SetValue(model.progress.fraction)
+		frame.bar:SetPoint("TOPLEFT", 14, y - 5)
+		frame.bar:SetPoint("TOPRIGHT", -58, y - 5)
+		frame.bar:SetValue(model.progress.fraction, T.STATUS.ready)
 		frame.percent:ClearAllPoints()
 		frame.percent:SetPoint("TOPRIGHT", -14, y)
 		frame.percent:SetText(("%d%%"):format(math.floor(model.progress.fraction * 100)))
 		y = y - 22
 	end
-	frame:SetHeight(-y + 8)
+	frame:SetHeight(-y + 10)
 	frame:Show()
 end
 
@@ -713,6 +1204,7 @@ function QL.StepsMenu()
 		m.face = T.RoundCard(m, { QL.Theme.PanelA(0.99) }, C.line, 10)
 		m.items = {}
 		local entries = {
+			{ L("QuestLineage window"), function() if QL.ToggleWindow then QL.ToggleWindow() end end },
 			{ L("Stop the guide"), function() if QL.StopRoute then QL.StopRoute() end end },
 			{ L("My routes"), function() if QL.ShowRoutesWindow then QL.ShowRoutesWindow() end end },
 			{ L("Settings"), function() if QL.OpenOptions then QL.OpenOptions() end end },

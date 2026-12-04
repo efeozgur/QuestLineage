@@ -1,5 +1,11 @@
 package-as: QuestLineage
 
+# the walking-map addons (GPL-3.0-or-later, QuestLineage_Nav/NOTICE.md) go beside QuestLineage
+move-folders:
+  QuestLineage/QuestLineage_Nav: QuestLineage_Nav
+  QuestLineage/QuestLineage_Nav_EK: QuestLineage_Nav_EK
+  QuestLineage/QuestLineage_Nav_Kalimdor: QuestLineage_Nav_Kalimdor
+
 ignore:
   - tests
   - tools

@@ -133,6 +133,8 @@ function QL.ApplyArrowSettings()
 	frame.modern = isModern() or nil
 	if not frame.modern then
 		frame.card:Hide(); frame.etaPill:Hide(); frame.counter:Hide(); frame.nextLine:Hide(); frame.cardSep:Hide()
+		if frame.fold then frame.fold:Hide() end
+		frame.title:Show(); frame.label:Show()
 	end
 end
 
@@ -238,6 +240,23 @@ local function build()
 		f.cardSep:SetHeight(1)
 		T.Color(f.cardSep, N.line)
 		f.cardSep:Hide()
+		-- fold / unfold the card (setting arrowCardFolded): folded, it shows the distance alone
+		f.fold = CreateFrame("Button", "QuestLineageArrowFold", f)
+		f.fold:SetSize(18, 18)
+		f.fold:SetFrameLevel((f:GetFrameLevel() or 1) + 3)
+		f.fold.icon = f.fold:CreateTexture(nil, "ARTWORK")
+		f.fold.icon:SetTexture(MEDIA .. "step_chev")
+		f.fold.icon:SetSize(11, 11)
+		f.fold.icon:SetPoint("CENTER")
+		T.Color(f.fold.icon, N.dim)
+		f.fold:SetScript("OnClick", function()
+			QL.Set("arrowCardFolded", not QL.DB().arrowCardFolded)
+			-- (layoutModern is declared below build: reach it through the arrow's own update)
+			if QL.UpdateArrow then QL.UpdateArrow() end
+		end)
+		f.fold:SetScript("OnEnter", function(self) T.Color(self.icon, N.text) end)
+		f.fold:SetScript("OnLeave", function(self) T.Color(self.icon, N.dim) end)
+		f.fold:Hide()
 	end
 	f:SetScript("OnEnter", function(self)
 		local tip = QL.Tip()
@@ -386,6 +405,33 @@ function layoutModern()
 	f.titleBand.left:Hide(); f.titleBand.right:Hide(); f.labelBand.left:Hide(); f.labelBand.right:Hide()
 	local MAXW = 300
 	local hasUnit = f.unit:IsShown()
+	-- folded: a small capsule with the distance alone (and the button to open it again)
+	local folded = QL.DB().arrowCardFolded == true
+	f.title:SetShown(not folded); f.label:SetShown(not folded)
+	if f.fold then
+		f.fold:Show()
+		if f.fold.icon.SetRotation then f.fold.icon:SetRotation(folded and 0 or math.pi) end
+	end
+	if folded then
+		f.etaPill:Hide(); f.counter:Hide(); f.cardSep:Hide(); f.nextLine:Hide()
+		local dw = w(f.dist) + (hasUnit and (4 + w(f.unit)) or 0)
+		local cw = math.max(84, dw + 52)
+		f.dist:ClearAllPoints()
+		f.dist:SetPoint("TOPLEFT", f.card, "TOPLEFT", (cw - dw) / 2 - 6, -9)
+		if hasUnit then
+			f.unit:ClearAllPoints()
+			f.unit:SetPoint("BOTTOMLEFT", f.dist, "BOTTOMRIGHT", 4, 2)
+		end
+		f.card:ClearAllPoints()
+		f.card:SetPoint("TOP", f.core, "BOTTOM", 0, -6)
+		f.card:SetSize(cw, 44)
+		f.card:Show()
+		if f.fold then
+			f.fold:ClearAllPoints()
+			f.fold:SetPoint("RIGHT", f.card, "RIGHT", -8, 0)
+		end
+		return
+	end
 	local pillW = 0
 	if ex.eta then f.etaPill:SetText(ex.eta); pillW = f.etaPill:GetWidth() or 0 end
 	local distW = w(f.dist) + (hasUnit and (4 + w(f.unit)) or 0) + (ex.eta and (8 + pillW) or 0)
@@ -469,6 +515,10 @@ function layoutModern()
 	f.card:SetPoint("TOP", f.core, "BOTTOM", 0, -6)
 	f.card:SetSize(cw, ch)
 	f.card:Show()
+	if f.fold then
+		f.fold:ClearAllPoints()
+		f.fold:SetPoint("TOPRIGHT", f.card, "TOPRIGHT", -8, -8)
+	end
 end
 
 -- a soft band behind a text line, sized to it (hidden while the line is empty)
@@ -733,8 +783,31 @@ function QL.UpdateArrow()
 			frame.label:SetText(L("Detour %d/%d"):format(vi, vn) .. "  ·  " .. (hopText or target.label or ""))
 		end
 	end
-	-- A manually drawn detour takes precedence; otherwise follow the road graph.
-	if not manualDetour and questId and not target.corpse and QL.RoadNext and loc.point then
+	-- A manually drawn detour takes precedence; otherwise follow the line the maps draw (QL.RouteLegNext:
+	-- the walking path or the roads, a point ~25 yd ahead), so the arrow and the line tell one way; the
+	-- road graph alone where no leg goes to this point.
+	local legHandled = false
+	-- back to your corpse: along the walking path to it too (Corpse.lua)
+	if target.corpse and QL.CorpseNext then
+		legHandled = true
+		local ok, cl = pcall(QL.CorpseNext)
+		if ok and cl and not cl.otherMap then
+			loc, via = cl, true
+			frame.label:SetText(L("Follow the path") .. "  ·  " .. (target.label or ""))
+		end
+	end
+	if not legHandled and not manualDetour and not target.corpse and QL.RouteLegNext and loc.point then
+		local ok, handled, legLoc, source = pcall(QL.RouteLegNext, loc.point)
+		if ok and handled then
+			legHandled = true
+			if legLoc and not legLoc.otherMap then
+				loc, via = legLoc, true
+				local prefix = ri and ri.next == questId and L("Route %d/%d"):format(ri.index, ri.total) .. "  ·  " or ""
+				frame.label:SetText(prefix .. (source == "walk" and L("Follow the path") or L("Follow road")) .. "  ·  " .. (hopText or target.label or ""))
+			end
+		end
+	end
+	if not legHandled and not manualDetour and questId and not target.corpse and QL.RoadNext and loc.point then
 		local ok, roadLoc, roadIndex, roadCount = pcall(QL.RoadNext, loc.point)
 		if ok and roadLoc and not roadLoc.otherMap then
 			loc, via = roadLoc, true

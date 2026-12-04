@@ -1,7 +1,7 @@
--- The way back to your corpse: while you are dead, a glowing violet path runs from you to your
--- corpse on the minimap and on the world map, dots flowing along it towards a tombstone with a
--- pulsing ring; the arrow points at the corpse ("Your corpse") and returns to its quest once you
--- are alive again.
+-- The way back to your corpse: while you are dead the arrow points at the corpse ("Your corpse"),
+-- along the walking path to it (QL.CorpseWay, QL.CorpseNext: the walking maps, as the route line),
+-- and returns to its quest once you are alive again. The maps draw nothing of it (since 2026-12-04;
+-- the old violet path with its tombstone comes back with QL.corpseDrawPath = true).
 --
 -- Where the corpse is: the client's C_DeathInfo.GetCorpseMapPosition (known once you release),
 -- else the spot where you died (saved per character, so a /reload as a ghost keeps it).
@@ -85,14 +85,60 @@ end
 local active = false -- the path is shown
 local clock = 0      -- drives the flowing dots and the pulse
 
--- A path's parts on one frame: a soft glow line, a core line, flowing dots, the marker.
+-- The way to the corpse, as the route line goes (MapRoute.lua, WalkPath.lua): the walking path of the
+-- walking maps when one is known, kept and cut where you walked past it, else a straight line, an
+-- estimate (drawn dashed). World yards in the leg's frame (QL.LegPlayer): pts[1] = you.
+--   QL.CorpseWay() -> { c, pts = { {x, y, guess}, ... }, source = walk | straight, target = {x, y} } | nil
+local way = { key = nil, from = 2 }
+function QL.CorpseWay()
+	local G = QL.RouteGeom
+	local cmap, cx, cy = QL.CorpsePosition()
+	if not (cmap and G and QL.LegPlayer) then return nil end
+	local c, wx, wy, toWorld = QL.LegPlayer()
+	if c == nil then return nil end
+	local tc, tx, ty = toWorld(cmap, cx, cy)
+	if tc ~= c then return nil end
+	local key = ("%s:%.4f:%.4f"):format(tostring(cmap), cx, cy)
+	if way.key ~= key then way = { key = key, from = 2 } end
+	local leg = { c = c, target = { tx, ty }, source = "straight" }
+	if QL.WalkPathFor and type(c) == "number" then
+		local spot = { map = cmap, x = cx, y = cy }
+		local walk = QL.WalkPathFor(spot)
+		if walk then
+			local idx, nx, ny = G.Live(walk, wx, wy, way.from, 60)
+			if idx then
+				way.from = idx
+				local pts = { { wx, wy } }
+				local off = math.sqrt((nx - wx) ^ 2 + (ny - wy) ^ 2)
+				if off > 1 then pts[2] = { nx, ny, guess = off > 20 or nil } end
+				for i = idx, #walk do pts[#pts + 1] = walk[i] end
+				local last = pts[#pts]
+				if math.sqrt((last[1] - tx) ^ 2 + (last[2] - ty) ^ 2) > 5 then pts[#pts + 1] = { tx, ty, guess = true } end
+				leg.pts, leg.source = pts, "walk"
+			elseif QL.WalkPathReask then
+				way.from = 2
+				QL.WalkPathReask(spot)
+			end
+		end
+	end
+	if not leg.pts then leg.pts = { { wx, wy }, { tx, ty, guess = true } } end
+	return leg
+end
+
+-- The arrow's point on the way (Arrow.lua): about 25 yd ahead on the walking path, nil when straight
+function QL.CorpseNext()
+	local leg = QL.CorpseWay()
+	return leg and QL.LegAhead and QL.LegAhead(leg) or nil
+end
+
+-- A path's parts on one frame: soft glow lines and core lines (one pair per piece), flowing dots, the marker.
 local function newPath(parent, level)
 	local f = CreateFrame("Frame", nil, parent)
 	f:SetAllPoints(parent)
 	if level then f:SetFrameLevel(level) end
-	f.glow = f:CreateLine(nil, "BORDER")
-	f.core = f:CreateLine(nil, "ARTWORK")
-	f.dots = {}
+	if not f.CreateLine then return f end
+	f.glow = true
+	f.glows, f.cores, f.dots = {}, {}, {}
 	f.pulse = f:CreateTexture(nil, "ARTWORK", nil, 2)
 	f.pulse:SetTexture(MEDIA .. "ring")
 	f.halo = f:CreateTexture(nil, "ARTWORK", nil, 1)
@@ -103,53 +149,90 @@ local function newPath(parent, level)
 end
 
 local function hidePath(f)
-	if not f then return end
-	f.glow:Hide(); f.core:Hide(); f.pulse:Hide(); f.halo:Hide(); f.mark:Hide()
+	if not (f and f.glows) then return end
+	for _, l in ipairs(f.glows) do l:Hide() end
+	for _, l in ipairs(f.cores) do l:Hide() end
+	f.pulse:Hide(); f.halo:Hide(); f.mark:Hide()
 	for _, d in ipairs(f.dots) do d:Hide() end
 	if f.label then f.label:Hide() end
 	f.drawn = false
 end
 
--- Draws a path on f from (ax, ay) to (bx, by), relative to anchor's point; the marker at b when
--- showMark. zoom scales the sizes back on a zoomed map canvas.
-local function drawPath(f, anchor, point, ax, ay, bx, by, showMark, zoom)
+-- Draws runs of a path on f, relative to anchor's point: runs = { { {x, y, guess}, ... }, ... } (the
+-- path cut by the minimap's rim); a stretch whose end point is a guess is dashed and faint (an
+-- estimate); the marker at (bx, by) when showMark. zoom scales the sizes back on a zoomed map canvas.
+local function drawPath(f, anchor, point, runs, bx, by, showMark, zoom)
 	zoom = zoom or 1
 	local c = color()
-	local len = math.sqrt((bx - ax) ^ 2 + (by - ay) ^ 2)
-	if len > 1 then
-		f.glow:SetThickness(7 / zoom)
-		f.glow:SetColorTexture(c[1], c[2], c[3], 0.22)
-		f.glow:SetStartPoint(point, anchor, ax, ay); f.glow:SetEndPoint(point, anchor, bx, by)
-		f.glow:Show()
-		f.core:SetThickness(2.2 / zoom)
-		f.core:SetColorTexture(c[1], c[2], c[3], 0.9)
-		f.core:SetStartPoint(point, anchor, ax, ay); f.core:SetEndPoint(point, anchor, bx, by)
-		f.core:Show()
-	else
-		f.glow:Hide(); f.core:Hide()
+	local ng, nc = 0, 0
+	local function line(list, i, layer)
+		local l = list[i]
+		if not l then l = f:CreateLine(nil, layer); list[i] = l end
+		return l
 	end
-	-- dots flowing from you to the corpse
-	local gap = DOT_GAP / zoom
+	local function piece(x1, y1, x2, y2, guess)
+		if not guess then
+			ng = ng + 1
+			local g = line(f.glows, ng, "BORDER")
+			g:SetThickness(7 / zoom)
+			g:SetColorTexture(c[1], c[2], c[3], 0.22)
+			g:SetStartPoint(point, anchor, x1, y1); g:SetEndPoint(point, anchor, x2, y2)
+			g:Show()
+		end
+		nc = nc + 1
+		local k = line(f.cores, nc, "ARTWORK")
+		k:SetThickness(2.2 / zoom)
+		k:SetColorTexture(c[1], c[2], c[3], guess and 0.5 or 0.9)
+		k:SetStartPoint(point, anchor, x1, y1); k:SetEndPoint(point, anchor, x2, y2)
+		k:Show()
+	end
+	local DASH, GAP = 7 / zoom, 6 / zoom
 	local n = 0
-	if len > gap then
-		local ux, uy = (bx - ax) / len, (by - ay) / len
-		local t = (clock * DOT_SPEED / zoom) % gap
-		while t < len - 4 / zoom do
-			n = n + 1
-			local d = f.dots[n]
-			if not d then
-				d = f:CreateTexture(nil, "ARTWORK", nil, 3)
-				d:SetTexture(MEDIA .. "disc")
-				f.dots[n] = d
+	local gap = DOT_GAP / zoom
+	for _, run in ipairs(runs) do
+		for i = 2, #run do
+			local a, b = run[i - 1], run[i]
+			local len = math.sqrt((b[1] - a[1]) ^ 2 + (b[2] - a[2]) ^ 2)
+			if len > 0.5 then
+				if b.guess then
+					-- an estimate: dashes, no glow
+					local ux, uy = (b[1] - a[1]) / len, (b[2] - a[2]) / len
+					local t = 0
+					while t < len do
+						local e = math.min(len, t + DASH)
+						piece(a[1] + ux * t, a[2] + uy * t, a[1] + ux * e, a[2] + uy * e, true)
+						t = e + GAP
+					end
+				else
+					piece(a[1], a[2], b[1], b[2], false)
+				end
 			end
-			d:SetSize(4 / zoom, 4 / zoom)
-			d:ClearAllPoints(); d:SetPoint("CENTER", anchor, point, ax + ux * t, ay + uy * t)
-			-- brighter towards the corpse
-			d:SetVertexColor(1, 1, 1, 0.45 + 0.5 * (t / len))
-			d:Show()
-			t = t + gap
+		end
+		-- dots flowing along the run towards the corpse
+		local G = QL.RouteGeom
+		local len = G and G.Length(run) or 0
+		if len > gap then
+			local t = (clock * DOT_SPEED / zoom) % gap
+			while t < len - 4 / zoom do
+				local x, y = G.At(run, t)
+				n = n + 1
+				local d = f.dots[n]
+				if not d then
+					d = f:CreateTexture(nil, "ARTWORK", nil, 3)
+					d:SetTexture(MEDIA .. "disc")
+					f.dots[n] = d
+				end
+				d:SetSize(4 / zoom, 4 / zoom)
+				d:ClearAllPoints(); d:SetPoint("CENTER", anchor, point, x, y)
+				-- brighter towards the corpse
+				d:SetVertexColor(1, 1, 1, 0.45 + 0.5 * (t / len))
+				d:Show()
+				t = t + gap
+			end
 		end
 	end
+	for i = ng + 1, #f.glows do f.glows[i]:Hide() end
+	for i = nc + 1, #f.cores do f.cores[i]:Hide() end
 	for i = n + 1, #f.dots do f.dots[i]:Hide() end
 	if showMark then
 		local wave = (math.sin(clock * 3) + 1) / 2
@@ -168,39 +251,63 @@ local function drawPath(f, anchor, point, ax, ay, bx, by, showMark, zoom)
 		f.pulse:Hide(); f.halo:Hide(); f.mark:Hide()
 	end
 	f.drawn = true
+	f.pieces = nc
 end
 
 -- Minimap -------------------------------------------------------------------------------------------
 
 local mmPath
 
+-- The maps no longer draw the way (the user's call, 2026-12-04: the arrow along the walking path is
+-- enough); the drawing stays for QL.corpseDrawPath = true (kept for a later change of mind).
 local function drawMinimap()
 	if not mmPath then return end
 	hidePath(mmPath)
+	if not QL.corpseDrawPath then QL.corpseOnMinimap = nil; return end
 	if not active or not Minimap:IsVisible() then return end
-	local map, px, py = QL.PlayerPosition()
-	if not map or not px then return end
-	local cmap, cx, cy = QL.CorpsePosition()
-	if not cmap then return end
-	local x, y = QL.ProjectToMap(cmap, cx, cy, map)
-	local w, h = mapSize(map)
-	if not x or not w then return end
-	local radius = QL.MinimapYards and QL.MinimapYards() or 150
-	local rotate = GetCVar and GetCVar("rotateMinimap") == "1"
-	local facing = GetPlayerFacing and GetPlayerFacing()
-	if facing ~= nil and issecretvalue and issecretvalue(facing) then facing = nil end
-	local nx, ny = QL.MinimapOffset((x - px) * w, (y - py) * h, facing, rotate, radius)
+	local G = QL.RouteGeom
+	local leg = QL.CorpseWay()
+	if not (leg and G and QL.MinimapView) then return end
+	local c, wx, wy = QL.LegPlayer()
+	if c ~= leg.c then return end
+	local radius, facing, square = QL.MinimapView()
+	local cosF, sinF = 1, 0
+	if facing then cosF, sinF = math.cos(facing), math.sin(facing) end
 	local half = (Minimap:GetWidth() or 140) / 2
-	local bx, by = nx * half, ny * half
-	local edge = half * 0.94
-	local dist = math.sqrt(bx * bx + by * by)
-	local inside = dist <= edge
-	if not inside then bx, by = bx / dist * edge, by / dist * edge end -- the marker waits on the rim
-	local ax, ay, ex, ey = QL.ClipToCircle(0, 0, bx, by, edge)
-	if not ax then return end
-	drawPath(mmPath, Minimap, "CENTER", ax, ay, ex, ey, true, 1)
+	local inset = 1 - 6 / half
+	-- the path on the minimap's face, cut at the rim and round your arrow
+	local runs, run = {}, nil
+	local ax, ay = 0, 0
+	for i = 2, #leg.pts do
+		local p = leg.pts[i]
+		local bxf, byf = G.Project(p[1], p[2], wx, wy, radius, cosF, sinF)
+		local t0, t1
+		if square then t0, t1 = G.ClipSquare(ax, ay, bxf, byf, inset) else t0, t1 = G.ClipCircle(ax, ay, bxf, byf, inset) end
+		if t0 then
+			local x1, y1 = (ax + (bxf - ax) * t0) * half, (ay + (byf - ay) * t0) * half
+			local x2, y2 = (ax + (bxf - ax) * t1) * half, (ay + (byf - ay) * t1) * half
+			for _, pc in ipairs(G.Outside(x1, y1, x2, y2, G.PLAYER_GAP)) do
+				if not run or math.abs(run[#run][1] - pc[1]) > 0.01 or math.abs(run[#run][2] - pc[2]) > 0.01 then
+					run = { { pc[1], pc[2] } }
+					runs[#runs + 1] = run
+				end
+				run[#run + 1] = { pc[3], pc[4], guess = p.guess }
+			end
+			if t1 < 1 then run = nil end
+		else
+			run = nil
+		end
+		ax, ay = bxf, byf
+	end
+	-- the tombstone inside the rim, or waiting on it
+	local fx, fy = G.Project(leg.target[1], leg.target[2], wx, wy, radius, cosF, sinF)
+	local edge = 1 - 8 / half
+	local reach = square and math.max(math.abs(fx), math.abs(fy)) or math.sqrt(fx * fx + fy * fy)
+	local inside = reach <= edge
+	if not inside and reach > 0 then fx, fy = fx / reach * edge, fy / reach * edge end
+	drawPath(mmPath, Minimap, "CENTER", runs, fx * half, fy * half, true, 1)
 	mmPath.mark:SetAlpha(inside and 1 or 0.75)
-	QL.corpseOnMinimap = { x = bx, y = by, inside = inside }
+	QL.corpseOnMinimap = { x = fx * half, y = fy * half, inside = inside, source = leg.source, runs = #runs }
 end
 
 -- World map ---------------------------------------------------------------------------------------------
@@ -218,6 +325,7 @@ end
 local function drawWorld()
 	if not wmPath then return end
 	hidePath(wmPath)
+	if not QL.corpseDrawPath then return end
 	if not active then return end
 	local mapID = WorldMapFrame and WorldMapFrame.GetMapID and WorldMapFrame:GetMapID()
 	local cw, ch = wmPath:GetWidth() or 0, wmPath:GetHeight() or 0
@@ -228,16 +336,22 @@ local function drawWorld()
 	if not x or x < 0 or x > 1 or y < 0 or y > 1 then return end
 	local zoom = canvasScale()
 	local bx, by = x * cw, -y * ch
-	local map, px, py = QL.PlayerPosition()
-	local ax, ay = bx, by
-	if map and px then
-		local qx, qy = QL.ProjectToMap(map, px, py, mapID)
-		if qx then ax, ay = qx * cw, -qy * ch end
+	-- the way on this map (the walking path when known), from you to the corpse
+	local runs = {}
+	local leg = QL.CorpseWay()
+	if leg and QL.WorldToMap then
+		local run = {}
+		for _, p in ipairs(leg.pts) do
+			local mx, my = QL.WorldToMap(leg.c, p[1], p[2], mapID)
+			if mx then run[#run + 1] = { mx * cw, -my * ch, guess = p.guess } end
+		end
+		if #run >= 2 then runs[1] = run end
 	end
-	drawPath(wmPath, wmPath, "TOPLEFT", ax, ay, bx, by, true, zoom)
+	drawPath(wmPath, wmPath, "TOPLEFT", runs, bx, by, true, zoom)
 	-- "Your corpse · 230 yd" above the tombstone
 	local lbl = wmPath.label
 	local text = L("Your corpse")
+	local map, px, py = QL.PlayerPosition()
 	local w, h = mapSize(mapID)
 	if w and map and px then
 		local qx, qy = QL.ProjectToMap(map, px, py, mapID)
@@ -251,6 +365,7 @@ local function drawWorld()
 	lbl:ClearAllPoints()
 	lbl:SetPoint("BOTTOM", wmPath, "TOPLEFT", bx * zoom, by * zoom + 14)
 	lbl:Show()
+	QL.corpseOnWorld = { source = leg and leg.source, pieces = wmPath.pieces }
 end
 
 local function ensureWorld()
@@ -263,7 +378,7 @@ local function ensureWorld()
 	if level and level.overrideType then level = defs[level.overrideType] end
 	-- above the quest route and areas: while dead the corpse matters most
 	wmPath = newPath(canvas, ((level and level.startLevel) or (canvas:GetFrameLevel() + 2100)) + 40)
-	if not wmPath.glow then wmPath = nil; return end
+	if not wmPath.glows then wmPath = nil; return end
 	local T = QL.Theme
 	wmPath.label = T.Text(wmPath, 12, T.HUD.text, "OVERLAY", true)
 	wmPath.label:SetShadowOffset(1, -1)

@@ -22,8 +22,10 @@ local overlay, caption
 local glows, cores, dots, badges = {}, {}, {}, {}
 local sdots, sarrows = {}, {}            -- dots and arrowheads of the legs drawn once (dotted, arrows)
 local mlines, marrows = {}, {}           -- the moving next leg's pieces, drawn every frame
-local used = { glow = 0, core = 0, dot = 0, badge = 0, sdot = 0, sarrow = 0, mline = 0, marrow = 0 }
+local mouts, odots = {}, {}              -- the dark edge under the moving line, and under dots
+local used = { glow = 0, core = 0, dot = 0, badge = 0, sdot = 0, sarrow = 0, mline = 0, marrow = 0, mout = 0, odot = 0 }
 local segments = {} -- { {x1, y1, x2, y2, len, color}, ... } for the flowing lights
+local wpoly         -- the one leg's line on the world map (canvas units, y down as negative), animated by animate()
 local clock, since = 0, 0
 
 local function L(s) return QL.L(s) end
@@ -44,8 +46,8 @@ end
 
 -- The line's look (settings routeLineStyle, routeLineColorMode + routeLineColor, routeLineWidth) -------
 
-QL.ROUTE_LINE_STYLES = { "glow", "thin", "dashed", "dotted", "arrows" }
-local STYLE_OK = { glow = true, thin = true, dashed = true, dotted = true, arrows = true }
+QL.ROUTE_LINE_STYLES = { "glow", "thin", "dashed", "dotted", "arrows", "solid" }
+local STYLE_OK = { glow = true, thin = true, dashed = true, dotted = true, arrows = true, solid = true }
 
 -- style, thickness factor (0.5-2)
 function QL.RouteLineLook()
@@ -53,6 +55,24 @@ function QL.RouteLineLook()
 	local style = STYLE_OK[db.routeLineStyle] and db.routeLineStyle or "glow"
 	local w = math.max(50, math.min(200, tonumber(db.routeLineWidth) or 100)) / 100
 	return style, w
+end
+
+-- The rest of the look (Route page): how far apart the pattern is, the dark edge, whether it moves, the
+-- opacity on each map and the minimap's size (settings routeLineSpacing, routeLineOutline,
+-- routeLineAnimate, routeLineWorldAlpha, routeLineMinimapAlpha, routeLineMinimapSize).
+function QL.RouteLineOpts()
+	local db = QL.DB()
+	local function pct(key, lo, hi, default)
+		return math.max(lo, math.min(hi, tonumber(db[key]) or default)) / 100
+	end
+	return {
+		spacing = pct("routeLineSpacing", 50, 200, 100),
+		outline = db.routeLineOutline == false and 0 or 1,
+		animate = db.routeLineAnimate ~= false,
+		worldAlpha = pct("routeLineWorldAlpha", 20, 100, 100),
+		minimapAlpha = pct("routeLineMinimapAlpha", 20, 100, 100),
+		minimapSize = pct("routeLineMinimapSize", 50, 150, 100),
+	}
 end
 
 -- Does this style move along the next leg (dashes crawl, dots march, arrows move)?
@@ -89,8 +109,8 @@ function QL.RouteStrokePieces(x1, y1, x2, y2, style, scale, phase)
 	scale = scale or 1
 	phase = phase or 0
 	local function at(t) return x1 + ux * t, y1 + uy * t end
-	if style == "thin" then
-		out[1] = { kind = "line", x1 = x1, y1 = y1, x2 = x2, y2 = y2, thick = 2 * scale, alpha = 0.95 }
+	if style == "thin" or style == "solid" then
+		out[1] = { kind = "line", x1 = x1, y1 = y1, x2 = x2, y2 = y2, thick = (style == "solid" and 4.5 or 2) * scale, alpha = 0.95 }
 	elseif style == "dashed" then
 		local dash, gap = 14 * scale, 9 * scale
 		local period = dash + gap
@@ -140,6 +160,12 @@ function QL.MapRouteStops()
 	end
 	local stops = {}
 	local info = QL.RouteInfo and QL.RouteInfo()
+	-- a route that waits (the arrow pointed elsewhere by hand: "Go" on a quest card, a list click): the
+	-- line goes where the arrow goes, as for a stop on the way; Back to route brings it back
+	if info and QL.RouteOff and QL.RouteOff() then
+		local t = QL.ArrowTarget and QL.ArrowTarget()
+		if t and not t.corpse then info = nil end
+	end
 	if info then
 		if info.next and QL.TripNext then
 			local ok, hop = pcall(QL.TripNext, info.next, info.spots and info.spots[1])
@@ -147,8 +173,8 @@ function QL.MapRouteStops()
 				return { { id = info.next, spot = hop.point, n = info.index, title = hop.text, way = true } }, info
 			end
 		end
-		for i, id in ipairs(info.order) do
-			local spot = info.spots[i]
+		for i, id in ipairs(info.order or {}) do
+			local spot = info.spots and info.spots[i]
 			-- An unknown stop breaks the drawable route; skipping it would make a
 			-- later quest appear to be the next stop on the map and minimap.
 			if not spot then break end
@@ -222,6 +248,233 @@ function QL.MapRoutePoints(mapID, w, h)
 	return out
 end
 
+-- The leg: you -> the next point only ----------------------------------------------------------------
+-- One leg is drawn, from where you stand to the next point (the route's next stop, the next travel step's
+-- landing, or the arrow's own target), along the way you would walk: a hand-drawn detour first, then the
+-- walking path of the walking maps (WalkPath.lua), then the roads (QL.MapRoadPath), else a straight line.
+-- Every stretch nobody knows a path for (the straight line, the ends joining a road) is an estimate and is
+-- drawn dashed and faint (`guess`). The path is found once per point and kept: what you walked past is cut
+-- off (QL.RouteGeom.Live, never running back), and only when you leave it by more than LEAVE yards is it
+-- found again, so the line never jumps from one road to another while you walk.
+--   QL.RouteLeg() -> { stop, info, c, pts = { {x, y, guess}, ... } (world yards, pts[1] = you), target =
+--        {x, y} | nil (another continent), source = detour | walk | road | straight | none } | nil
+--        (nil: no point, or your own route while you edit it: every stop is drawn as before)
+--   QL.RouteLegNext(spot) -> handled, loc | nil   where the arrow turns on the way (a point ~25 yd ahead
+--        on the path), when the leg goes to `spot`
+--   QL.WorldToMap(c, x, y, mapID) -> x, y on that map (0..1, may run outside)
+
+local G = QL.RouteGeom
+local LEAVE, JOIN_GUESS = 60, 20
+local legState = {}
+local legCache, legAt = nil, nil
+
+local function now() return GetTime and GetTime() or nil end
+
+local function spotKey(s) return ("%s:%.4f:%.4f"):format(tostring(s.map), s.x or 0, s.y or 0) end
+
+local function dist(a, b) return math.sqrt((a[1] - b[1]) ^ 2 + (a[2] - b[2]) ^ 2) end
+
+-- Where the client gives no world position (or in tests), the leg is measured on your map instead: map
+-- fractions times the map's size in yards, in the same frame (x north, y west); its continent is then
+-- "map<id>" and only that map (and maps it projects onto) can show it.
+local function mapYards(map)
+	if not (C_Map and C_Map.GetMapWorldSize) then return nil end
+	local ok, w, h = pcall(C_Map.GetMapWorldSize, map)
+	if ok and type(w) == "number" and type(h) == "number" and w > 0 and h > 0 then return w, h end
+	return nil
+end
+local function mapWorld(pmap)
+	return function(map, x, y)
+		local px, py = QL.ProjectToMap(map, x, y, pmap)
+		local w, h = mapYards(pmap)
+		if not (px and w) then return nil end
+		return "map" .. pmap, -py * h, -px * w
+	end
+end
+-- you, and how map spots are measured on this leg: c, x, y, toWorld(map, x, y) -> c, x, y
+function QL.LegPlayer()
+	local inst, wx, wy
+	if QL.PlayerWorld then inst, wx, wy = QL.PlayerWorld() end
+	if inst ~= nil and type(wx) == "number" and type(wy) == "number" then return inst, wx, wy, QL.WorldPoint end
+	local map, px, py = QL.PlayerPosition()
+	if not (map and px) then return nil end
+	local toWorld = mapWorld(map)
+	local c, x, y = toWorld(map, px, py)
+	if c == nil then return nil end
+	return c, x, y, toWorld
+end
+
+function QL.WorldToMap(c, x, y, mapID)
+	if type(c) == "string" then
+		local pmap = tonumber(c:match("^map(%d+)$"))
+		if not pmap then return nil end
+		local w, h = mapYards(pmap)
+		if not w then return nil end
+		local mx, my = -y / w, -x / h
+		if pmap == mapID then return mx, my end
+		return QL.ProjectToMap(pmap, mx, my, mapID)
+	end
+	if not (C_Map and C_Map.GetMapPosFromWorldPos and CreateVector2D) then return nil end
+	local ok, m, pos = pcall(C_Map.GetMapPosFromWorldPos, c, CreateVector2D(x, y), mapID)
+	if not ok or m ~= mapID or not pos then return nil end
+	local px, py
+	if pos.GetXY then px, py = pos:GetXY() else px, py = pos.x, pos.y end
+	if type(px) ~= "number" or type(py) ~= "number" then return nil end
+	return px, py
+end
+
+-- the roads from you to the spot, on your map, as world points; the ends that join a road are estimates
+local function roadWorld(spot, map, mx, my, toWorld)
+	local ok, road = pcall(QL.MapRoadPath, { map = map, x = mx, y = my }, spot, map)
+	if not ok or type(road) ~= "table" then return nil end
+	local out = {}
+	for _, p in ipairs(road) do
+		local c, x, y = toWorld(map, p.x, p.y)
+		if c ~= nil then out[#out + 1] = { x, y } end
+	end
+	if #out < 3 then return nil end
+	if dist(out[#out - 1], out[#out]) > JOIN_GUESS then out[#out].guess = true end
+	return out
+end
+
+-- the part of a kept path still ahead of you, starting at you (the stretch from you onto it is an
+-- estimate when it is long); nil when you are more than LEAVE yards off it
+local function follow(path, wx, wy, field)
+	local idx, nx, ny = G.Live(path, wx, wy, legState[field], LEAVE)
+	if not idx then return nil end
+	legState[field] = idx
+	local out = { { wx, wy } }
+	if dist({ wx, wy }, { nx, ny }) > 1 then out[2] = { nx, ny, guess = dist({ wx, wy }, { nx, ny }) > JOIN_GUESS or nil } end
+	for i = idx, #path do out[#out + 1] = path[i] end
+	return out
+end
+
+local function buildLeg()
+	local stops, info = QL.MapRouteStops()
+	-- a way mark (Waypoint.lua) the arrow is on: the line goes there, a stop on the way; the route
+	-- waits (off) and comes back when you reach the mark, take it away or press Back to route
+	local wp = QL.Waypoint and QL.Waypoint()
+	local at = QL.ArrowTarget and QL.ArrowTarget()
+	if wp and at and at.waypoint then
+		stops, info = { { spot = { map = wp.map, x = wp.x, y = wp.y }, title = L("Way mark"), waypoint = true } }, nil
+	end
+	if #stops == 0 then return nil end
+	-- your own route while you edit it: every stop (you are placing them); otherwise one leg
+	if info and info.custom and info.editing then return nil end
+	if not info then
+		local t = QL.ArrowTarget and QL.ArrowTarget()
+		if t and t.corpse then return nil end -- the way to your corpse is Corpse.lua's
+	end
+	local stop = stops[1]
+	local leg = { stop = stop, info = info, source = "none", waypoint = stop.waypoint }
+	if not G then return leg end
+	local inst, wx, wy, toWorld = QL.LegPlayer()
+	if inst == nil then return leg end
+	leg.c = inst
+	local tc, tx, ty = toWorld(stop.spot.map, stop.spot.x, stop.spot.y)
+	if tc ~= inst then return leg end
+	leg.target = { tx, ty }
+	local key = spotKey(stop.spot)
+	if legState.key ~= key then legState = { key = key, from = 2, walkFrom = 2 } end
+	local pts
+	-- a detour drawn by hand bends the way
+	if QL.DetourVias then
+		local vias = QL.DetourVias(stop.spot)
+		if vias and #vias > 0 then
+			pts = { { wx, wy } }
+			for _, v in ipairs(vias) do
+				local c, x, y = toWorld(v.map, v.x, v.y)
+				if c == inst then pts[#pts + 1] = { x, y } end
+			end
+			pts[#pts + 1] = { tx, ty }
+			leg.source = "detour"
+		end
+	end
+	-- the walking path
+	if not pts and QL.WalkPathFor and type(inst) == "number" then
+		local walk, state = QL.WalkPathFor(stop.spot)
+		leg.walkState = state
+		if walk then
+			local p = follow(walk, wx, wy, "walkFrom")
+			if p then
+				-- the walk may end short of the spot (the nearest ground it reaches)
+				if dist(p[#p], { tx, ty }) > 5 then p[#p + 1] = { tx, ty, guess = true } end
+				pts, leg.source = p, "walk"
+			elseif QL.WalkPathReask then
+				legState.walkFrom = 2
+				QL.WalkPathReask(stop.spot)
+			end
+		end
+	end
+	-- the roads
+	if not pts and QL.MapRoadPath then
+		local t = now()
+		-- found once for this point; again after you left it, or 10 s after none was found
+		local due = legState.road == nil or (legState.road == false and t ~= nil and t - (legState.roadAt or 0) >= 10)
+		if due then
+			local map, mx, my = QL.PlayerPosition()
+			legState.roadAt = t or 0
+			legState.road = map and roadWorld(stop.spot, map, mx, my, toWorld) or false
+			legState.from = 2
+		end
+		if legState.road then
+			local p = follow(legState.road, wx, wy, "from")
+			if p then pts, leg.source = p, "road" else legState.road = nil end
+		end
+	end
+	-- nothing known: a straight line, an estimate
+	if not pts then pts, leg.source = { { wx, wy }, { tx, ty, guess = true } }, "straight" end
+	leg.pts = pts
+	return leg
+end
+
+function QL.RouteLeg()
+	local t = now()
+	if t and legAt and t - legAt < 0.15 and legCache ~= nil then return legCache or nil end
+	legAt = t
+	local ok, leg = pcall(buildLeg)
+	if not ok then
+		-- a fault in the leg must not bring back every stop: the next point's badge alone
+		QL.Debug("route leg: " .. tostring(leg))
+		leg = nil
+		local okStops, stops, info = pcall(QL.MapRouteStops)
+		if okStops and stops and stops[1] and not (info and info.custom and info.editing) then
+			leg = { stop = stops[1], info = info, source = "none" }
+		end
+	end
+	legCache = leg or false
+	return leg
+end
+-- all: forget the kept paths too (tests; a fresh start)
+function QL.ClearRouteLeg(all) legCache, legAt = nil, nil; if all then legState = {} end end
+for _, m in ipairs({ "ROUTE_CHANGED", "ARROW_CHANGED", "SETTING_CHANGED", "PATH_CHANGED", "WALK_PATH_READY", "WAYPOINT_CHANGED" }) do
+	QL.On(m, function() legCache, legAt = nil, nil end)
+end
+
+-- The arrow on the way: a point about 25 yd ahead of you on the path, until the last 15 yd of it.
+local AHEAD, NEAR_END = 25, 15
+function QL.RouteLegNext(spot)
+	local leg = QL.RouteLeg()
+	if not (leg and spot and leg.pts and leg.stop and leg.stop.spot) then return false end
+	local s = leg.stop.spot
+	if not (s.map == spot.map and math.abs((s.x or 0) - (spot.x or 0)) < 1e-4 and math.abs((s.y or 0) - (spot.y or 0)) < 1e-4) then return false end
+	return true, QL.LegAhead(leg), leg.source
+end
+
+-- Any leg ({c, pts, source}): the measure of the point AHEAD yd along it, nil when it is straight or
+-- nearly walked (the arrow then points at the goal itself). Shared with the corpse path (Corpse.lua).
+function QL.LegAhead(leg)
+	if not (leg and leg.pts) or leg.source == "straight" or #leg.pts <= 2 then return nil end
+	local total = G.Length(leg.pts)
+	if total - AHEAD < NEAR_END then return nil end
+	local x, y = G.At(leg.pts, AHEAD)
+	local map = QL.PlayerPosition()
+	if not (x and map) then return nil end
+	local mx, my = QL.WorldToMap(leg.c, x, y, map)
+	if not mx then return nil end
+	return QL.Locate({ points = { { map = map, x = mx, y = my } } })
+end
+
 -- /ql road: report the currently displayed first leg and why it fell back.
 function QL.RoadDebug()
 	local map, x, y = QL.PlayerPosition()
@@ -263,14 +516,17 @@ local function place(frame, x, y)
 end
 
 -- a pooled line or texture: kind = glow | core | mline (lines), sdot | sarrow | marrow (textures)
-local POOLS = { glow = glows, core = cores, mline = mlines, sdot = sdots, sarrow = sarrows, marrow = marrows }
+local POOLS = { glow = glows, core = cores, mline = mlines, sdot = sdots, sarrow = sarrows, marrow = marrows, mout = mouts, odot = odots }
 local function pooled(kind)
 	local pool = POOLS[kind]
 	used[kind] = used[kind] + 1
 	local o = pool[used[kind]]
 	if not o then
-		if kind == "glow" or kind == "core" or kind == "mline" then
-			o = overlay:CreateLine(nil, kind == "glow" and "BORDER" or "ARTWORK")
+		if kind == "glow" or kind == "core" or kind == "mline" or kind == "mout" then
+			o = overlay:CreateLine(nil, (kind == "glow" or kind == "mout") and "BORDER" or "ARTWORK")
+		elseif kind == "odot" then
+			o = overlay:CreateTexture(nil, "ARTWORK", nil, 7)
+			o:SetTexture(MEDIA .. "disc")
 		else
 			o = overlay:CreateTexture(nil, "OVERLAY")
 			o:SetTexture(MEDIA .. ((kind == "sdot") and "disc" or "arrow"))
@@ -282,17 +538,24 @@ local function pooled(kind)
 end
 
 -- Draw a leg's pieces (QL.RouteStrokePieces) on the world map; moving = this frame's pieces.
-local function drawPieces(pieces, c, alpha, moving)
+local function drawPieces(pieces, c0, alpha, moving)
 	for _, p in ipairs(pieces) do
+		local c = p.color or c0
 		if p.kind == "line" then
-			local l = pooled(moving and "mline" or (p.glow and "glow" or "core"))
+			local kind
+			if p.outline then kind = moving and "mout" or "glow"
+			elseif moving then kind = "mline"
+			else kind = p.glow and "glow" or "core" end
+			local l = pooled(kind)
 			l:SetThickness(p.thick)
 			l:SetColorTexture(c[1], c[2], c[3], p.alpha * alpha)
 			l:SetStartPoint("TOPLEFT", overlay, p.x1, p.y1)
 			l:SetEndPoint("TOPLEFT", overlay, p.x2, p.y2)
 		else
 			local t
-			if p.kind == "dot" then
+			if p.kind == "dot" and p.outline then
+				t = pooled("odot")
+			elseif p.kind == "dot" then
 				t = moving and (function()
 					used.dot = used.dot + 1
 					local d = dots[used.dot]
@@ -559,13 +822,15 @@ end
 local function hideAll()
 	for _, b in ipairs(viaBadges) do b:Hide() end
 	for _, h in ipairs(handles) do h:Hide() end
-	for _, pool in ipairs({ glows, cores, dots, badges, sdots, sarrows, mlines, marrows }) do
+	for _, pool in ipairs({ glows, cores, dots, badges, sdots, sarrows, mlines, marrows, mouts, odots }) do
 		for _, o in ipairs(pool) do o:Hide() end
 	end
 	for k in pairs(used) do used[k] = 0 end
 	segments = {}
+	wpoly = nil
 	if overlay and overlay.player then overlay.player:Hide(); overlay.playerRing:Hide() end
 	if overlay and overlay.pinDisc then overlay.pinDisc:Hide(); overlay.pinRing:Hide() end
+	if overlay and overlay.focus then overlay.focus:Hide() end
 	if caption then caption:Hide(); caption.bg:Hide() end
 end
 
@@ -576,10 +841,10 @@ local function legColor(k) return QL.RouteLineColor(k) end
 -- the route setting says and beside any route (it is not part of one).
 local WAY_COLOR = { 1, 0.4, 0.78 } -- hot pink: apart from the route's teal/violet and the quest marks' gold
 QL.WAY_COLOR = WAY_COLOR -- the map key (ZoneMap.lua) shows the same colour
-local function drawWaypoint(mapID, w, h, zoom)
+local function drawWaypoint(mapID, w, h, zoom, pinOnly)
 	local wpts = QL.WaypointPoints and QL.WaypointPoints(mapID, w, h)
 	if not wpts then return end
-	if wpts.player then
+	if wpts.player and not pinOnly then
 		local prev = wpts.player
 		for _, p in ipairs(wpts.road or { wpts.pin }) do
 			segment(prev[1], prev[2], p[1], p[2], WAY_COLOR, 1, zoom, true)
@@ -610,18 +875,169 @@ local function drawWaypoint(mapID, w, h, zoom)
 	overlay.pinDisc:Show(); overlay.pinRing:Show()
 end
 
+-- "Show on map" from the Quests page (Waypoint.lua QL.MapFocus): a disc, a ring that pulses outwards and
+-- the quest's name; no line, the arrow is not involved. Test hook QL.mapFocusDrawn.
+local function drawFocus(mapID, w, h, zoom)
+	QL.mapFocusDrawn = nil
+	local fc = QL.MapFocus and QL.MapFocus()
+	if not fc then return end
+	local x, y = QL.ProjectToMap(fc.map, fc.x, fc.y, mapID)
+	if not x then return end
+	local C = QL.Theme.HUD
+	local f = overlay.focus
+	if not f then
+		f = CreateFrame("Frame", nil, overlay)
+		f:SetSize(1, 1)
+		f.disc = f:CreateTexture(nil, "OVERLAY", nil, 4)
+		f.disc:SetTexture(MEDIA .. "disc")
+		f.disc:SetPoint("CENTER")
+		f.ring = f:CreateTexture(nil, "OVERLAY", nil, 5)
+		f.ring:SetTexture(MEDIA .. "ring")
+		f.ring:SetPoint("CENTER")
+		f.wave = f:CreateTexture(nil, "OVERLAY", nil, 3)
+		f.wave:SetTexture(MEDIA .. "ring")
+		f.wave:SetPoint("CENTER")
+		f.label = QL.Theme.Text(f, 13, C.text, nil, true)
+		f.label:SetPoint("BOTTOM", f, "CENTER", 0, 18)
+		f.t = 0
+		f:SetScript("OnUpdate", function(self, el)
+			if not (QL.MapFocus and QL.MapFocus()) then self:Hide(); return end
+			self.t = (self.t + (el or 0)) % 1.4
+			local k = self.t / 1.4
+			local s = 22 + 40 * k
+			self.wave:SetSize(s, s)
+			self.wave:SetAlpha(0.9 * (1 - k))
+		end)
+		overlay.focus = f
+	end
+	-- the frame is scaled 1/zoom (as the badges), so its sizes stay the same on screen while zooming
+	f:SetScale(1 / zoom)
+	place(f, x * w, -y * h)
+	f:SetFrameLevel(overlay:GetFrameLevel() + 30)
+	f.disc:SetSize(11, 11)
+	f.ring:SetSize(24, 24)
+	for _, t in ipairs({ f.disc, f.ring, f.wave }) do t:SetVertexColor(C.accent[1], C.accent[2], C.accent[3], 1) end
+	f.label:SetText(fc.title or "")
+	f:Show()
+	QL.mapFocusDrawn = { x = x, y = y, title = fc.title }
+end
+
+-- The caption at the bottom of the map
+local function setCaption(info, first, editingDetour, vias)
+	local C = QL.Theme.HUD
+	local text
+	if info and info.custom then
+		text = QL.Theme.Hex(C.accent) .. "QuestLineage|r  ·  " .. info.name
+		if info.following then text = text .. "  ·  " .. L("Stop %d/%d"):format(info.index, info.total) end
+		if info.length and info.length > 0 and QL.DistanceTextYards then text = text .. "  ·  " .. L("about %s in all"):format(QL.DistanceTextYards(info.length)) end
+		if info.editing then text = text .. "  ·  " .. L("Shift+click: add a stop") end
+	elseif info then
+		text = QL.Theme.Hex(C.accent) .. "QuestLineage|r  ·  " .. L("Route %d/%d"):format(info.index, info.total) .. "  ·  " .. QL.QuestTitle(info.next)
+		if info.length and info.length > 0 then text = text .. "  ·  " .. L("about %s in all"):format(QL.DistanceTextYards(info.length)) end
+	elseif first then
+		text = QL.Theme.Hex(C.accent) .. "QuestLineage|r  ·  " .. (first.title or QL.QuestTitle(first.id))
+	end
+	local d = first and not first.title and first.id and QL.DistanceText and QL.DistanceText(first.id)
+	if d and text then text = text .. "  ·  " .. d end
+	if editingDetour then
+		text = QL.Theme.Hex(C.accent) .. "QuestLineage|r  ·  " .. L("Detour") .. "  ·  " .. L("%d points"):format(vias and #vias or 0) .. "  ·  " .. L("Shift+click: add a point · drag the line: bend it")
+	end
+	if caption and text then
+		caption:SetText(text)
+		caption.bg:SetWidth((caption:GetStringWidth() or 200) + 28)
+		caption:Show(); caption.bg:Show()
+	end
+end
+
+-- One leg on the world map: the line from you to the next point (QL.RouteLeg), its one badge, you.
+local function drawLegWorld(leg, mapID, w, h, mode)
+	local zoom = canvasScale()
+	local C = QL.Theme.HUD
+	local style, lw = QL.RouteLineLook()
+	-- the line, in canvas units (y down as negative offsets from the top left)
+	local poly = {}
+	if leg.pts then
+		for _, p in ipairs(leg.pts) do
+			local x, y = QL.WorldToMap(leg.c, p[1], p[2], mapID)
+			if x then poly[#poly + 1] = { x * w, -y * h, guess = p.guess } end
+		end
+	end
+	local drawnLine = false
+	if mode == "line" and #poly >= 2 then
+		poly = G.Merge(poly, G.LINE_MIN / zoom)
+		local c, alpha = legColor(1)
+		local o = QL.RouteLineOpts()
+		alpha = alpha * o.worldAlpha
+		local moving = o.animate and QL.RouteLineMoves(style)
+		if moving or (o.animate and style == "glow") then
+			wpoly = { pts = poly, c = c, alpha = alpha, len = G.Length(poly), opts = o }
+		end
+		if not moving then drawPieces(G.Pieces(poly, style, lw / zoom, 0, 0, o), c, alpha, false) end
+		drawnLine = true
+	end
+	QL.worldLegDrawn = { source = leg.source, points = #poly, line = drawnLine }
+	-- the point's badge, where this map shows it (the way mark has its own pin)
+	local s = leg.stop
+	local bx, by = QL.ProjectToMap(s.spot.map, s.spot.x, s.spot.y, mapID)
+	if bx and not leg.waypoint then
+		local b = badge()
+		b:SetScale(1 / zoom)
+		b:SetFrameLevel(overlay:GetFrameLevel() + 20)
+		place(b, bx * w, -by * h)
+		b.questId = s.id
+		b.title = s.title
+		b.pathIndex = s.custom and s.n or nil
+		b.num:SetText(tostring(s.n or ""))
+		if s.custom or not s.id then b.icon:Hide(); b.chip:Hide(); b.chipNum:Hide(); b.num:Show()
+		else stopFace(b, s.id, leg.info and s.n or nil, 18) end
+		b.ring:SetVertexColor(C.accent[1], C.accent[2], C.accent[3], 1)
+		b.halo:SetVertexColor(C.accent[1], C.accent[2], C.accent[3], 1)
+		b.halo:Show()
+		b.pulse = true
+		b:SetAlpha(1)
+	end
+	-- you
+	local pc, pwx, pwy = leg.c, leg.pts and leg.pts[1] and leg.pts[1][1], leg.pts and leg.pts[1] and leg.pts[1][2]
+	local px, py
+	if pc and pwx then px, py = QL.WorldToMap(pc, pwx, pwy, mapID) end
+	if px then
+		local p = overlay.player
+		p:SetSize(12 / zoom, 12 / zoom)
+		p:ClearAllPoints()
+		p:SetPoint("CENTER", overlay, "TOPLEFT", px * w, -py * h)
+		p:SetVertexColor(C.accent[1], C.accent[2], C.accent[3], 1)
+		p:Show()
+		local r = overlay.playerRing
+		r:SetSize(18 / zoom, 18 / zoom)
+		r:ClearAllPoints()
+		r:SetPoint("CENTER", overlay, "TOPLEFT", px * w, -py * h)
+		r:Show()
+	end
+	setCaption(leg.info, s, false, nil)
+end
+
 function QL.RefreshMapRoute()
 	if not overlay then return end
 	hideAll()
 	local mapID = WorldMapFrame and WorldMapFrame.GetMapID and WorldMapFrame:GetMapID()
 	local w, h = overlay:GetWidth() or 0, overlay:GetHeight() or 0
 	if not mapID or w <= 0 or h <= 0 then return end
-	drawWaypoint(mapID, w, h, canvasScale())
 	local mode = QL.RouteDisplay("world")
+	-- the way mark: drawn as the leg (in the route line's look, along the walking path) while the line
+	-- shows; on its own pink line otherwise
+	local wayLeg = mode and QL.RouteLeg and QL.RouteLeg()
+	drawWaypoint(mapID, w, h, canvasScale(), wayLeg and wayLeg.waypoint)
+	drawFocus(mapID, w, h, canvasScale())
 	-- editing your own route or a detour needs its line, whatever the setting
 	local editingRoute = (QL.DetourEditing and QL.DetourEditing()) or (QL.PathStops and select(2, QL.PathStops()) and select(2, QL.PathStops()).editing)
 	if editingRoute then mode = "line" end
 	if not mode then return end
+	-- one leg, from you to the next point (your own route looked at or edited, and a detour being
+	-- edited, still draw every stop below)
+	if not editingRoute then
+		local leg = QL.RouteLeg()
+		if leg then drawLegWorld(leg, mapID, w, h, mode); return end
+	end
 	local pts = QL.MapRoutePoints(mapID, w, h)
 	if #pts.stops == 0 then return end
 	local zoom = canvasScale()
@@ -727,39 +1143,33 @@ function QL.RefreshMapRoute()
 	end
 
 	-- caption
-	local info = pts.info
-	local first = pts.stops[1]
-	local text
-	if info and info.custom then
-		text = QL.Theme.Hex(C.accent) .. "QuestLineage|r  ·  " .. info.name
-		if info.following then text = text .. "  ·  " .. L("Stop %d/%d"):format(info.index, info.total) end
-		if info.length and info.length > 0 and QL.DistanceTextYards then text = text .. "  ·  " .. L("about %s in all"):format(QL.DistanceTextYards(info.length)) end
-		if info.editing then text = text .. "  ·  " .. L("Shift+click: add a stop") end
-	elseif info then
-		text = QL.Theme.Hex(C.accent) .. "QuestLineage|r  ·  " .. L("Route %d/%d"):format(info.index, info.total) .. "  ·  " .. QL.QuestTitle(info.next)
-		if info.length and info.length > 0 then text = text .. "  ·  " .. L("about %s in all"):format(QL.DistanceTextYards(info.length)) end
-	elseif first then
-		text = QL.Theme.Hex(C.accent) .. "QuestLineage|r  ·  " .. (first.title or QL.QuestTitle(first.id))
-	end
-	local d = first and not first.title and first.id and QL.DistanceText and QL.DistanceText(first.id)
-	if d and text then text = text .. "  ·  " .. d end
-	if editingDetour then
-		text = QL.Theme.Hex(C.accent) .. "QuestLineage|r  ·  " .. L("Detour") .. "  ·  " .. L("%d points"):format(pts.vias and #pts.vias or 0) .. "  ·  " .. L("Shift+click: add a point · drag the line: bend it")
-	end
-	if caption and text then
-		caption:SetText(text)
-		caption.bg:SetWidth((caption:GetStringWidth() or 200) + 28)
-		caption:Show(); caption.bg:Show()
-	end
+	setCaption(pts.info, pts.stops[1], editingDetour, pts.vias)
 end
 
 -- Flowing lights and the pulse: every frame, from the segments drawn last.
 local function animate(elapsed)
 	clock = clock + (elapsed or 0)
-	used.dot, used.mline, used.marrow = 0, 0, 0
-	for _, pool in ipairs({ dots, mlines, marrows }) do for _, o in ipairs(pool) do o:Hide() end end
+	used.dot, used.mline, used.marrow, used.mout = 0, 0, 0, 0
+	for _, pool in ipairs({ dots, mlines, marrows, mouts }) do for _, o in ipairs(pool) do o:Hide() end end
 	local zoom = canvasScale()
 	local style, w = QL.RouteLineLook()
+	-- the one leg: its pattern moves along it, or lights flow along it (glow)
+	if wpoly and wpoly.len and wpoly.len > 1 then
+		if QL.RouteLineMoves(style) then
+			drawPieces(G.Pieces(wpoly.pts, style, w / zoom, clock * 22 * w / zoom, 0, wpoly.opts), wpoly.c, wpoly.alpha, true)
+		elseif style == "glow" then
+			local count = math.max(1, math.min(12, math.floor(wpoly.len / 70)))
+			for j = 0, count - 1 do
+				local f = ((clock * 55 / wpoly.len) + j / count) % 1
+				local x, y = G.At(wpoly.pts, f * wpoly.len)
+				local d = dot()
+				d:SetSize(7 / zoom, 7 / zoom)
+				d:SetVertexColor(wpoly.c[1], wpoly.c[2], wpoly.c[3], wpoly.alpha * (0.35 + 0.65 * math.sin(f * math.pi)))
+				d:ClearAllPoints()
+				d:SetPoint("CENTER", overlay, "TOPLEFT", x, y)
+			end
+		end
+	end
 	for _, s in ipairs(segments) do
 		local x1, y1, x2, y2, len, c, alpha = s[1], s[2], s[3], s[4], s[5], s[6], s[7]
 		if s.moving then
@@ -854,7 +1264,7 @@ end
 QL.Event("PLAYER_LOGIN", function() pcall(hook) end)
 -- the world map may load later on some clients
 QL.Event("ADDON_LOADED", function(_, name) if name == "Blizzard_WorldMap" then pcall(hook) end end)
-for _, m in ipairs({ "ROUTE_CHANGED", "ARROW_CHANGED", "SETTING_CHANGED", "PATH_CHANGED", "WAYPOINT_CHANGED" }) do
+for _, m in ipairs({ "ROUTE_CHANGED", "ARROW_CHANGED", "SETTING_CHANGED", "PATH_CHANGED", "WAYPOINT_CHANGED", "WALK_PATH_READY" }) do
 	QL.On(m, function() if overlay then pcall(QL.RefreshMapRoute) end end)
 end
 
@@ -869,7 +1279,7 @@ end
 --   QL.MinimapRoutePoints(half) -> { { x, y, n, id, title, next, via }, ... } (offsets from the
 --   minimap's centre in pixels, y up) or nil;  test hook QL.minimapRouteDrawn
 
-local mmr = { glows = {}, cores = {}, dots = {}, badges = {}, pdots = {}, arrows = {} }
+local mmr = { glows = {}, cores = {}, dots = {}, badges = {}, pdots = {}, arrows = {}, odots = {} }
 local MM_DOT_GAP, MM_DOT_SPEED = 12, 20
 
 local function worldSize(map)
@@ -987,6 +1397,7 @@ local function mmHide()
 	for _, d in ipairs(mmr.dots) do d:Hide() end
 	for _, b in ipairs(mmr.badges) do b:Hide() end
 	for _, d in ipairs(mmr.pdots) do d:Hide() end
+	for _, d in ipairs(mmr.odots) do d:Hide() end
 	for _, a in ipairs(mmr.arrows) do a:Hide() end
 	QL.minimapRouteDrawn = nil
 end
@@ -1116,7 +1527,183 @@ local function drawMinimapRoute()
 	for k = dotN + 1, #mmr.dots do mmr.dots[k]:Hide() end
 	QL.minimapRouteDrawn = drawn
 end
-QL.DrawMinimapRoute = function() local ok, err = pcall(drawMinimapRoute); if not ok then QL.Debug("minimap route: " .. tostring(err)) end end
+-- The minimap's view: its radius in yards (the client's own, else the zoom tables), whether it turns with
+-- you and how far, and whether it is square (a minimap addon's shape).
+function QL.MinimapView()
+	local radius
+	if C_Minimap and C_Minimap.GetViewRadius then
+		local ok, r = pcall(C_Minimap.GetViewRadius)
+		if ok and type(r) == "number" and r > 0 and not (issecretvalue and issecretvalue(r)) then radius = r end
+	end
+	radius = radius or (QL.MinimapYards and QL.MinimapYards()) or 150
+	local rotate = GetCVar and GetCVar("rotateMinimap") == "1"
+	if rotate and C_Minimap and C_Minimap.IsRotateMinimapIgnored then
+		local ok, ignored = pcall(C_Minimap.IsRotateMinimapIgnored)
+		if ok and ignored then rotate = false end
+	end
+	local facing = rotate and GetPlayerFacing and GetPlayerFacing() or nil
+	if facing ~= nil and issecretvalue and issecretvalue(facing) then facing = nil end
+	local square = GetMinimapShape and GetMinimapShape() == "SQUARE" or false
+	return radius, facing, square
+end
+
+-- One leg on the minimap: the line from you to the next point (QL.RouteLeg) projected on the minimap's
+-- face, cut at its rim (round or square) a line's width inside, kept clear of the player's arrow in the
+-- middle, the pattern running on across bends and cuts; the point's badge inside the rim, or waiting on it.
+local function drawMinimapLeg(leg)
+	mmHide()
+	if not Minimap:IsVisible() then return end
+	local mode = QL.RouteDisplay("minimap")
+	if not mode then return end
+	local half = (Minimap:GetWidth() or 140) / 2
+	local radius, facing, square = QL.MinimapView()
+	local cosF, sinF = 1, 0
+	if facing then cosF, sinF = math.cos(facing), math.sin(facing) end
+	-- you, as of now (the leg is kept for a moment; the minimap moves every frame)
+	local inst, wx, wy = QL.LegPlayer()
+	if inst == nil or inst ~= leg.c then QL.minimapRouteDrawn = { legs = 0, badges = 0, onRim = false, source = leg.source }; return end
+	local style, width = QL.RouteLineLook()
+	local o = QL.RouteLineOpts()
+	local mmScale = width * 0.5 * o.minimapSize
+	local C = QL.Theme.HUD
+	local clock = mmr.clock or 0
+	local drawn = { legs = 0, badges = 0, onRim = false, source = leg.source, runs = 0 }
+	local function face(x, y) return G.Project(x, y, wx, wy, radius, cosF, sinF) end
+	if mode == "line" and leg.pts and #leg.pts >= 2 then
+		local inset = 1 - (6 * mmScale + 2) / half
+		local runs, run = {}, nil
+		local along = 0 -- pixels along the whole line, so every cut keeps one pattern
+		local ax, ay = 0, 0 -- you are the middle
+		for i = 2, #leg.pts do
+			local p = leg.pts[i]
+			local bx, by = face(p[1], p[2])
+			local t0, t1
+			if square then t0, t1 = G.ClipSquare(ax, ay, bx, by, inset) else t0, t1 = G.ClipCircle(ax, ay, bx, by, inset) end
+			local segLen = math.sqrt((bx - ax) ^ 2 + (by - ay) ^ 2) * half
+			if t0 then
+				local x1, y1 = (ax + (bx - ax) * t0) * half, (ay + (by - ay) * t0) * half
+				local x2, y2 = (ax + (bx - ax) * t1) * half, (ay + (by - ay) * t1) * half
+				for _, piece in ipairs(G.Outside(x1, y1, x2, y2, G.PLAYER_GAP)) do
+					local sx, sy, ex, ey = piece[1], piece[2], piece[3], piece[4]
+					local startAt = along + math.sqrt((sx - ax * half) ^ 2 + (sy - ay * half) ^ 2)
+					if not run or math.abs(run[#run][1] - sx) > 0.01 or math.abs(run[#run][2] - sy) > 0.01 then
+						run = { { sx, sy }, s0 = startAt }
+						runs[#runs + 1] = run
+					end
+					run[#run + 1] = { ex, ey, guess = p.guess }
+				end
+				if t1 < 1 then run = nil end
+			else
+				run = nil
+			end
+			along = along + segLen
+			ax, ay = bx, by
+		end
+		local c0, alpha = legColor(1)
+		alpha = alpha * o.minimapAlpha
+		local phase = (o.animate and QL.RouteLineMoves(style)) and (clock * 14 * mmScale) or 0
+		local nGlow, nCore, nDot, nArrow, nODot = 0, 0, 0, 0, 0
+		local function mmTexture(list, i, file, sub)
+			local t = list[i]
+			if not t then
+				t = mmr.frame:CreateTexture(nil, "ARTWORK", nil, sub or 2)
+				t:SetTexture(MEDIA .. file)
+				list[i] = t
+			end
+			return t
+		end
+		for _, r in ipairs(runs) do
+			local pts = G.Merge(r, 4)
+			for _, pc in ipairs(G.Pieces(pts, style, mmScale, phase, r.s0, o)) do
+				local c = pc.color or c0
+				if pc.kind == "line" then
+					local l
+					if pc.glow or pc.outline then nGlow = nGlow + 1; l = mmLine(mmr.glows, nGlow, "BORDER")
+					else nCore = nCore + 1; l = mmLine(mmr.cores, nCore, "ARTWORK") end
+					l:SetThickness(math.max(1, pc.thick))
+					l:SetColorTexture(c[1], c[2], c[3], pc.alpha * alpha)
+					l:SetStartPoint("CENTER", Minimap, pc.x1, pc.y1); l:SetEndPoint("CENTER", Minimap, pc.x2, pc.y2)
+					l:Show()
+				else
+					local t
+					if pc.kind == "dot" and pc.outline then nODot = nODot + 1; t = mmTexture(mmr.odots, nODot, "disc", 1)
+					elseif pc.kind == "dot" then nDot = nDot + 1; t = mmTexture(mmr.pdots, nDot, "disc")
+					else
+						nArrow = nArrow + 1; t = mmTexture(mmr.arrows, nArrow, "arrow")
+						if t.SetRotation then t:SetRotation(pc.angle or 0) end
+					end
+					local size = math.max(pc.joint and 1 or 3, pc.size)
+					t:SetSize(size, size)
+					t:SetVertexColor(c[1], c[2], c[3], pc.alpha * alpha)
+					t:ClearAllPoints()
+					t:SetPoint("CENTER", Minimap, "CENTER", pc.x, pc.y)
+					t:Show()
+				end
+			end
+			drawn.legs = drawn.legs + 1
+		end
+		drawn.runs = #runs
+		-- glowing: lights flow along the line (not while the line stands still)
+		if style == "glow" and o.animate then
+			local dotN = 0
+			for _, r in ipairs(runs) do
+				local len = G.Length(r)
+				if len > MM_DOT_GAP then
+					local t = (clock * MM_DOT_SPEED) % MM_DOT_GAP
+					while t < len - 3 do
+						local x, y = G.At(r, t)
+						dotN = dotN + 1
+						local d = mmr.dots[dotN]
+						if not d then
+							d = mmr.frame:CreateTexture(nil, "ARTWORK", nil, 3)
+							d:SetTexture(MEDIA .. "disc")
+							d:SetSize(3, 3)
+							mmr.dots[dotN] = d
+						end
+						d:ClearAllPoints()
+						d:SetPoint("CENTER", Minimap, "CENTER", x, y)
+						d:SetVertexColor(1, 1, 1, 0.4 + 0.5 * (t / len))
+						d:Show()
+						t = t + MM_DOT_GAP
+					end
+				end
+			end
+		end
+	end
+	-- the point's badge: inside the rim, or waiting on it (the way mark has its own pin, drawMinimapWay)
+	if leg.target and not leg.waypoint then
+		local fx, fy = face(leg.target[1], leg.target[2])
+		local edge = 1 - 8 / half
+		local reach = square and math.max(math.abs(fx), math.abs(fy)) or math.sqrt(fx * fx + fy * fy)
+		local inside = reach <= edge
+		if not inside and reach > 0 then fx, fy = fx / reach * edge, fy / reach * edge; drawn.onRim = true end
+		drawn.badges = 1
+		local b = mmBadge(1)
+		local s = leg.stop
+		b.ring:SetVertexColor(C.accent[1], C.accent[2], C.accent[3], 1)
+		b.num:SetText(leg.info and s.n and tostring(s.n) or "")
+		if s.id and not s.custom then stopFace(b, s.id, leg.info and s.n or nil, 11) else b.icon:Hide(); b.chip:Hide(); b.chipNum:Hide(); b.num:Show() end
+		b:SetSize(14, 14)
+		b:SetAlpha(inside and 1 or 0.8)
+		b:ClearAllPoints()
+		b:SetPoint("CENTER", Minimap, "CENTER", fx * half, fy * half)
+		local f = (clock * 0.8) % 1
+		b.pulse:SetSize(14 + 14 * f, 14 + 14 * f)
+		b.pulse:SetVertexColor(C.accent[1], C.accent[2], C.accent[3], 0.8 * (1 - f))
+		b.pulse:Show()
+		b:SetFrameLevel(mmr.frame:GetFrameLevel() + 5)
+		b:Show()
+	end
+	QL.minimapRouteDrawn = drawn
+end
+
+QL.DrawMinimapRoute = function()
+	local ok, err = pcall(function()
+		local leg = mmr.frame and QL.RouteLeg()
+		if leg then drawMinimapLeg(leg) else drawMinimapRoute() end
+	end)
+	if not ok then QL.Debug("minimap route: " .. tostring(err)) end
+end
 
 -- The way mark on the minimap (Waypoint.lua): a pink line from you along the road to the mark, clipped
 -- to the rim; the mark itself inside the rim, or waiting on it when beyond. Always a plain line.
@@ -1124,6 +1711,9 @@ local way = { lines = {} }
 local function drawMinimapWay()
 	if not mmr.frame then return end
 	for _, l in ipairs(way.lines) do l:Hide() end
+	-- while the route line goes to the mark, only the pin is drawn here
+	local leg = QL.RouteDisplay("minimap") and QL.RouteLeg and QL.RouteLeg()
+	local pinOnly = leg and leg.waypoint
 	if way.disc then way.disc:Hide(); way.ring:Hide() end
 	QL.minimapWayDrawn = nil
 	if not (QL.MinimapWaypointPoints and Minimap:IsVisible()) then return end
@@ -1134,7 +1724,7 @@ local function drawMinimapWay()
 	local ax, ay, n = 0, 0, 0
 	for _, p in ipairs(pts) do
 		local sx, sy, ex, ey = QL.ClipToCircle(ax, ay, p.x, p.y, edge)
-		if sx then
+		if sx and not pinOnly then
 			n = n + 1
 			local l = way.lines[n]
 			if not l then l = mmr.frame:CreateLine(nil, "ARTWORK", nil, 1); way.lines[n] = l end
@@ -1178,7 +1768,7 @@ QL.Event("PLAYER_LOGIN", function()
 		elapsed = elapsed or 0
 		mmr.clock = (mmr.clock or 0) + elapsed
 		since = since + elapsed
-		if since < 0.04 then return end
+		if since < 0.033 then return end
 		since = 0
 		QL.DrawMinimapRoute()
 		QL.DrawMinimapWay()
@@ -1204,6 +1794,19 @@ function QL.RouteLineDebug()
 		if map then x, y = QL.ProjectToMap(s1.spot.map, s1.spot.x, s1.spot.y, map) end
 		chat(("first stop: map %s at %.3f, %.3f · on your map (%s): %s"):format(tostring(s1.spot.map), s1.spot.x or 0, s1.spot.y or 0,
 			tostring(map), x and ("%.3f, %.3f"):format(x, y) or "not projected"))
+	end
+	chat(("files: RouteGeom %s · WalkPath %s (missing = the game was not restarted after the update)"):format(
+		tostring(QL.RouteGeom ~= nil), tostring(QL.WalkPathFor ~= nil)))
+	if QL.ClearRouteLeg then QL.ClearRouteLeg() end
+	local leg = QL.RouteLeg and QL.RouteLeg()
+	if leg then
+		chat(("drawing: ONE leg to the next point · source %s · %d points · walk state %s"):format(
+			tostring(leg.source), leg.pts and #leg.pts or 0, tostring(leg.walkState)))
+	else
+		chat("drawing: every stop (your own route is being edited, or nothing to draw)")
+	end
+	if info and info.custom then
+		chat(("your own route '%s' wins over the quest route (looked at / followed / edited); close the world map or the My route panel to leave it"):format(tostring(info.name)))
 	end
 	local half = Minimap and Minimap.GetWidth and ((Minimap:GetWidth() or 140) / 2) or 70
 	local mm = QL.MinimapRoutePoints(half)
