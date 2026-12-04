@@ -3017,7 +3017,7 @@ local function createWindow()
 			{ "lootTab", "svc_armor", "loot" },
 			{ "searchTab", "nav_search", "search" },
 		}) do
-			local b = T.RailButton(rail, MEDIA .. item[2], RAIL_W - 1, 48)
+			local b = T.RailButton(rail, MEDIA .. item[2], RAIL_W - 1, 52)
 			b:SetPoint("TOPLEFT", 0, ry)
 			local key = item[3]
 			b:SetScript("OnClick", function()
@@ -3030,9 +3030,9 @@ local function createWindow()
 			if key == "dungeons" and QL.NewDot then QL.NewDot(b, "dungeonsRail", b, "TOPRIGHT", -12, -8) end
 			if key == "loot" and QL.NewDot then QL.NewDot(b, "lootRail", b, "TOPRIGHT", -12, -8) end
 			f[item[1]] = b
-			ry = ry - 50
+			ry = ry - 52
 		end
-		f.settingsTab = T.RailButton(rail, MEDIA .. "gear", RAIL_W - 1, 48)
+		f.settingsTab = T.RailButton(rail, MEDIA .. "gear", RAIL_W - 1, 52)
 		f.settingsTab:SetPoint("BOTTOMLEFT", 0, 34)
 		f.settingsTab:SetScript("OnClick", function() if QL.OpenOptions then QL.OpenOptions() end end)
 		if QL.Brand then

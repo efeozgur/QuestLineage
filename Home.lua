@@ -72,7 +72,7 @@ local function card(parent, y, h, edge)
 	c.title = T.Text(c, 20, C.text, nil, true)
 	c.title:SetPoint("TOPLEFT", 24, -40)
 	c.line = T.Text(c, 12, C.muted)
-	c.line:SetPoint("TOPLEFT", 24, -74)
+	c.line:SetPoint("TOPLEFT", 24, -72)
 	return c
 end
 
@@ -82,13 +82,13 @@ function QL.BuildHome(f, left, top)
 	page:SetPoint("TOPLEFT", left, -top)
 	page:SetPoint("BOTTOMRIGHT")
 	page:SetFrameLevel((f:GetFrameLevel() or 1) + 200)
-	T.Fill(page, C.bg)
+	T.Fill(page, { C.bg[1], C.bg[2], C.bg[3], 1 })
 	-- a soft light at the top of the page
 	local glow = page:CreateTexture(nil, "BACKGROUND", nil, 1)
 	glow:SetTexture(T.WHITE)
 	glow:SetPoint("TOPLEFT"); glow:SetPoint("TOPRIGHT")
 	glow:SetHeight(190)
-	T.Gradient(glow, "VERTICAL", C.heroTop, C.bg)
+	T.Gradient(glow, "VERTICAL", { C.bg[1], C.bg[2], C.bg[3], 1 }, C.heroTop)
 	page.title = T.Text(page, 28, C.text, nil, true)
 	page.title:SetPoint("TOPLEFT", 32, -28)
 	page.sub = T.Text(page, 13, C.muted)
@@ -111,7 +111,7 @@ function QL.BuildHome(f, left, top)
 	a.menu:SetScript("OnClick", function() if QL.ShowRoutesWindow then QL.ShowRoutesWindow() end end)
 
 	-- the suggestion
-	page.next = card(page, -272, 118, true)
+	page.next = card(page, -272, 132, true)
 	local n = page.next
 	n.go = T.ModernButton(n, 96, 34, true)
 	n.go:SetPoint("RIGHT", -24, 0)
@@ -125,11 +125,11 @@ function QL.BuildHome(f, left, top)
 
 	-- other regions for your level
 	page.othersHead = T.Text(page, 10, C.dim, nil, true)
-	page.othersHead:SetPoint("TOPLEFT", 32, -410)
+	page.othersHead:SetPoint("TOPLEFT", 32, -424)
 	page.others = {}
 	for i = 1, OTHERS_MAX do
 		local r = CreateFrame("Button", nil, page)
-		r:SetPoint("TOPLEFT", 32, -432 - (i - 1) * 46)
+		r:SetPoint("TOPLEFT", 32, -446 - (i - 1) * 46)
 		r:SetSize(CARD_W, 40)
 		r.face = T.RoundCard(r, C.card, C.line, 8)
 		r.name = T.Text(r, 13, C.text, nil, true)
@@ -206,7 +206,7 @@ function QL.RenderHome()
 			local p = n.pills[i]
 			p:SetText(tag[1], tag[2])
 			p:ClearAllPoints()
-			p:SetPoint("BOTTOMLEFT", x, 18)
+			p:SetPoint("BOTTOMLEFT", x, 16)
 			p:Show()
 			x = x + p:GetWidth() + 8
 		end

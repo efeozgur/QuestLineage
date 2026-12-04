@@ -586,6 +586,12 @@ function T.RailButton(parent, icon, w, h)
 	b.label = T.Text(b, 10, C.muted)
 	b.label:SetPoint("BOTTOM", 0, 9)
 	b.label:SetJustifyH("CENTER")
+	-- the new look: a smaller icon higher up, so the label under it never touches it (52 px high)
+	if T.themeId == "modern" then
+		b.icon:SetSize(18, 18)
+		b.icon:ClearAllPoints(); b.icon:SetPoint("TOP", 0, -8)
+		b.label:ClearAllPoints(); b.label:SetPoint("BOTTOM", 0, 7)
+	end
 	function b:SetLabel(text) self.label:SetText(text) end
 	local function paint(self, hover)
 		local on = self.active
