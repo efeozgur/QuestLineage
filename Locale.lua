@@ -1182,6 +1182,7 @@ local TR = {
 	["Regions you open show up here."] = "Açtığın bölgeler burada görünür.",
 	["No guide is running. Plan one and start it."] = "Çalışan rehber yok. Bir tane planla ve başlat.",
 	["Quests for levels %d–%d; %d of them are open to you now."] = "Seviye %d–%d arası görevler; %d tanesini şimdi alabilirsin.",
+	["Later"] = "Sonra",
 	["Person"] = "Kişi",
 	["Objectives: no known place"] = "Hedefler: bilinen yer yok",
 	["Click: open this zone's map"] = "Tık: bu bölgenin haritasını aç",

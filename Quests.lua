@@ -117,9 +117,10 @@ local function zoneOf(id)
 	end
 end
 
-local function newRow(i)
+-- a quest card (also used by the region page): QL.QuestCardNew(parent, onClick(questId)), QL.QuestCardFill(r, q, ctx, selected)
+function QL.QuestCardNew(parent, onClick)
 	local T, C = QL.Theme, QL.Theme.C
-	local r = CreateFrame("Button", nil, page.list.child)
+	local r = CreateFrame("Button", nil, parent)
 	r:SetHeight(ROW_H)
 	r.face = T.RoundCard(r, C.card, C.line, 10)
 	r.level = CreateFrame("Frame", nil, r)
@@ -148,10 +149,44 @@ local function newRow(i)
 	r:SetScript("OnLeave", function(self) if not self.selected then self.face:SetFill(C.card) end end)
 	r:SetScript("OnClick", function(self)
 		if not self.questId then return end
-		QL.QuestsPageSelect(self.questId, true)
+		onClick(self.questId)
 	end)
+	return r
+end
+
+local function newRow(i)
+	local r = QL.QuestCardNew(page.list.child, function(id) QL.QuestsPageSelect(id, true) end)
 	page.rows[i] = r
 	return r
+end
+
+function QL.QuestCardFill(r, q, ctx, selected)
+	local T, C = QL.Theme, QL.Theme.C
+	r.questId = q.id
+	r.selected = selected
+	r.face:SetFill(r.selected and C.cardHover or C.card)
+	r.face:SetLine(r.selected and C.accent or C.line)
+	r.level.text:SetText(q.level and tostring(q.level) or "?")
+	-- TitleColor gives one table {r, g, b} (nil for the plain colour), not three numbers
+	local tc = QL.TitleColor(q.id, ctx) or C.text
+	r.level.text:SetTextColor(tc[1], tc[2], tc[3], 1)
+	local arrow = QL.ArrowQuest and QL.ArrowQuest() == q.id
+	r.title:SetText((arrow and (T.Hex(C.accent) .. "» |r") or "") .. QL.QuestTitle(q.id))
+	local bits = {}
+	local zone = zoneOf(q.id)
+	if zone then bits[#bits + 1] = zone end
+	local dist = QL.DistanceText and QL.DistanceText(q.id, ctx)
+	if dist then bits[#bits + 1] = dist end
+	r.sub:SetText(table.concat(bits, "  ·  "))
+	local st = T.STATUS[q.status] or T.STATUS.available
+	r.pill:SetText(QL.StatusLabel and QL.StatusLabel(q.id, q.status, ctx) or L(st[4]), st)
+	if q.xp then
+		r.xp:SetText(QL.XPText(q.xp))
+		r.xp:SetTextColor(C.accent[1], C.accent[2], C.accent[3], 1)
+	else
+		r.xp:SetText(L("no XP data"))
+		r.xp:SetTextColor(C.dim[1], C.dim[2], C.dim[3], 1)
+	end
 end
 
 local function showDetail(id)
@@ -291,31 +326,7 @@ function QL.RenderQuestsPage()
 		r:ClearAllPoints()
 		r:SetPoint("TOPLEFT", page.list.child, "TOPLEFT", 0, -(i - 1) * (ROW_H + ROW_GAP))
 		r:SetPoint("RIGHT", page.list, "RIGHT", -10, 0)
-		r.questId = q.id
-		r.selected = q.id == selected
-		r.face:SetFill(r.selected and C.cardHover or C.card)
-		r.face:SetLine(r.selected and C.accent or C.line)
-		r.level.text:SetText(q.level and tostring(q.level) or "?")
-		-- TitleColor gives one table {r, g, b} (nil for the plain colour), not three numbers
-		local tc = QL.TitleColor(q.id, ctx) or C.text
-		r.level.text:SetTextColor(tc[1], tc[2], tc[3], 1)
-		local arrow = QL.ArrowQuest and QL.ArrowQuest() == q.id
-		r.title:SetText((arrow and (T.Hex(C.accent) .. "» |r") or "") .. QL.QuestTitle(q.id))
-		local bits = {}
-		local zone = zoneOf(q.id)
-		if zone then bits[#bits + 1] = zone end
-		local dist = QL.DistanceText and QL.DistanceText(q.id, ctx)
-		if dist then bits[#bits + 1] = dist end
-		r.sub:SetText(table.concat(bits, "  ·  "))
-		local st = T.STATUS[q.status] or T.STATUS.available
-		r.pill:SetText(QL.StatusLabel and QL.StatusLabel(q.id, q.status, ctx) or L(st[4]), st)
-		if q.xp then
-			r.xp:SetText(QL.XPText(q.xp))
-			r.xp:SetTextColor(C.accent[1], C.accent[2], C.accent[3], 1)
-		else
-			r.xp:SetText(L("no XP data"))
-			r.xp:SetTextColor(C.dim[1], C.dim[2], C.dim[3], 1)
-		end
+		QL.QuestCardFill(r, q, ctx, q.id == selected)
 		r:Show()
 	end
 	for i = #data.rows + 1, #page.rows do page.rows[i]:Hide(); page.rows[i].questId = nil end

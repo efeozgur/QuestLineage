@@ -31,6 +31,7 @@ Window.lua
 Adventure.lua
 Home.lua
 Quests.lua
+Region.lua
 Arrow.lua
 Route.lua
 Plan.lua

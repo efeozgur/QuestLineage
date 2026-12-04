@@ -2638,7 +2638,8 @@ function QL.RenderWindow(animate)
 	if win.questsView then win.questsView:SetShown(page == "quests") end
 	win.zonePage:SetShown(page == "zone")
 	win.classPage:SetShown(page == "class")
-	win.zonesPage:SetShown(page == "zones")
+	win.zonesPage:SetShown(page == "zones" and not win.regionView)
+	if win.regionView then win.regionView:SetShown(page == "zones") end
 	win.dungeonsPage:SetShown(page == "dungeons")
 	win.lootPage:SetShown(page == "loot")
 	win.searchPage:SetShown(page == "search")
@@ -2660,7 +2661,21 @@ function QL.RenderWindow(animate)
 		safe("quest list", renderQuests)
 	elseif page == "zone" then safe("zone list", renderZone)
 	elseif page == "class" then safe("class list", renderClass)
-	elseif page == "zones" then safe("zones", renderZones)
+	elseif page == "zones" then
+		if win.regionView then
+			-- the new interface: one region's page (the old zone list is Home's Browse tab)
+			win.zoneMap:Hide()
+			win.shownMapArea = nil
+			safe("region", QL.RenderRegionPage)
+			local area = QL.DB().zonesArea
+			if win.worldArea ~= area then
+				win.worldArea = area
+				if QL.ClearWorldPinZone then QL.ClearWorldPinZone() end
+				if QL.RefreshWorldPins then pcall(QL.RefreshWorldPins) end
+			end
+			return
+		end
+		safe("zones", renderZones)
 	elseif page == "dungeons" then safe("dungeons", renderDungeons)
 	elseif page == "loot" then safe("loot", renderLootPage)
 	else safe("search", renderSearch) end
@@ -3552,6 +3567,8 @@ local function createWindow()
 	if newShell and QL.BuildHome then QL.BuildHome(f, RAIL_W, HEADER_H) end
 	-- the quest list of the new interface (Quests.lua): tabs, cards and the detail panel, over the old list
 	if newShell and QL.BuildQuestsPage then QL.BuildQuestsPage(f, RAIL_W, HEADER_H) end
+	-- one region's page of the new interface (Region.lua)
+	if newShell and QL.BuildRegionPage then QL.BuildRegionPage(f, RAIL_W, HEADER_H) end
 
 	f:SetScript("OnShow", function() f.errorFlag:Hide(); QL.RenderWindow() end)
 	local since = 0
@@ -3623,6 +3640,7 @@ function QL.TaskSourcesShown() return spotView end
 
 -- the quest the window was last asked to show (QL.Open): the new quest list picks it up
 function QL.WindowFocus() return focusId end
+function QL.WindowZonesPage() return win and win.zonesPage or nil end
 
 -- A zone's map in the main window: the Zones tab with that zone open (a link on a zone name)
 function QL.OpenZoneMap(area)
