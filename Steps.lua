@@ -92,6 +92,14 @@ function QL.StepModel(ctx)
 		for _, s in ipairs(stop.steps) do
 			s.done = stepDone(s, ctx)
 			s.text = lineText(s)
+			-- the work itself, with its counters ("Boar Ribs: 2/5"), for a step of the objective stage
+			if s.stage == "objective" and not s.done and QL.ObjectiveRows then
+				s.objectives = {}
+				for _, row in ipairs(QL.ObjectiveRows(s.id, ctx)) do
+					if #s.objectives >= 6 then break end
+					if row.text and row.text ~= "" then s.objectives[#s.objectives + 1] = { text = row.text, done = row.done and true or false } end
+				end
+			end
 			totalSteps = totalSteps + 1
 			if s.done then doneSteps = doneSteps + 1 else stop.done = false end
 		end
@@ -116,16 +124,15 @@ function QL.StepModel(ctx)
 		end
 	end
 	if lo then model.band = lo == hi and tostring(lo) or (lo .. "-" .. hi) end
-	-- what comes after the current stop, and the steps with no known place
-	model.thenList, model.more = {}, 0
+	-- what comes after the current stop (thenAll = every one, thenList = the first few), and the steps
+	-- with no known place
+	model.thenAll, model.thenList, model.more = {}, {}, 0
 	for i = current + 1, #stops do
 		local stop = stops[i]
 		if not stop.done then
-			if #model.thenList < THEN_MAX then
-				model.thenList[#model.thenList + 1] = { index = i, person = stop.person, zone = stop.zone, text = stop.steps[1].text, known = stop.known }
-			else
-				model.more = model.more + 1
-			end
+			local item = { index = i, person = stop.person, zone = stop.zone, text = stop.steps[1].text, known = stop.known }
+			model.thenAll[#model.thenAll + 1] = item
+			if #model.thenList < THEN_MAX then model.thenList[#model.thenList + 1] = item else model.more = model.more + 1 end
 		end
 	end
 	model.todo = {}
@@ -149,15 +156,29 @@ end
 
 -- the window ----------------------------------------------------------------------------------------
 
-local W = 340
+local W_MIN, W_MAX = 320, 560
+local function curW() return math.max(W_MIN, math.min(W_MAX, tonumber(QL.DB().stepsWidth) or 340)) end
+QL.StepsWidth = curW -- the width the window has (setting stepsWidth, 320-560)
+local W = 340 -- the width at build; the window follows curW() on every draw
 local frame, viewIndex, lastModel
 
 function QL.StepsActive()
 	return QL.DB().newUI == true and QL.RouteActive and QL.RouteActive() == true
 end
 
+-- anchored at the top left: a wider window grows to the right, a longer one downward
+local function anchorTopLeft()
+	if not frame then return end
+	local left, top = frame:GetLeft(), frame:GetTop()
+	if type(left) == "number" and type(top) == "number" and UIParent then
+		frame:ClearAllPoints()
+		frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
+	end
+end
+
 local function savePoint()
 	if not frame then return end
+	anchorTopLeft()
 	local point, _, relPoint, x, y = frame:GetPoint(1)
 	QL.DB().stepsPoint = { point, relPoint, x, y }
 end
@@ -190,7 +211,7 @@ end
 local function build()
 	local T, C = QL.Theme, QL.Theme.HUD
 	frame = CreateFrame("Frame", "QuestLineageSteps", UIParent)
-	frame:SetWidth(W)
+	frame:SetWidth(curW())
 	frame:SetHeight(200)
 	local p = QL.DB().stepsPoint
 	if type(p) == "table" and p[1] then frame:SetPoint(p[1], UIParent, p[2], p[3], p[4]) else frame:SetPoint("RIGHT", UIParent, "RIGHT", -40, 80) end
@@ -211,8 +232,11 @@ local function build()
 	-- header: the route and the level band of its quests
 	frame.title = textRow(frame, 12, C.text, true)
 	frame.title:SetPoint("TOPLEFT", 14, -12)
+	-- minimise: the window folds to the header and the progress bar
+	frame.mini = toolButton(frame, "-", 22, function() QL.Set("stepsMinimized", not QL.DB().stepsMinimized); QL.RefreshSteps() end, L("Fold or unfold the window"))
+	frame.mini:SetPoint("TOPRIGHT", -10, -8)
 	frame.band = textRow(frame, 11, C.muted)
-	frame.band:SetPoint("TOPRIGHT", -14, -12)
+	frame.band:SetPoint("TOPRIGHT", -40, -12)
 	frame.band:SetJustifyH("RIGHT")
 	frame.title:SetPoint("RIGHT", frame.band, "LEFT", -8, 0)
 	frame.title:SetJustifyH("LEFT")
@@ -248,16 +272,53 @@ local function build()
 	frame.lines, frame.thens, frame.todos = {}, {}, {}
 	frame.thenHead = textRow(frame, 10, C.dim, true)
 	frame.todoHead = textRow(frame, 10, C.dim, true)
-	frame.moreText = textRow(frame, 11, C.dim)
+	-- "Show all (n)" / "Show fewer" under the THEN list
+	frame.expand = toolButton(frame, "", 130, function() QL.Set("stepsThenOpen", not QL.DB().stepsThenOpen); QL.RefreshSteps() end, nil)
 	frame.pace = textRow(frame, 11, C.muted)
 	frame.pace:SetJustifyH("LEFT")
 	frame.bar = T.Bar(frame, 4)
 	frame.percent = textRow(frame, 11, C.text, true)
 	frame.percent:SetJustifyH("RIGHT")
+	-- the size grip at the bottom right: drag to set the width (the height follows the text)
+	local grip = CreateFrame("Button", nil, frame)
+	grip:SetSize(16, 16)
+	grip:SetPoint("BOTTOMRIGHT", -1, 1)
+	for i, len in ipairs({ 10, 6 }) do
+		local bar = grip:CreateTexture(nil, "OVERLAY")
+		bar:SetTexture(T.WHITE)
+		bar:SetSize(len, 2)
+		bar:SetPoint("BOTTOMRIGHT", -3, 3 + (i - 1) * 4)
+		bar:SetVertexColor(C.dim[1], C.dim[2], C.dim[3], 0.9)
+	end
+	grip:SetScript("OnMouseDown", function(self)
+		if GetCursorPosition then self.startX = GetCursorPosition(); self.startW = curW(); self.sizing = true end
+	end)
+	grip:SetScript("OnMouseUp", function(self) self.sizing = nil end)
+	grip:SetScript("OnEnter", function(self)
+		local tip = QL.Tip(); tip:SetOwner(self, "ANCHOR_TOP")
+		tip:AddLine(L("Drag to change the width"), 1, 1, 1)
+		tip:Show()
+	end)
+	grip:SetScript("OnLeave", function() QL.Tip():Hide() end)
+	frame.grip = grip
+	frame:SetScript("OnUpdate", function(self)
+		if not (grip.sizing and GetCursorPosition) then return end
+		local x = GetCursorPosition()
+		local scale = self.GetEffectiveScale and self:GetEffectiveScale() or 1
+		local w = math.max(W_MIN, math.min(W_MAX, (grip.startW or 340) + (x - (grip.startX or x)) / (scale > 0 and scale or 1)))
+		if math.abs(w - curW()) >= 1 then
+			QL.DB().stepsWidth = w
+			QL.RefreshSteps()
+		end
+	end)
+	-- once laid out the window is re-anchored at its top left
+	frame:HookScript("OnShow", function()
+		if C_Timer and C_Timer.After then C_Timer.After(0, anchorTopLeft) else anchorTopLeft() end
+	end)
 	frame:Hide()
 end
 
-local ROW_W = W - 28 -- inside the 14 px margins
+local ROW_W = W - 28 -- inside the 14 px margins (set on every draw from curW())
 
 -- set a text's width (it wraps) and give back its height, never less than minH
 local function fit(fs, width, minH)
@@ -292,20 +353,33 @@ local function hidePool(pool, from)
 	for i = from, #pool do pool[i]:Hide() end
 end
 
--- one row of a list: the text wraps in full, the row is as tall as it needs; returns the next y
-local function putRow(row, y, text, color, alpha, markFile, markColor, questId)
+-- one row of a list: the text wraps in full, the row is as tall as it needs; returns the next y.
+-- indent moves a row (an objective under its step) to the right
+local function putRow(row, y, text, color, alpha, markFile, markColor, questId, indent)
+	indent = indent or 0
 	row.questId = questId
 	row:ClearAllPoints()
-	row:SetPoint("TOPLEFT", 14, y)
-	row:SetWidth(ROW_W)
+	row:SetPoint("TOPLEFT", 14 + indent, y)
+	row:SetWidth(ROW_W - indent)
 	row.text:SetText(text)
 	row.text:SetTextColor(color[1], color[2], color[3], alpha or 1)
-	local h = fit(row.text, ROW_W - 16, 14)
+	local h = fit(row.text, ROW_W - indent - 16, 14)
 	row:SetHeight(h + 2)
 	row.mark:SetTexture("Interface\\AddOns\\QuestLineage\\Media\\" .. markFile)
 	row.mark:SetVertexColor(markColor[1], markColor[2], markColor[3], 1)
 	row:Show()
 	return y - (h + 6)
+end
+
+-- the parts under the header, hidden together while the window is folded
+local function showBody(shown)
+	for _, key in ipairs({ "prev", "counter", "next", "more", "search", "map", "skip", "person", "zone", "grip" }) do
+		frame[key]:SetShown(shown)
+	end
+	if not shown then
+		frame.thenHead:Hide(); frame.expand:Hide(); frame.todoHead:Hide(); frame.pace:Hide()
+		hidePool(frame.lines, 1); hidePool(frame.thens, 1); hidePool(frame.todos, 1)
+	end
 end
 
 -- draw the model; `index` is the stop shown (the current one unless browsing)
@@ -323,18 +397,38 @@ function QL.RefreshSteps()
 	local model = QL.StepModel()
 	if not model then frame:Hide(); return end
 	lastModel = model
+	W = curW()
+	ROW_W = W - 28
+	frame:SetWidth(W)
 	if viewIndex and (viewIndex < 1 or viewIndex > model.total) then viewIndex = nil end
 	local shownIndex = viewIndex or model.current
 	local stop = model.stops[shownIndex]
 	model.index = shownIndex
+	local minimized = QL.DB().stepsMinimized == true
+	frame.mini:SetLabel(minimized and "+" or "-")
 	-- the header: the route's name wraps beside the level band; the counter and tools sit under it
 	frame.band:SetText(model.band and (L("Lv %s"):format(model.band)) or "")
 	local bandW = (frame.band.GetStringWidth and frame.band:GetStringWidth()) or 40
 	frame.title:ClearAllPoints()
 	frame.title:SetPoint("TOPLEFT", 14, -12)
 	frame.title:SetText(model.title)
-	local titleH = fit(frame.title, math.max(80, ROW_W - bandW - 8), 16)
+	local titleH = fit(frame.title, math.max(80, ROW_W - bandW - 8 - 28), 16)
 	local navY = -(12 + titleH + 8)
+	showBody(not minimized)
+	if minimized then
+		-- only the header and how far the route is
+		local y = navY - 4
+		frame.bar:ClearAllPoints()
+		frame.bar:SetPoint("TOPLEFT", 14, y)
+		frame.bar:SetPoint("TOPRIGHT", -56, y)
+		frame.bar:SetValue(model.progress.fraction)
+		frame.percent:ClearAllPoints()
+		frame.percent:SetPoint("TOPRIGHT", -14, y + 4)
+		frame.percent:SetText(("%d%%"):format(math.floor(model.progress.fraction * 100)))
+		frame:SetHeight(-y + 16)
+		frame:Show()
+		return
+	end
 	frame.prev:ClearAllPoints(); frame.prev:SetPoint("TOPLEFT", 12, navY)
 	frame.more:ClearAllPoints(); frame.more:SetPoint("TOPRIGHT", -12, navY)
 	frame.counter:SetLabel(("%d / %d"):format(shownIndex, model.total))
@@ -354,17 +448,23 @@ function QL.RefreshSteps()
 	frame.zone:SetText(stop.zone or L("place not known"))
 	frame.zone:SetTextColor(unpack(stop.zone and C.muted or C.dim))
 	y = y - (fit(frame.zone, ROW_W, 14) + 10)
-	-- what to do there, each with its tick
+	-- what to do there, each with its tick, and under an objective step its work with the counters
 	local n = 0
 	for _, s in ipairs(stop.steps) do
 		n = n + 1
 		local c = s.done and T.STATUS.done or C.text
 		y = putRow(linePool(frame.lines, n, 12, C.text), y, s.text, c, s.done and 0.8 or 1, s.done and "disc" or "ring", c, s.id)
+		for _, o in ipairs(s.objectives or {}) do
+			n = n + 1
+			local oc = o.done and T.STATUS.done or C.muted
+			y = putRow(linePool(frame.lines, n, 11, C.muted), y, o.text, oc, o.done and 0.8 or 1, o.done and "disc" or "ring", oc, s.id, 16)
+		end
 	end
 	hidePool(frame.lines, n + 1)
-	-- then
+	-- then: the first few stops, or all of them (Show all / Show fewer)
 	local t = 0
 	local showThen = #model.thenList > 0 and shownIndex == model.current
+	local open = QL.DB().stepsThenOpen == true
 	frame.thenHead:SetShown(showThen)
 	if showThen then
 		y = y - 6
@@ -372,22 +472,22 @@ function QL.RefreshSteps()
 		frame.thenHead:SetPoint("TOPLEFT", 14, y)
 		frame.thenHead:SetText(L("THEN"))
 		y = y - 16
-		for _, item in ipairs(model.thenList) do
+		for _, item in ipairs(open and model.thenAll or model.thenList) do
 			t = t + 1
 			local who = item.person or item.text
 			y = putRow(linePool(frame.thens, t, 11, C.muted), y, who .. (item.zone and ("  ·  " .. item.zone) or ""), C.muted, 1, "ring", C.dim, nil)
 		end
 		if model.more > 0 then
-			frame.moreText:ClearAllPoints()
-			frame.moreText:SetPoint("TOPLEFT", 30, y)
-			frame.moreText:SetText(L("+%d more"):format(model.more))
-			frame.moreText:Show()
-			y = y - 18
+			frame.expand:ClearAllPoints()
+			frame.expand:SetPoint("TOPLEFT", 14, y)
+			frame.expand:SetLabel(open and L("Show fewer") or L("Show all %d"):format(#model.thenAll))
+			frame.expand:Show()
+			y = y - 28
 		else
-			frame.moreText:Hide()
+			frame.expand:Hide()
 		end
 	else
-		frame.moreText:Hide()
+		frame.expand:Hide()
 	end
 	hidePool(frame.thens, t + 1)
 	-- steps with no known place: said so, never guessed

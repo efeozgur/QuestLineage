@@ -5627,6 +5627,24 @@ end)()
 	QL.StepsBrowse(1)
 	Check(w:IsShown(), "browsing keeps it")
 	QL.StepsBrowse(nil)
+	-- fold to the header and the bar, and open again
+	QL.DB().stepsMinimized = false
+	w.mini.scripts.OnClick(w.mini)
+	Eq(QL.DB().stepsMinimized, true, "the fold button folds it")
+	Check(w:IsShown() and not w.person:IsShown(), "folded: the header stays, the step goes")
+	w.mini.scripts.OnClick(w.mini)
+	Eq(QL.DB().stepsMinimized, false, "and opens it again")
+	Check(w.person:IsShown(), "unfolded: the step is back")
+	-- the width follows its setting (the size grip sets it)
+	QL.DB().stepsWidth = 420
+	QL.RefreshSteps()
+	Eq(QL.StepsWidth(), 420, "the window takes the saved width")
+	QL.DB().stepsWidth = 9999
+	QL.RefreshSteps()
+	Eq(QL.StepsWidth(), 560, "never wider than the limit")
+	QL.DB().stepsWidth = 10
+	Eq(QL.StepsWidth(), 320, "nor narrower than the lower limit")
+	QL.DB().stepsWidth = nil
 	QL.StopRoute()
 	QL.RefreshSteps()
 	Check(not w:IsShown(), "the route ends: the window goes")

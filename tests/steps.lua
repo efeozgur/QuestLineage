@@ -29,6 +29,10 @@ QL.QuestStageTarget = function(id, stage)
 end
 QL.QuestsForecast = function() return { xp = 1200, unknown = 1, gain = { levels = 0.4 } } end
 QL.GainText = function() return "+0.4 level" end
+QL.ObjectiveRows = function(id)
+	if id == 10 then return { { text = "Bob questioned", done = true }, { text = "Boar Ribs: 2/5", done = false } } end
+	return {}
+end
 QL.DB().newUI = true
 local ctx = QL.TestContext({ level = 10 })
 
@@ -55,6 +59,15 @@ Eq(m.progress.total, 6, "six steps in all")
 Eq(m.progress.done, 1, "one done")
 Check(math.abs(m.progress.fraction - 1 / 6) < 1e-9, "a sixth of the way")
 Check(m.pace:find("+0.4 level", 1, true) and m.pace:find("+?", 1, true), "the pace marks unknown XP: " .. tostring(m.pace))
+
+-- the work under an objective step, with its counters
+m = QL.StepModel(ctx)
+Eq(m.stops[2].steps[1].objectives ~= nil, true, "an objective step lists its work")
+Eq(#m.stops[2].steps[1].objectives, 2, "two objectives")
+Eq(m.stops[2].steps[1].objectives[2].text, "Boar Ribs: 2/5", "with the counter")
+Eq(m.stops[2].steps[1].objectives[1].done, true, "a done one marked")
+Eq(m.stops[1].steps[1].objectives, nil, "a pick-up step has none")
+Eq(#m.thenAll, 3, "thenAll holds every stop to come")
 
 -- 11 is picked up: the stop is done and the next one is current
 stageNow[11] = "objective"
