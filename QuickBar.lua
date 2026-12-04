@@ -24,6 +24,8 @@ local GROUPS = {
 	{ key = "services", label = "Services" },
 }
 local MAX_ICONS = 12
+local modernUI = false -- the new interface (setting newUI, read when the bar is built): rounded bar, three-column panel
+local buildModernPanel, fillModern -- forward: defined with the panel
 local function cycleTime() return tonumber(QL.DB().quickBarCycle) or 10 end
 
 -- Which categories sit on the bar (setting quickBarIcons = { key = true }; none saved = PRIMARY).
@@ -422,6 +424,8 @@ function QL.ClickService(key, owner)
 	if QL.DB().quickBarPick == false then
 		QL.GoToService(key)
 		if panel and panel:IsShown() then panel:Hide() end
+	elseif modernUI then
+		QL.OpenQuickPanelOn(key)
 	else
 		QL.ShowServiceList(key, owner)
 	end
@@ -455,6 +459,7 @@ function QL.QuickPanelMatch(key, text)
 end
 
 local function buildPanel()
+	if modernUI then return buildModernPanel() end
 	local T, C = QL.Theme, QL.Theme.HUD
 	panel = CreateFrame("Frame", "QuestLineageQuickPanel", bar)
 	panel:SetFrameStrata("DIALOG")
@@ -575,7 +580,427 @@ local function applyBrief(key)
 	end
 end
 
+-- The panel in the new look ---------------------------------------------------------------------------
+-- Three columns in a rounded window under the bar: the groups (and the search) on the left, the group's
+-- categories as cards (or rows) in the middle, and on the right the picked category's places, nearest
+-- first, with "Go to the nearest". A click on a bar icon opens the panel on that category; a place
+-- (or the button) points the arrow (QL.PickService) and closes it. The details come a few per frame, as
+-- in the classic panel.
+local MP_W, MP_H, MP_LEFT, MP_RIGHT = 860, 500, 206, 278
+
+local function groupKeys(gkey)
+	if gkey == "professions" then return professionKeys() end
+	local keys = {}
+	for _, sv in ipairs(QL.SERVICES) do
+		if sv.group == gkey and sv.key ~= "profTrainer" then keys[#keys + 1] = sv.key end
+	end
+	return keys, {}
+end
+
+local function groupOfKey(key)
+	if key:sub(1, 5) == "prof:" or key == "profTrainer" then return "professions" end
+	local sv = QL.SERVICE_BY_KEY[key]
+	return sv and sv.group or "trainers"
+end
+
+local function shortOf(key)
+	if key:sub(1, 5) == "prof:" then return L(key:sub(6)) end
+	local sv = QL.SERVICE_BY_KEY[key]
+	return sv and L(sv.label) or key
+end
+
+local function pickModern(key)
+	panel.pick, panel.pickFromBar = key, nil
+	fillModern()
+end
+
+-- what is known of a category's nearest place, into its card
+local function applyModernBrief(key)
+	local c = panel and panel.cards and panel.cards[key]
+	local br = panel and panel.briefs[key]
+	if not c then return end
+	local none = br and not br.name
+	c.near:SetText(br and (br.name or L("None found near you.")) or "…")
+	local C = QL.Theme.C
+	c.pill:SetText(br and (br.name and QL.DistanceTextYards(br.dist or 0) or "–") or "…", (c.selected and C.accent) or nil)
+	c:SetAlpha(none and 0.7 or 1)
+end
+
+local function modernCard(key)
+	local c = panel.cards[key]
+	if c then return c end
+	local T, C = QL.Theme, QL.Theme.C
+	c = CreateFrame("Button", nil, panel.scroll.child)
+	c.key = key
+	c.face = T.RoundCard(c, C.card, C.line, 14)
+	c.tile = CreateFrame("Frame", nil, c)
+	c.tile.face = T.RoundCard(c.tile, C.cardHover, C.line, 10)
+	c.icon = c.tile:CreateTexture(nil, "ARTWORK")
+	c.icon:SetPoint("TOPLEFT", 3, -3); c.icon:SetPoint("BOTTOMRIGHT", -3, 3)
+	c.name = T.Text(c, 12, C.text, nil, true)
+	c.name:SetJustifyH("LEFT")
+	if c.name.SetWordWrap then c.name:SetWordWrap(false) end
+	c.near = T.Text(c, 10, C.muted)
+	c.near:SetJustifyH("LEFT")
+	if c.near.SetWordWrap then c.near:SetWordWrap(false) end
+	c.pill = T.Pill(c)
+	setIcon(c, key)
+	c:SetScript("OnEnter", function(self)
+		if not self.selected then self.face:SetFill(QL.Theme.C.cardHover) end
+		pcall(showTip, self, self.key)
+	end)
+	c:SetScript("OnLeave", function(self)
+		if not self.selected then self.face:SetFill(QL.Theme.C.card) end
+		QL.Tip():Hide()
+	end)
+	c:SetScript("OnClick", function(self) pickModern(self.key) end)
+	panel.cards[key] = c
+	return c
+end
+
+local function placeRow(i)
+	local T, C = QL.Theme, QL.Theme.C
+	local r = panel.places[i]
+	if r then return r end
+	r = CreateFrame("Button", nil, panel.detail.scroll.child)
+	r:SetHeight(54)
+	r.face = T.RoundCard(r, C.card, C.line, 12)
+	r.disc = CreateFrame("Frame", nil, r)
+	r.disc:SetSize(24, 24)
+	r.disc:SetPoint("LEFT", 12, 0)
+	r.disc.face = T.RoundCard(r.disc, { 0.23, 0.27, 0.44, 1 }, { 0.23, 0.27, 0.44, 1 }, 12)
+	r.num = T.Text(r.disc, 11, C.text, nil, true)
+	r.num:SetPoint("CENTER")
+	r.num:SetJustifyH("CENTER")
+	r.name = T.Text(r, 12, C.text, nil, true)
+	r.name:SetPoint("TOPLEFT", 48, -11)
+	r.name:SetPoint("RIGHT", r, "RIGHT", -84, 0)
+	r.name:SetJustifyH("LEFT")
+	if r.name.SetWordWrap then r.name:SetWordWrap(false) end
+	r.info = T.Text(r, 10, C.muted)
+	r.info:SetPoint("TOPLEFT", 48, -31)
+	r.info:SetPoint("RIGHT", r, "RIGHT", -84, 0)
+	r.info:SetJustifyH("LEFT")
+	if r.info.SetWordWrap then r.info:SetWordWrap(false) end
+	r.dist = T.Text(r, 11, C.muted, nil, true)
+	r.dist:SetPoint("RIGHT", -12, 0)
+	r.dist:SetJustifyH("RIGHT")
+	r:SetScript("OnEnter", function(self) self.face:SetFill(QL.Theme.C.cardHover) end)
+	r:SetScript("OnLeave", function(self) self.face:SetFill(self.first and QL.Theme.C.cardHover or QL.Theme.C.card) end)
+	r:SetScript("OnClick", function(self)
+		if not (self.index and panel.pick) then return end
+		QL.PickService(panel.pick, panel.entriesShown, self.index)
+		panel:Hide()
+	end)
+	panel.places[i] = r
+	return r
+end
+
+function buildModernPanel()
+	local T, C = QL.Theme, QL.Theme.C
+	panel = CreateFrame("Frame", "QuestLineageQuickPanel", bar)
+	panel:SetFrameStrata("DIALOG")
+	panel:SetFrameLevel(bar:GetFrameLevel() + 10)
+	panel:SetSize(MP_W, MP_H)
+	if panel.SetClampedToScreen then panel:SetClampedToScreen(true) end
+	panel:EnableMouse(true)
+	panel.face = T.RoundCard(panel, C.bg, C.line, 18)
+	panel.parts, panel.briefs, panel.queue, panel.query, panel.entries, panel.cards, panel.places = {}, {}, {}, "", {}, {}, {}
+	local base = panel:GetFrameLevel() or 1
+	-- left: the name, the search, the groups, the views
+	local left = CreateFrame("Frame", nil, panel)
+	left:SetPoint("TOPLEFT", 1, -1); left:SetPoint("BOTTOMLEFT", 1, 1)
+	left:SetWidth(MP_LEFT)
+	left:SetFrameLevel(base + 1)
+	left.face = T.RoundCard(left, C.sidebar, C.sidebar, 18)
+	local strip = left:CreateTexture(nil, "BACKGROUND", nil, 2)
+	strip:SetTexture(T.WHITE)
+	strip:SetPoint("TOPRIGHT"); strip:SetPoint("BOTTOMRIGHT"); strip:SetWidth(26)
+	T.Color(strip, C.sidebar)
+	local edge = left:CreateTexture(nil, "ARTWORK")
+	edge:SetTexture(T.WHITE)
+	edge:SetPoint("TOPRIGHT", 0, -14); edge:SetPoint("BOTTOMRIGHT", 0, 14); edge:SetWidth(1)
+	T.Color(edge, C.line)
+	panel.left = left
+	panel.title0 = T.Text(left, 15, C.text, nil, true)
+	panel.title0:SetPoint("TOPLEFT", 22, -24)
+	panel.sub0 = T.Text(left, 10, C.dim)
+	panel.sub0:SetPoint("TOPLEFT", 22, -46)
+	panel.sub0:SetWidth(MP_LEFT - 36)
+	panel.sub0:SetJustifyH("LEFT")
+	panel.search = T.Input(left, MP_LEFT - 28, 32)
+	panel.search:SetPoint("TOPLEFT", 14, -78)
+	panel.search:SetScript("OnTextChanged", function(self)
+		local text = self:GetText() or ""
+		self.hint:SetShown(text == "")
+		if text ~= panel.query then
+			panel.query = text
+			if panel:IsShown() then fillModern() end
+		end
+	end)
+	panel.groupButtons = {}
+	for i, g in ipairs(GROUPS) do
+		local b = CreateFrame("Button", nil, left)
+		b:SetSize(MP_LEFT - 20, 36)
+		b:SetPoint("TOPLEFT", 8, -(128 + (i - 1) * 42))
+		b.key = g.key
+		b.face = T.RoundCard(b, { 0, 0, 0, 0 }, { 0, 0, 0, 0 }, 10)
+		b.mark = b:CreateTexture(nil, "OVERLAY")
+		b.mark:SetTexture(T.WHITE)
+		b.mark:SetPoint("LEFT", 0, 0); b.mark:SetSize(3, 22)
+		T.Color(b.mark, C.accent)
+		b.name = T.Text(b, 13, C.text)
+		b.name:SetPoint("LEFT", 18, 0)
+		b.pill = T.Pill(b)
+		b.pill:SetPoint("RIGHT", -10, 0)
+		b:SetScript("OnEnter", function(self) if not self.on then self.face:SetFill(QL.Theme.C.card) end end)
+		b:SetScript("OnLeave", function(self) if not self.on then self.face:SetFill({ 0, 0, 0, 0 }) end end)
+		b:SetScript("OnClick", function(self)
+			panel.group, panel.pick, panel.pickFromBar = self.key, nil, nil
+			if (panel.search:GetText() or "") ~= "" then panel.search:SetText(""); panel.query = "" end
+			fillModern()
+		end)
+		panel.groupButtons[i] = b
+	end
+	panel.viewButtons = {}
+	for i, v in ipairs({ "cards", "list" }) do
+		local b = T.ModernButton(left, 88, 28)
+		b:SetPoint("BOTTOMLEFT", 14 + (i - 1) * 94, 18)
+		b.view = v
+		b:SetScript("OnClick", function() QL.Set("quickBarView", v == "list" and "list" or "large"); fillModern() end)
+		panel.viewButtons[v] = b
+	end
+	-- the middle: the group's categories
+	panel.title = T.Text(panel, 24, C.text, nil, true)
+	panel.title:SetPoint("TOPLEFT", MP_LEFT + 26, -26)
+	panel.sub = T.Text(panel, 12, C.muted)
+	panel.sub:SetPoint("TOPLEFT", panel.title, "BOTTOMLEFT", 0, -8)
+	panel.scroll = T.Scroll(panel)
+	panel.scroll:SetPoint("TOPLEFT", MP_LEFT + 18, -96)
+	panel.scroll:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -(MP_RIGHT + 14), 16)
+	panel.scroll:SetFrameLevel(base + 2)
+	panel.empty = T.Text(panel.scroll.child, 12, C.dim)
+	panel.empty:SetPoint("TOPLEFT", 8, -10)
+	-- the right: the picked category's places
+	local d = CreateFrame("Frame", nil, panel)
+	d:SetPoint("TOPRIGHT", -1, -1); d:SetPoint("BOTTOMRIGHT", -1, 1)
+	d:SetWidth(MP_RIGHT)
+	d:SetFrameLevel(base + 1)
+	panel.detail = d
+	local dedge = d:CreateTexture(nil, "ARTWORK")
+	dedge:SetTexture(T.WHITE)
+	dedge:SetPoint("TOPLEFT", 0, -14); dedge:SetPoint("BOTTOMLEFT", 0, 14); dedge:SetWidth(1)
+	T.Color(dedge, C.line)
+	d.band = d:CreateTexture(nil, "BACKGROUND", nil, 2)
+	d.band:SetTexture(T.WHITE)
+	d.band:SetPoint("TOPLEFT", 8, -8); d.band:SetPoint("TOPRIGHT", -8, -8); d.band:SetHeight(112)
+	T.Gradient(d.band, "VERTICAL", { C.bg[1], C.bg[2], C.bg[3], 1 }, C.heroTop)
+	d.tile = CreateFrame("Frame", nil, d)
+	d.tile:SetSize(56, 56)
+	d.tile:SetPoint("TOPLEFT", 22, -24)
+	d.tile.face = T.RoundCard(d.tile, C.cardHover, C.line, 12)
+	d.icon = d.tile:CreateTexture(nil, "ARTWORK")
+	d.icon:SetPoint("TOPLEFT", 4, -4); d.icon:SetPoint("BOTTOMRIGHT", -4, 4)
+	d.name = T.Text(d, 17, C.text, nil, true)
+	d.name:SetPoint("TOPLEFT", 92, -34)
+	d.name:SetWidth(MP_RIGHT - 108)
+	d.name:SetJustifyH("LEFT")
+	d.sub = T.Text(d, 10, C.muted)
+	d.sub:SetPoint("TOPLEFT", 92, -58)
+	d.sub:SetWidth(MP_RIGHT - 108)
+	d.sub:SetJustifyH("LEFT")
+	d.scroll = T.Scroll(d)
+	d.scroll:SetPoint("TOPLEFT", 12, -132)
+	d.scroll:SetPoint("BOTTOMRIGHT", d, "BOTTOMRIGHT", -10, 82)
+	d.empty = T.Text(d.scroll.child, 12, C.dim)
+	d.empty:SetPoint("TOPLEFT", 6, -8)
+	d.empty:SetWidth(MP_RIGHT - 44)
+	d.empty:SetJustifyH("LEFT")
+	d.go = T.ModernButton(d, MP_RIGHT - 32, 44, true)
+	d.go:SetPoint("BOTTOMLEFT", 16, 18)
+	d.go:SetScript("OnClick", function()
+		if not (panel.pick and panel.entriesShown and #panel.entriesShown > 0) then return end
+		QL.PickService(panel.pick, panel.entriesShown, 1)
+		panel:Hide()
+	end)
+	-- the details come a few categories per frame
+	panel:SetScript("OnUpdate", function(self)
+		local q = self.queue
+		if not q or #q == 0 then return end
+		for _ = 1, 3 do
+			local key = table.remove(q, 1)
+			if not key then break end
+			local ok, br = pcall(QL.ServiceBrief, key)
+			self.briefs[key] = ok and type(br) == "table" and br or { count = 0 }
+			if self.applyBrief then self.applyBrief(key) end
+		end
+	end)
+	panel:HookScript("OnHide", function() QL.HideServiceList() end)
+	panel:Hide()
+end
+
+-- the picked category's places on the right
+local function fillDetail()
+	local T, C = QL.Theme, QL.Theme.C
+	local d = panel.detail
+	local key = panel.pick
+	for _, r in ipairs(panel.places) do r:Hide() end
+	if not key then
+		d.name:SetText(L("Pick a category"))
+		d.sub:SetText("")
+		d.icon:SetTexture(nil)
+		d.empty:SetText(L("Its places show here, nearest first.")); d.empty:Show()
+		d.go:SetLabel(L("Go to the nearest")); d.go:SetAlpha(0.4)
+		panel.entriesShown = nil
+		d.scroll:SetContentHeight(40)
+		return
+	end
+	setIcon(d, key)
+	d.name:SetText(labelOf(key))
+	local entries = panel.entries[key]
+	if not entries then
+		local ok, list = pcall(QL.NearestServices, key, 40)
+		entries = ok and type(list) == "table" and list or {}
+		panel.entries[key] = entries
+	end
+	panel.entriesShown = entries
+	d.sub:SetText(#entries > 0 and L("%d places, nearest first"):format(#entries) or L("None found near you."))
+	d.empty:SetText(L("None found near you."))
+	d.empty:SetShown(#entries == 0)
+	d.go:SetLabel(L("Go to the nearest"))
+	d.go:SetAlpha(#entries > 0 and 1 or 0.4)
+	local y = 0
+	for i, e in ipairs(entries) do
+		local r = placeRow(i)
+		r.index, r.first = i, i == 1
+		r:ClearAllPoints()
+		r:SetPoint("TOPLEFT", d.scroll.child, "TOPLEFT", 0, -y)
+		r:SetPoint("RIGHT", d.scroll, "RIGHT", -8, 0)
+		r.face:SetFill(i == 1 and C.cardHover or C.card)
+		r.face:SetLine(i == 1 and C.accent or C.line)
+		r.disc.face:SetFill(i == 1 and C.accent or { 0.23, 0.27, 0.44, 1 })
+		r.num:SetText(tostring(i))
+		r.num:SetTextColor(i == 1 and 0.11 or C.text[1], i == 1 and 0.08 or C.text[2], i == 1 and 0.02 or C.text[3], 1)
+		r.name:SetText(e.name or "?")
+		local where = e.mapName or ""
+		if e.sub then where = "<" .. e.sub .. ">" .. (where ~= "" and ("  ·  " .. where) or "") end
+		r.info:SetText(where)
+		r.dist:SetText(QL.DistanceTextYards and QL.DistanceTextYards(e.dist or 0) or "")
+		local dc = i == 1 and C.accent or C.muted
+		r.dist:SetTextColor(dc[1], dc[2], dc[3], 1)
+		r:Show()
+		y = y + 62
+	end
+	d.scroll:SetContentHeight(math.max(40, y + 4))
+end
+
+function fillModern()
+	local T, C = QL.Theme, QL.Theme.C
+	local view = QL.DB().quickBarView == "list" and "list" or "cards"
+	panel.applyBrief = applyModernBrief
+	panel.search:SetPlaceholder(L("Search..."))
+	panel.title0:SetText(L("Where?"))
+	panel.sub0:SetText(L("The nearest trainers, vendors and services"))
+	for v, b in pairs(panel.viewButtons) do b:SetLabel(L(v == "list" and "List" or "Cards")); b:SetActive(v == view) end
+	local query = panel.query or ""
+	local searching = query:gsub("%s+", "") ~= ""
+	-- the categories of each group that match the search; the profession trainers know which are learnt
+	local keysBy, learnt = {}, {}
+	for _, g in ipairs(GROUPS) do
+		local keys, known = groupKeys(g.key)
+		local kept = {}
+		for _, k in ipairs(keys) do if QL.QuickPanelMatch(k, query) then kept[#kept + 1] = k end end
+		keysBy[g.key] = kept
+		for name in pairs(known or {}) do learnt["prof:" .. name] = true end
+	end
+	local group = panel.group or "trainers"
+	panel.group = group
+	local shown = {}
+	if searching then
+		for _, g in ipairs(GROUPS) do for _, k in ipairs(keysBy[g.key]) do shown[#shown + 1] = k end end
+	else
+		for _, k in ipairs(keysBy[group]) do shown[#shown + 1] = k end
+	end
+	for _, b in ipairs(panel.groupButtons) do
+		local on = (not searching) and b.key == group
+		b.on = on
+		b.name:SetText(L(({ trainers = "Trainers", professions = "Professions", vendors = "Vendors", services = "Services" })[b.key]))
+		b.name:SetTextColor(on and C.accent[1] or C.text[1], on and C.accent[2] or C.text[2], on and C.accent[3] or C.text[3], 1)
+		b.pill:SetText(tostring(#keysBy[b.key]), on and C.text or nil)
+		b.mark:SetShown(on)
+		b.face:SetFill(on and { 0.12, 0.16, 0.30, 1 } or { 0, 0, 0, 0 })
+	end
+	local groupLabel = ""
+	for _, g in ipairs(GROUPS) do if g.key == group then groupLabel = L(g.label) end end
+	panel.title:SetText(searching and L("Search") or groupLabel)
+	panel.sub:SetText(searching and L("%d found"):format(#shown) or L("The nearest ones, with the distance."))
+	-- the pick: kept while it is listed, else the first; a bar icon's own category (the profession
+	-- trainer icon is no card) stays picked while its group is open
+	local listed = false
+	for _, k in ipairs(shown) do if k == panel.pick then listed = true end end
+	if not listed and panel.pickFromBar and panel.pick and groupOfKey(panel.pick) == group and not searching then listed = true end
+	if not listed then panel.pick = shown[1] end
+	-- the cards or rows
+	for _, c in pairs(panel.cards) do c:Hide() end
+	panel.queue = {}
+	local scrollW = panel.scroll:GetWidth()
+	if type(scrollW) ~= "number" or scrollW <= 0 then scrollW = MP_W - MP_LEFT - MP_RIGHT - 40 end
+	local cw = view == "cards" and math.floor((scrollW - 22) / 2) or (scrollW - 12)
+	local ch, step = view == "cards" and 80 or 46, view == "cards" and 90 or 54
+	for i, key in ipairs(shown) do
+		local c = modernCard(key)
+		c.selected = key == panel.pick
+		c.face:SetFill(c.selected and C.cardHover or C.card)
+		c.face:SetLine(c.selected and C.accent or C.line)
+		c:SetSize(cw, ch)
+		c:ClearAllPoints()
+		local col, row = 0, i - 1
+		if view == "cards" then col, row = (i - 1) % 2, math.floor((i - 1) / 2) end
+		c:SetPoint("TOPLEFT", c:GetParent(), "TOPLEFT", 4 + col * (cw + 10), -(4 + row * step))
+		local name = shortOf(key)
+		c.name:SetText(name)
+		local lit = learnt[key]
+		c.name:SetTextColor(lit and C.accent[1] or C.text[1], lit and C.accent[2] or C.text[2], lit and C.accent[3] or C.text[3], 1)
+		c.tile:ClearAllPoints(); c.name:ClearAllPoints(); c.near:ClearAllPoints(); c.pill:ClearAllPoints()
+		if view == "cards" then
+			c.tile:SetSize(52, 52)
+			c.tile:SetPoint("TOPLEFT", 12, -14)
+			c.name:SetPoint("TOPLEFT", 76, -16); c.name:SetWidth(cw - 88)
+			c.near:SetPoint("TOPLEFT", 76, -36); c.near:SetWidth(cw - 88)
+			c.pill:SetPoint("BOTTOMLEFT", 76, 8)
+		else
+			c.tile:SetSize(30, 30)
+			c.tile:SetPoint("LEFT", 10, 0)
+			c.name:SetPoint("LEFT", 50, 0); c.name:SetWidth(120)
+			c.near:SetPoint("LEFT", 176, 0); c.near:SetWidth(math.max(60, cw - 176 - 90))
+			c.pill:SetPoint("RIGHT", -10, 0)
+		end
+		c:Show()
+		if not panel.briefs[key] then panel.queue[#panel.queue + 1] = key end
+		applyModernBrief(key)
+	end
+	panel.empty:SetText(L("Nothing matches."))
+	panel.empty:SetShown(#shown == 0)
+	local rows = view == "cards" and math.ceil(#shown / 2) or #shown
+	panel.scroll:SetContentHeight(math.max(40, rows * step + 12))
+	fillDetail()
+end
+
+-- the bar's icon opened the panel on its category (setting quickBarPick, on): the category's places at once
+function QL.OpenQuickPanelOn(key)
+	if not bar then return end
+	if not panel then buildPanel() end
+	if panel:IsShown() and panel.pick == key then panel:Hide(); return end
+	panel.group, panel.pick, panel.pickFromBar = groupOfKey(key), key, true
+	panel.query = ""
+	panel.search:SetText("")
+	if not panel:IsShown() then panel.briefs, panel.entries = {}, {} end
+	fillPanel()
+	panel:Show()
+end
+
 function fillPanel()
+	if modernUI then return fillModern() end
 	local T, C = QL.Theme, QL.Theme.HUD
 	local view = QL.QuickPanelView()
 	local child = panel.content
@@ -740,7 +1165,7 @@ end
 function QL.ToggleQuickPanel()
 	if not bar then return end
 	if not panel then buildPanel() end
-	if panel:IsShown() then panel:Hide() else panel.briefs = {}; panel.query = ""; panel.search:SetText(""); fillPanel(); panel:Show() end
+	if panel:IsShown() then panel:Hide() else panel.briefs = {}; panel.entries = {}; panel.pickFromBar = nil; panel.query = ""; panel.search:SetText(""); fillPanel(); panel:Show() end
 end
 
 -- The bar ---------------------------------------------------------------------------------------------
@@ -759,11 +1184,20 @@ local function build()
 	else
 		bar:SetPoint("TOP", UIParent, "TOP", 0, -330)
 	end
-	bar.bg = T.Fill(bar, { QL.Theme.PanelA(0.88) })
-	QL.ApplyQuickBarLook()
-	T.Border(bar, C.line)
-	-- the Blizzard theme: the game's tooltip frame, at the bar's own opacity
-	T.SkinPanel(bar, "panel", { bar.bg }, function() return math.max(0.2, math.min(1, (tonumber(QL.DB().quickBarAlpha) or 88) / 100)) end)
+	modernUI = QL.DB().newUI == true
+	if modernUI then
+		-- the new look: a rounded bar (bar.bg answers SetVertexColor like the flat ground: the opacity setting)
+		local N = QL.Theme.C
+		local card = T.RoundCard(bar, { N.bg[1], N.bg[2], N.bg[3], 0.92 }, N.line, 14)
+		bar.bg = { SetVertexColor = function(_, r, g, b, a) card:SetFill({ N.bg[1], N.bg[2], N.bg[3], a or 1 }) end }
+		QL.ApplyQuickBarLook()
+	else
+		bar.bg = T.Fill(bar, { QL.Theme.PanelA(0.88) })
+		QL.ApplyQuickBarLook()
+		T.Border(bar, C.line)
+		-- the Blizzard theme: the game's tooltip frame, at the bar's own opacity
+		T.SkinPanel(bar, "panel", { bar.bg }, function() return math.max(0.2, math.min(1, (tonumber(QL.DB().quickBarAlpha) or 88) / 100)) end)
+	end
 	-- the grip: small dots at the start (two columns of three; turned with the bar)
 	bar.dots = {}
 	for row = 0, 2 do
@@ -1009,6 +1443,14 @@ end
 
 function QL.ToggleQuickBar()
 	QL.Set("quickBar", QL.DB().quickBar == false)
+end
+
+-- test hook: the bar built again (the real client does it on /reload when newUI changes)
+function QL.TestRebuildQuickBar()
+	if bar and bar.Hide then bar:Hide() end
+	bar, panel, svcList = nil, nil, nil
+	build()
+	return bar
 end
 
 QL.Event("PLAYER_LOGIN", function()

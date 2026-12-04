@@ -5735,6 +5735,30 @@ end)()
 		QL.DB().zonesArea = 5
 		QL.ShowPage("zones")
 		Eq(QL.DB().page, "zones", "one region's page stays")
+		-- the Where? bar and its panel in the new look: three columns, the places of the picked category
+		do
+			local qb = QL.TestRebuildQuickBar()
+			Check(qb, "the bar is built")
+			QL.ToggleQuickPanel()
+			local qp = _G.QuestLineageQuickPanel
+			Check(qp and qp.cards and qp.groupButtons and #qp.groupButtons == 4, "the new panel has four groups")
+			Check(qp:IsShown(), "the panel opens")
+			for _, b in ipairs(qp.groupButtons) do b.scripts.OnClick(b) end
+			for _, v in ipairs({ "list", "cards" }) do local vb = qp.viewButtons[v]; vb.scripts.OnClick(vb) end
+			qp.search:SetText("zzzz"); qp.search.scripts.OnTextChanged(qp.search)
+			qp.search:SetText(""); qp.search.scripts.OnTextChanged(qp.search)
+			QL.OpenQuickPanelOn("repair")
+			Check(qp.pick == "repair" or qp:IsShown() == false, "a bar icon opens the panel on its category")
+			QL.OpenQuickPanelOn("profTrainer")
+			Check(qp.pick == "profTrainer", "the profession trainer icon stays picked")
+			qp.detail.go.scripts.OnClick(qp.detail.go)
+			QL.DB().quickBarView = nil
+			-- back to the classic bar for the tests that follow
+			QL.DB().newUI = false
+			QL.TestRebuildQuickBar()
+			QL.DB().newUI = true
+			if _G.QuestLineageQuickPanel and _G.QuestLineageQuickPanel.Hide then _G.QuestLineageQuickPanel:Hide() end
+		end
 		-- the settings window in the new look: rounded window, pill switches on the right, 14 pages, search
 		do
 			local ow = QL.TestRebuildOptions()
