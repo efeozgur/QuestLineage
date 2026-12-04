@@ -117,9 +117,43 @@ Eq(m.total, 3, "one stop per quest")
 Eq(m.stops[1].steps[1].id, 11, "in the route's order")
 Eq(m.stops[1].steps[1].stage, "pickup", "at its current stage")
 
--- no route, no model; the window only stands in with the setting on
+-- close by also lists quests you can take here (replaced: the real one builds a plan)
+local realAvail = QL.StepsAvailableNearby
+QL.StepsAvailableNearby = function() return { { id = 20, dist = 120, level = 12 } } end
+steps = {
+	{ id = 10, stage = "pickup", stop = 1 }, { id = 11, stage = "pickup", stop = 1 },
+	{ id = 10, stage = "objective", stop = 2 }, { id = 10, stage = "turnin", stop = 3 }, { id = 11, stage = "turnin", stop = 3 },
+	{ id = 12, stage = "objective", stop = 4 },
+}
+QL.RouteSteps = function() return steps end
+stageNow = { [10] = "objective", [11] = "pickup", [12] = "objective" }
+m = QL.StepModel(ctx)
+local last = m.nearby[#m.nearby]
+Eq(last.id, 20, "a quest to take here is offered too")
+Eq(last.pickup, true, "marked as one to pick up")
+Eq(last.dist, 120, "with its distance")
+QL.StepsAvailableNearby = function() return {} end
+Eq(QL.StepModel(ctx).nearby[#QL.StepModel(ctx).nearby].pickup, nil, "none to take: only work")
+QL.StepsAvailableNearby = realAvail
+
+-- no route: the new interface shows the current quest as one stop, or an empty window
 routeOn = false
-Eq(QL.StepModel(ctx), nil, "no route: no model")
+QL.CurrentQuest = function() return 10 end
+m = QL.StepModel(ctx)
+Eq(m.idle, true, "no route: the idle window")
+Eq(m.title, "No guide running", "it says no guide runs")
+Eq(m.total, 1, "the current quest is its one stop")
+Eq(m.stops[1].steps[1].id, 10, "quest 10")
+Eq(#m.thenList, 0, "nothing comes then")
+QL.CurrentQuest = function() return nil end
+m = QL.StepModel(ctx)
+Eq(m.empty, true, "no quest either: an empty window")
+Eq(m.total, 0, "no stops")
+Eq(m.stop, nil, "no stop")
+Eq(m.progress, nil, "no progress bar")
+QL.DB().newUI = false
+Eq(QL.StepModel(ctx), nil, "the setting off: no model")
+QL.DB().newUI = true
 routeOn = true
 Eq(QL.StepsActive(), true, "newUI on with a route: the window stands in")
 QL.DB().newUI = false

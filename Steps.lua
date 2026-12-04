@@ -81,12 +81,56 @@ local function placeOf(stop)
 	return person, zone, point, point ~= nil
 end
 
+-- Quests you have not taken, whose giver stands within reach of you: offered with the work close by.
+-- QL.NearbyList (Nearby.lua) builds a plan, so it is asked at most every few seconds and again only
+-- after you moved. Replaceable (the tests do).
+local availCache = { at = nil, x = nil, y = nil, list = {} }
+function QL.StepsAvailableNearby(ctx)
+	if not (QL.NearbyList and QL.QuestTarget and QL.Locate) or QL.DB().nearbyOffers == false then return {} end
+	local map, px, py = QL.PlayerPosition()
+	local now = GetTime and GetTime() or 0
+	local wx, wy
+	if map and px and QL.WorldPoint then
+		local _, x, y = QL.WorldPoint(map, px, py)
+		wx, wy = x, y
+	end
+	local c = availCache
+	local moved = (wx and c.x) and math.sqrt((wx - c.x) ^ 2 + (wy - c.y) ^ 2) or math.huge
+	if c.at and now - c.at < 8 and moved < 40 then return c.list end
+	c.at, c.x, c.y = now, wx, wy
+	local out = {}
+	local ok, list = pcall(QL.NearbyList)
+	for _, q in ipairs(ok and list or {}) do
+		local t = QL.QuestTarget(q.id, ctx)
+		local loc = t and t.kind == "pickup" and t.points and #t.points > 0 and QL.Locate(t)
+		if loc and not loc.otherMap and type(loc.dist) == "number" and loc.dist <= NEARBY_YD then
+			out[#out + 1] = { id = q.id, dist = loc.dist, level = q.level }
+		end
+	end
+	table.sort(out, function(a, b)
+		if a.dist ~= b.dist then return a.dist < b.dist end
+		return a.id < b.id
+	end)
+	c.list = out
+	return out
+end
+
 function QL.StepModel(ctx)
 	ctx = ctx or QL.Context()
 	local info = QL.RouteActive and QL.RouteActive() and QL.RouteInfo and QL.RouteInfo()
-	if not info then return nil end
-	local stops = stopsOf(info, ctx)
-	if #stops == 0 then return nil end
+	local idle = not info
+	local stops
+	if info then
+		stops = stopsOf(info, ctx)
+		if #stops == 0 then return nil end
+	else
+		-- no route: the current quest as a single stop; nothing to show = an empty window with the way to start one
+		if QL.DB().newUI ~= true then return nil end
+		stops = {}
+		local cur = QL.CurrentQuest and QL.CurrentQuest(ctx)
+		local stage = cur and QL.QuestStage(cur, ctx)
+		if cur and stage then stops[1] = { steps = { { id = cur, stage = stage } } } end
+	end
 	local doneSteps, totalSteps = 0, 0
 	for _, stop in ipairs(stops) do
 		stop.done = true
@@ -116,11 +160,11 @@ function QL.StepModel(ctx)
 		end
 		stop.person, stop.zone, stop.point, stop.known = placeOf(stop)
 	end
-	-- the current stop = the first with work left; none left = the last one
+	-- the current stop = the first with work left; none left = the last one (0 when there are none)
 	local current = #stops
 	for i, stop in ipairs(stops) do if not stop.done then current = i; break end end
-	local model = { stops = stops, current = current, index = current, total = #stops, stop = stops[current] }
-	model.title = QL.RouteName and QL.RouteName() or L("Route")
+	local model = { stops = stops, current = current, index = current, total = #stops, stop = stops[current], idle = idle, empty = #stops == 0 }
+	model.title = idle and L("No guide running") or (QL.RouteName and QL.RouteName() or L("Route"))
 	-- the level band of the quests in it
 	local lo, hi
 	local ids, seen = {}, {}
@@ -154,19 +198,27 @@ function QL.StepModel(ctx)
 			end
 		end
 	end
-	model.progress = { done = doneSteps, total = totalSteps, fraction = totalSteps > 0 and (doneSteps / totalSteps) or 0 }
+	-- how far: the route's steps; with no route, the current quest's own completion
+	if idle then
+		local cur = stops[1] and stops[1].steps[1] and stops[1].steps[1].id
+		local p = cur and QL.QuestCompletion and QL.QuestCompletion(cur, ctx)
+		model.progress = p and { done = p.done, total = p.total, fraction = p.fraction } or nil
+	else
+		model.progress = { done = doneSteps, total = totalSteps, fraction = totalSteps > 0 and (doneSteps / totalSteps) or 0 }
+	end
 	-- where the route leaves your level (an estimate from the quests' XP; unknown XP is said so)
-	if QL.QuestsForecast and QL.GainText and #ids > 0 then
+	if not idle and QL.QuestsForecast and QL.GainText and #ids > 0 then
 		local f = QL.QuestsForecast(ids, ctx)
 		if f and f.gain and f.xp > 0 then
 			model.pace = QL.GainText(f.gain) .. (f.unknown > 0 and " +?" or "")
 		end
 	end
-	-- Work of your other logged quests close to where you stand: do it while you are here, so the walk
-	-- is not made twice (the hand-in can wait). Straight-line yards from you, on this map only.
+	-- Close by: work of your other logged quests within reach of where you stand, then quests you can
+	-- take here: do it while you are here, so the walk is not made twice (the hand-in can wait).
+	-- Straight-line yards from you, on this map only.
 	model.nearby = {}
 	local inStop = {}
-	for _, s in ipairs(model.stop.steps) do inStop[s.id] = true end
+	for _, s in ipairs(model.stop and model.stop.steps or {}) do inStop[s.id] = true end
 	for id in pairs(ctx.log or {}) do
 		if not inStop[id] and not (ctx.complete and ctx.complete[id]) and QL.QuestStage(id, ctx) == "objective" then
 			local t = QL.QuestTarget and QL.QuestTarget(id, ctx)
@@ -183,6 +235,12 @@ function QL.StepModel(ctx)
 		return a.id < b.id
 	end)
 	while #model.nearby > NEARBY_MAX do model.nearby[#model.nearby] = nil end
+	for _, a in ipairs(QL.StepsAvailableNearby(ctx)) do
+		if #model.nearby >= NEARBY_MAX + 1 then break end
+		if not inStop[a.id] then
+			model.nearby[#model.nearby + 1] = { id = a.id, dist = a.dist, text = QL.QuestTitle(a.id), level = a.level, pickup = true }
+		end
+	end
 	-- the arrow was turned elsewhere by hand: the route waits, and the window says how to go back
 	model.off = QL.RouteOff and QL.RouteOff() == true or false
 	return model
@@ -197,7 +255,7 @@ local W = 340 -- the width at build; the window follows curW() on every draw
 local frame, viewIndex, lastModel
 
 function QL.StepsActive()
-	return QL.DB().newUI == true and QL.RouteActive and QL.RouteActive() == true
+	return QL.DB().newUI == true
 end
 
 -- anchored at the top left: a wider window grows to the right, a longer one downward
@@ -305,6 +363,8 @@ local function build()
 	frame.zone:SetJustifyH("LEFT")
 	frame.lines, frame.thens, frame.todos, frame.nears = {}, {}, {}, {}
 	-- off the route (the arrow was turned elsewhere by hand): one click goes back
+	-- with no route: the way to start one
+	frame.start = toolButton(frame, L("Start a guide"), 130, function() if QL.OpenPlan then QL.OpenPlan() end end, L("Open My adventure to plan a guide and start it"))
 	frame.back = toolButton(frame, L("Back to route"), 120, function() if QL.ResumeRoute then QL.ResumeRoute() end; QL.RefreshSteps() end, L("The route waits: the arrow goes to its next stop again"))
 	frame.nearHead = textRow(frame, 10, C.accent, true)
 	frame.thenHead = textRow(frame, 10, C.dim, true)
@@ -438,7 +498,7 @@ local function showBody(shown)
 		frame[key]:SetShown(shown)
 	end
 	if not shown then
-		frame.back:Hide(); frame.nearHead:Hide()
+		frame.back:Hide(); frame.start:Hide(); frame.nearHead:Hide()
 		frame.thenHead:Hide(); frame.expand:Hide(); frame.todoHead:Hide(); frame.pace:Hide()
 		hidePool(frame.lines, 1); hidePool(frame.thens, 1); hidePool(frame.todos, 1); hidePool(frame.nears, 1)
 	end
@@ -480,13 +540,19 @@ function QL.RefreshSteps()
 	if minimized then
 		-- only the header and how far the route is
 		local y = navY - 4
-		frame.bar:ClearAllPoints()
-		frame.bar:SetPoint("TOPLEFT", 14, y)
-		frame.bar:SetPoint("TOPRIGHT", -56, y)
-		frame.bar:SetValue(model.progress.fraction)
-		frame.percent:ClearAllPoints()
-		frame.percent:SetPoint("TOPRIGHT", -14, y + 4)
-		frame.percent:SetText(("%d%%"):format(math.floor(model.progress.fraction * 100)))
+		frame.bar:SetShown(model.progress ~= nil)
+		frame.percent:SetShown(model.progress ~= nil)
+		if model.progress then
+			frame.bar:ClearAllPoints()
+			frame.bar:SetPoint("TOPLEFT", 14, y)
+			frame.bar:SetPoint("TOPRIGHT", -56, y)
+			frame.bar:SetValue(model.progress.fraction)
+			frame.percent:ClearAllPoints()
+			frame.percent:SetPoint("TOPRIGHT", -14, y + 4)
+			frame.percent:SetText(("%d%%"):format(math.floor(model.progress.fraction * 100)))
+		else
+			y = y + 12
+		end
 		frame:SetHeight(-y + 16)
 		frame:Show()
 		return
@@ -497,7 +563,12 @@ function QL.RefreshSteps()
 	frame.counter:SetActive(shownIndex == model.current)
 	frame.prev:SetEnabled(shownIndex > 1)
 	frame.next:SetEnabled(shownIndex < model.total)
-	frame.map:SetEnabled(stop.point ~= nil)
+	frame.map:SetEnabled(stop ~= nil and stop.point ~= nil)
+	-- no route: no stops to browse and nothing to skip; the way to start a guide stands there instead
+	for _, key in ipairs({ "prev", "counter", "next", "skip" }) do frame[key]:SetShown(not model.idle) end
+	frame.start:ClearAllPoints()
+	frame.start:SetPoint("TOPLEFT", 12, navY)
+	frame.start:SetShown(model.idle == true)
 
 	local y = navY - 22 - 14
 	-- off the route: the way back, first thing under the header
@@ -510,16 +581,16 @@ function QL.RefreshSteps()
 	-- the person and zone of the stop, each in full
 	frame.person:ClearAllPoints()
 	frame.person:SetPoint("TOPLEFT", 14, y)
-	frame.person:SetText(stop.person or QL.QuestTitle(stop.steps[1].id))
+	frame.person:SetText(stop and (stop.person or QL.QuestTitle(stop.steps[1].id)) or L("No quest is open right now"))
 	y = y - (fit(frame.person, ROW_W, 18) + 4)
 	frame.zone:ClearAllPoints()
 	frame.zone:SetPoint("TOPLEFT", 14, y)
-	frame.zone:SetText(stop.zone or L("place not known"))
-	frame.zone:SetTextColor(unpack(stop.zone and C.muted or C.dim))
+	frame.zone:SetText(stop and (stop.zone or L("place not known")) or L("Take a quest, or start a guide from My adventure."))
+	frame.zone:SetTextColor(unpack((stop and stop.zone) and C.muted or C.dim))
 	y = y - (fit(frame.zone, ROW_W, 14) + 10)
 	-- what to do there, each with its tick, and under an objective step its work with the counters
 	local n = 0
-	for _, s in ipairs(stop.steps) do
+	for _, s in ipairs(stop and stop.steps or {}) do
 		n = n + 1
 		local c = s.done and T.STATUS.done or C.text
 		-- the headline already names this quest and its work is listed: no "Do: <same name>" line
@@ -547,7 +618,8 @@ function QL.RefreshSteps()
 			near = near + 1
 			local row = linePool(frame.nears, near, 12, C.text)
 			local label = (item.level and ("[" .. item.level .. "] ") or "") .. item.text .. "  ·  " .. QL.FormatDistance(item.dist)
-			y = putRow(row, y, label, C.text, 1, "ring", C.accent, item.id)
+			if item.pickup then label = L("Pick up") .. ": " .. label end
+			y = putRow(row, y, label, C.text, 1, item.pickup and "mark_excl" or "ring", item.pickup and T.STATUS.ready or C.accent, item.id)
 			local id = item.id
 			row.action = function() if QL.SetArrowTarget then QL.SetArrowTarget(id) end; QL.RefreshSteps() end
 		end
@@ -604,14 +676,18 @@ function QL.RefreshSteps()
 	frame.pace:SetText(model.pace or "")
 	frame.pace:SetShown(model.pace ~= nil)
 	if model.pace then y = y - (fit(frame.pace, ROW_W, 14) + 6) end
-	frame.bar:ClearAllPoints()
-	frame.bar:SetPoint("TOPLEFT", 14, y - 4)
-	frame.bar:SetPoint("TOPRIGHT", -56, y - 4)
-	frame.bar:SetValue(model.progress.fraction)
-	frame.percent:ClearAllPoints()
-	frame.percent:SetPoint("TOPRIGHT", -14, y)
-	frame.percent:SetText(("%d%%"):format(math.floor(model.progress.fraction * 100)))
-	y = y - 22
+	frame.bar:SetShown(model.progress ~= nil)
+	frame.percent:SetShown(model.progress ~= nil)
+	if model.progress then
+		frame.bar:ClearAllPoints()
+		frame.bar:SetPoint("TOPLEFT", 14, y - 4)
+		frame.bar:SetPoint("TOPRIGHT", -56, y - 4)
+		frame.bar:SetValue(model.progress.fraction)
+		frame.percent:ClearAllPoints()
+		frame.percent:SetPoint("TOPRIGHT", -14, y)
+		frame.percent:SetText(("%d%%"):format(math.floor(model.progress.fraction * 100)))
+		y = y - 22
+	end
 	frame:SetHeight(-y + 8)
 	frame:Show()
 end
@@ -668,13 +744,9 @@ end
 QL.On("STATE_CHANGED", onChange)
 QL.On("ROUTE_CHANGED", onChange)
 QL.On("ARROW_CHANGED", function() if QL.RefreshSteps then QL.RefreshSteps() end end)
-QL.On("SETTING_CHANGED", function(key, value)
+QL.On("SETTING_CHANGED", function(key)
 	if key ~= "newUI" then return end
 	onChange()
-	-- said at once, or switching it on with no route running looks like nothing happened
-	if value == true and not (QL.RouteActive and QL.RouteActive()) then
-		QL.Print(L("New interface on. The steps window shows while a guide runs: start one with Start guide on My adventure."), "info")
-	end
 end)
 
 -- /ql steps: why the window is or is not there

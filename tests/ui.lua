@@ -5647,6 +5647,9 @@ end)()
 	QL.DB().stepsWidth = nil
 	QL.StopRoute()
 	QL.RefreshSteps()
-	Check(not w:IsShown(), "the route ends: the window goes")
+	Check(w:IsShown(), "no route: the new interface keeps its window (the idle one)")
+	Check(not w.skip:IsShown() and w.start:IsShown(), "idle: no Skip, a way to start a guide instead")
 	QL.DB().newUI = false
+	QL.RefreshSteps()
+	Check(not w:IsShown(), "the setting off: the window goes")
 end)()
