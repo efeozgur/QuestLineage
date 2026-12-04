@@ -274,7 +274,7 @@ function QL.RenderQuestsPage()
 	page.search:SetPlaceholder(L("Search quests..."))
 	page.search.hint:SetShown((page.search:GetText() or "") == "")
 	for _, b in ipairs(page.tabs) do
-		b:SetLabel(L(TAB_LABEL[b.tab]) .. "  " .. data.counts[b.tab])
+		b:SetLabel(L(TAB_LABEL[b.tab]) .. "  " .. (data.counts[b.tab] or 0))
 		b:SetActive(not data.searching and b.tab == tab)
 	end
 	page.sortLabel:SetText(L("Sort:"))
