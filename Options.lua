@@ -20,6 +20,8 @@ local _, QL = ...
 local function L(s) return QL.L(s) end
 
 local NAV_W, CONTENT_W = 176, 670 -- CONTENT_W follows the window's width (resizeContent)
+local modern = false -- the new interface (setting newUI, read when the window is built): rounded cards, switches on the right
+local function Btn(parent, w, h) return (modern and QL.Theme.ModernButton or QL.Theme.Button)(parent, w, h) end
 local SLIDER_W = 320
 local MEDIA = "Interface/AddOns/QuestLineage/Media/"
 
@@ -577,6 +579,14 @@ local function endCard(y)
 	if not card then return end
 	local T, C = QL.Theme, QL.Theme.C
 	local bottom = y + 2
+	if card.rounded then
+		-- the new look: a rounded card (a frame under the page's own parts); its bottom follows the flow
+		local f, page = card.frame, root
+		f:SetPoint("BOTTOMRIGHT", page, "TOPRIGHT", -8, bottom)
+		track(bottom, function(ny) f:SetPoint("BOTTOMRIGHT", page, "TOPRIGHT", -8, ny) end)
+		card = nil
+		return
+	end
 	local bg, page = card.bg, root
 	bg:SetPoint("BOTTOMRIGHT", page, "TOPRIGHT", -8, bottom)
 	track(bottom, function(ny) bg:SetPoint("BOTTOMRIGHT", page, "TOPRIGHT", -8, ny) end)
@@ -593,6 +603,20 @@ local function groupHeading(y, english)
 	local T, C = QL.Theme, QL.Theme.C
 	endCard(y)
 	local top = y - 6
+	if modern then
+		-- a rounded card behind the group: a frame one level under the page, so the page's texts stay over it
+		local f = CreateFrame("Frame", nil, root)
+		f:SetFrameLevel(math.max(0, (root:GetFrameLevel() or 1) - 1))
+		f.face = T.RoundCard(f, C.card, C.line, 12)
+		place(f, 8, top)
+		card = { rounded = true, frame = f }
+		y = y - 18
+		buildingGroup = english
+		local fs = text(y, english, 13, C.text, 22, true)
+		fs:SetPoint("RIGHT", root, "LEFT", 420, 0)
+		if entryOf[fs] then entryOf[fs].kind = "group" end
+		return y - 28
+	end
 	card = { bg = root:CreateTexture(nil, "BACKGROUND"), edges = {} }
 	card.bg:SetTexture(T.WHITE)
 	card.bg:SetVertexColor(QL.Theme.Wash(0.03))
@@ -701,7 +725,8 @@ local function paintCheck(c)
 		local t = on and a or { QL.Theme.Wash(0.16) }
 		for _, tex in ipairs(c.track) do tex:SetVertexColor(t[1], t[2], t[3], (t[4] or 1) * alpha) end
 		c.knob:ClearAllPoints()
-		c.knob:SetPoint("LEFT", c, "LEFT", on and 17 or 3, 0)
+		if modern then c.knob:SetPoint("RIGHT", c, "RIGHT", on and -9 or -31, 0)
+		else c.knob:SetPoint("LEFT", c, "LEFT", on and 17 or 3, 0) end
 		local k = on and 1 or 0.72
 		c.knob:SetVertexColor(k, k, k, alpha)
 	end
@@ -741,18 +766,26 @@ local function check(name, x, y, onClick, kind)
 		capL:SetTexture(MEDIA .. "disc")
 		capR:SetTexture(MEDIA .. "disc")
 		mid:SetTexture(T.WHITE)
-		capL:SetSize(16, 16); capR:SetSize(16, 16); mid:SetSize(14, 16)
-		capL:SetPoint("LEFT", 0, 0)
-		capR:SetPoint("LEFT", 16, 0)
-		mid:SetPoint("LEFT", 8, 0)
+		if modern then
+			-- the new look: a pill switch at the row's right end, the label on the left
+			capL:SetSize(22, 22); capR:SetSize(22, 22); mid:SetSize(22, 22)
+			capR:SetPoint("RIGHT", c, "RIGHT", -6, 0)
+			capL:SetPoint("RIGHT", c, "RIGHT", -28, 0)
+			mid:SetPoint("RIGHT", c, "RIGHT", -17, 0)
+		else
+			capL:SetSize(16, 16); capR:SetSize(16, 16); mid:SetSize(14, 16)
+			capL:SetPoint("LEFT", 0, 0)
+			capR:SetPoint("LEFT", 16, 0)
+			mid:SetPoint("LEFT", 8, 0)
+		end
 		c.track = { capL, capR, mid }
 		c.knob = c:CreateTexture(nil, "OVERLAY")
 		c.knob:SetTexture(MEDIA .. "disc")
-		c.knob:SetSize(12, 12)
-		c.Text = T.Text(c, 12, C.text)
-		c.Text:SetPoint("LEFT", 42, 0)
+		c.knob:SetSize(modern and 16 or 12, modern and 16 or 12)
+		c.Text = T.Text(c, modern and 13 or 12, C.text)
+		c.Text:SetPoint("LEFT", modern and 2 or 42, 0)
 	end
-	c.Text:SetPoint("RIGHT", c, "RIGHT", -4, 0)
+	c.Text:SetPoint("RIGHT", c, "RIGHT", (modern and kind ~= "radio") and -64 or -4, 0)
 	local setChecked, setEnabled = c.SetChecked, c.SetEnabled
 	c.SetChecked = function(self, v) setChecked(self, v); paintCheck(self) end
 	c.SetEnabled = function(self, v)
@@ -1183,13 +1216,14 @@ local function buildRows(pageId, y)
 	end
 	local order = {}
 	for _, g in ipairs(groups) do for _, i in ipairs(byGroup[g]) do order[#order + 1] = i end end
-	local group
+	local group, prevToggle
 	for _, i in ipairs(order) do
 		local row = ROWS[i]
 		do
 			if row.group ~= group then
 				if group then y = y - 8 end
 				group = row.group
+				prevToggle = nil
 				y = groupHeading(y, group)
 			end
 			local x = (row.parent or row.parentOff) and 40 or 16
@@ -1229,6 +1263,16 @@ local function buildRows(pageId, y)
 				if entryOf[s.note] then entryOf[s.note].owner = owner end
 				y = y - 84
 			else
+			-- the new look: a hairline between the rows of a group
+			if modern and not row.build and prevToggle and prevToggle.group == row.group then
+				local sep = root:CreateTexture(nil, "BORDER")
+				sep:SetTexture(QL.Theme.WHITE)
+				sep:SetHeight(1)
+				place(sep, 24, y + 6)
+				sep:SetPoint("RIGHT", root, "RIGHT", -24, 0)
+				QL.Theme.Color(sep, QL.Theme.C.line)
+			end
+			prevToggle = { group = row.group }
 			local c = check("QuestLineageOption" .. i, x, y, function(self)
 				if row.lang then
 					QL.Set("lang", self:GetChecked() and "tr" or "en")
@@ -1237,14 +1281,14 @@ local function buildRows(pageId, y)
 				end
 				refresh()
 			end)
-			c.note = text(y - 24, row.note, 11, QL.Theme.C.muted, x + 42)
+			c.note = text(y - 24, row.note, 11, QL.Theme.C.muted, x + (modern and 2 or 42))
 			-- a setting that depends on another: a thin line on its left, from its switch to its note
 			if row.parent or row.parentOff then
 				local guide = root:CreateTexture(nil, "BORDER")
 				guide:SetTexture(QL.Theme.WHITE)
 				guide:SetWidth(2)
 				guide:SetPoint("TOPLEFT", c, "TOPLEFT", -12, -2)
-				guide:SetPoint("BOTTOMLEFT", c.note, "BOTTOMLEFT", -54, 0)
+				guide:SetPoint("BOTTOMLEFT", c.note, "BOTTOMLEFT", modern and -14 or -54, 0)
 				QL.Theme.Color(guide, QL.Theme.C.lineSoft)
 			end
 			checks[i] = c
@@ -1328,7 +1372,7 @@ local function buildArrowPage(y)
 	y = groupHeading(y - 4, "Position")
 	text(y, "Puts the arrow and the \"Where?\" bar back at the top of the screen.", 11, QL.Theme.C.muted, 20)
 	y = y - 24
-	local r = QL.Theme.Button(root, 170, 26)
+	local r = Btn(root, 170, 26)
 	place(r, 20, y)
 	r:SetScript("OnClick", function()
 		if QL.ResetArrowPosition then QL.ResetArrowPosition() end
@@ -1489,7 +1533,7 @@ local function buildThemePreview(y)
 	bar:SetPoint("BOTTOMLEFT", 14, 12)
 	bar:SetPoint("BOTTOMRIGHT", box, "BOTTOMRIGHT", -124, 12)
 	bar:SetValue(0.66)
-	local b = T.Button(box, 96, 24)
+	local b = Btn(box, 96, 24)
 	b:SetPoint("BOTTOMRIGHT", -12, 8)
 	b:SetActive(true)
 	themeUI.preview, themeUI.previewButton = box, b
@@ -1502,7 +1546,7 @@ local function buildDungeonExtras(y)
 	y = groupHeading(y - 4, "The dungeon map")
 	dungeonUI.note = text(y, "To find your place, QuestLineage has the game track a few flight masters for a moment and works it out from their distances; your tracked quest or pin comes back right after. Draw your routes on the Dungeons tab's map.", 11, C.muted, 20)
 	y = y - 42
-	local b = T.Button(root, 190, 26)
+	local b = Btn(root, 190, 26)
 	place(b, 20, y)
 	b:SetActive(true)
 	b:SetScript("OnClick", function()
@@ -1519,12 +1563,12 @@ local function buildGearExtras(y)
 	y = groupHeading(y - 4, "Windows")
 	gearUI.note = text(y, "The gear window lists every slot, the quest rewards and the last auction scan (also /ql gear). The \"For you\" panel can be dragged; this puts it back beside the auction house.", 11, QL.Theme.C.muted, 20)
 	y = y - 40
-	local open = QL.Theme.Button(root, 170, 26)
+	local open = Btn(root, 170, 26)
 	place(open, 20, y)
 	open:SetScript("OnClick", function()
 		if QL.ShowGearWindow then QL.ShowGearWindow() end
 	end)
-	local reset = QL.Theme.Button(root, 210, 26)
+	local reset = Btn(root, 210, 26)
 	reset:SetPoint("LEFT", open, "RIGHT", 10, 0)
 	reset:SetScript("OnClick", function()
 		QL.DB().ahPanelPoint = nil
@@ -1607,7 +1651,7 @@ local function buildBarExtras(y)
 	y = groupHeading(y - 4, "Position")
 	text(y, "Puts the bar back at the top of the screen.", 11, T.C.muted, 20)
 	y = y - 24
-	local r = T.Button(root, 170, 26)
+	local r = Btn(root, 170, 26)
 	place(r, 20, y)
 	r:SetScript("OnClick", function() if QL.ResetQuickBarPosition then QL.ResetQuickBarPosition() end end)
 	barUI.reset = r
@@ -1751,14 +1795,21 @@ local PAGE_ICONS = {
 local function navButton(i, def, y)
 	local T, C = QL.Theme, QL.Theme.C
 	local b = CreateFrame("Button", "QuestLineageOptionsPage" .. i, panel)
-	b:SetSize(NAV_W - 16, 26)
+	b:SetSize(NAV_W - 16, modern and 28 or 26)
 	b:SetPoint("TOPLEFT", 8, y)
-	b.bg = T.Fill(b, { 0, 0, 0, 0 })
+	if modern then
+		-- a rounded highlight: b.bg answers T.Color like the flat ground does
+		local card = T.RoundCard(b, { 0, 0, 0, 0 }, { 0, 0, 0, 0 }, 8)
+		b.bg = { SetVertexColor = function(_, r, g, bl, a) card:SetFill({ r, g, bl, a or 1 }) end }
+	else
+		b.bg = T.Fill(b, { 0, 0, 0, 0 })
+	end
 	b.bar = b:CreateTexture(nil, "OVERLAY")
 	b.bar:SetTexture(T.WHITE)
 	b.bar:SetPoint("TOPLEFT"); b.bar:SetPoint("BOTTOMLEFT")
 	b.bar:SetWidth(3)
 	T.Gradient(b.bar, "VERTICAL", C.accent2, C.accent)
+	if modern then b.bar:SetWidth(1); b.bar:SetAlpha(0) end
 	b.icon = b:CreateTexture(nil, "ARTWORK")
 	b.icon:SetTexture("Interface\\AddOns\\QuestLineage\\Media\\" .. (PAGE_ICONS[def.id] or "svc_general"))
 	b.icon:SetSize(16, 16)
@@ -1828,15 +1879,21 @@ local function buildWindow()
 			self:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
 		end
 	end)
-	T.Fill(win, C.bg)
-	T.Border(win, C.line)
-	if T.Glow then T.Glow(win, C.accent) end
+	if modern then
+		-- the new look: a rounded window, no frame lines and no glow
+		win.face = T.RoundCard(win, C.bg, C.line, 14)
+	else
+		T.Fill(win, C.bg)
+		T.Border(win, C.line)
+		if T.Glow then T.Glow(win, C.accent) end
+	end
 	local stripe = win:CreateTexture(nil, "OVERLAY")
 	stripe:SetTexture(T.WHITE)
 	stripe:SetPoint("TOPLEFT", 1, -1); stripe:SetPoint("TOPRIGHT", -1, -1)
 	stripe:SetHeight(3)
 	T.Gradient(stripe, "HORIZONTAL", C.accent, C.accent2)
 	win.stripe = stripe
+	if modern then stripe:Hide() end
 	-- sized from the corner (optionsSize); the pages follow
 	if win.SetResizable then win:SetResizable(true) end
 	local sw = UIParent and UIParent.GetWidth and UIParent:GetWidth() or 1600
@@ -2084,8 +2141,8 @@ buildSearch = function(nav, scroll)
 	highlight:Hide()
 	panel.highlight = highlight
 	-- the box
-	local box = T.Input(nav, NAV_W - 20, 26)
-	box:SetPoint("TOPLEFT", 10, -62)
+	local box = T.Input(nav, modern and (NAV_W - 32) or (NAV_W - 20), modern and 30 or 26)
+	box:SetPoint("TOPLEFT", modern and 16 or 10, modern and -60 or -62)
 	if box.SetMaxLetters then box:SetMaxLetters(40) end
 	box:SetScript("OnTextChanged", function(self)
 		local t = self:GetText() or ""
@@ -2107,6 +2164,13 @@ end
 
 local function build()
 	local T, C = QL.Theme, QL.Theme.C
+	modern = QL.DB().newUI == true
+	if modern then
+		NAV_W = 230
+		WIN_W = NAV_W + CONTENT_W + 34
+		WIN_H = 700
+		MIN_H = 700
+	end
 	buildWindow()
 	panel = CreateFrame("Frame", "QuestLineageOptionsPanel", win)
 	panel.name = "QuestLineage"
@@ -2126,8 +2190,18 @@ local function build()
 	local nav = CreateFrame("Frame", nil, panel)
 	nav:SetPoint("TOPLEFT"); nav:SetPoint("BOTTOMLEFT")
 	nav:SetWidth(NAV_W)
-	T.Fill(nav, C.sidebar)
-	T.Line(nav, C.line, "RIGHT")
+	if modern then
+		-- a rounded column; a square strip on its right edge so only the window's corners are round
+		nav.face = T.RoundCard(nav, C.sidebar, C.sidebar, 14)
+		local strip = nav:CreateTexture(nil, "BACKGROUND", nil, 2)
+		strip:SetTexture(T.WHITE)
+		strip:SetPoint("TOPRIGHT"); strip:SetPoint("BOTTOMRIGHT"); strip:SetWidth(20)
+		T.Color(strip, C.sidebar)
+		T.Line(nav, C.line, "RIGHT")
+	else
+		T.Fill(nav, C.sidebar)
+		T.Line(nav, C.line, "RIGHT")
+	end
 	local logo = nav:CreateTexture(nil, "ARTWORK")
 	logo:SetTexture("Interface\\AddOns\\QuestLineage\\Media\\icon")
 	logo:SetSize(26, 26)
@@ -2138,7 +2212,7 @@ local function build()
 	panel.version:SetPoint("TOPLEFT", panel.title, "BOTTOMLEFT", 0, -2)
 	-- the menu: section headings, a button per page under them
 	panel.sectionHeads = {}
-	local ny = -98
+	local ny = modern and -108 or -98
 	for i, def in ipairs(PAGES) do
 		if def.section then
 			if i > 1 then ny = ny - 6 end
@@ -2151,7 +2225,7 @@ local function build()
 		-- "NEW" on pages with new settings (WhatsNew.lua)
 		local spot = def.id == "dungeons" and "optionsDungeons" or def.id == "gear" and "optionsGear" or def.id == "route" and "optionsQuestie" or def.id == "appearance" and "optionsAppearance" or nil
 		if spot and nb and QL.NewDot then QL.NewDot(nb, spot, nb, "RIGHT", -12, 0) end
-		ny = ny - 28
+		ny = ny - (modern and 30 or 28)
 	end
 	if QL.Brand then
 		panel.brand = QL.Brand.Badge(nav)
@@ -2171,9 +2245,14 @@ local function build()
 		root = page
 		buildingPage, buildingGroup = def.id, nil
 		page.id = def.id
-		text(-14, def.title, 17, C.text, 16, true)
-		text(-38, def.hint, 11, C.muted, 16)
-		local y = -62
+		if modern then
+			text(-14, def.title, 24, C.text, 16, true)
+			text(-50, def.hint, 12, C.muted, 16)
+		else
+			text(-14, def.title, 17, C.text, 16, true)
+			text(-38, def.hint, 11, C.muted, 16)
+		end
+		local y = modern and -82 or -62
 		if def.info then
 			text(y, def.info, 11, C.dim, 16)
 			y = y - 22
@@ -2193,7 +2272,7 @@ local function build()
 			if def.id == "dungeons" then y = buildDungeonExtras(y) end
 			if def.id == "general" then
 				-- What's new (WhatsNew.lua): under its own group's switch, the last group of the rows
-				local nb = QL.Theme.Button(root, 170, 26)
+				local nb = Btn(root, 170, 26)
 				place(nb, 20, y - 4)
 				nb:SetActive(true)
 				nb:SetScript("OnClick", function()
@@ -2208,7 +2287,7 @@ local function build()
 				y = groupHeading(y - 4, "Tour")
 				tourUI.note = text(y, "A short walk through QuestLineage: a few choices, then every window explained beside it.", 11, QL.Theme.C.muted, 20)
 				y = y - 36
-				local tb = QL.Theme.Button(root, 170, 26)
+				local tb = Btn(root, 170, 26)
 				place(tb, 20, y)
 				tb:SetActive(true)
 				tb:SetScript("OnClick", function()
@@ -2285,6 +2364,14 @@ function QL.OpenOptions(pageId, toggle)
 end
 
 function QL.ToggleOptions() QL.OpenOptions(nil, true) end
+
+-- test hook: the window built again (a changed newUI setting needs it; the real client does it on /reload)
+function QL.TestRebuildOptions()
+	pages, navButtons, checks, texts, searchIndex, entryOf, flows = {}, {}, {}, {}, {}, {}, {}
+	panel, win = nil, nil
+	build()
+	return win
+end
 
 QL.Event("PLAYER_LOGIN", function()
 	local ok, err = pcall(build)

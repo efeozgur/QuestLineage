@@ -5735,6 +5735,31 @@ end)()
 		QL.DB().zonesArea = 5
 		QL.ShowPage("zones")
 		Eq(QL.DB().page, "zones", "one region's page stays")
+		-- the settings window in the new look: rounded window, pill switches on the right, 14 pages, search
+		do
+			local ow = QL.TestRebuildOptions()
+			Check(ow and ow.face, "the settings window has the rounded face in the new interface")
+			for i = 1, 14 do Check(_G["QuestLineageOptionsPage" .. i], "menu page " .. i) end
+			Check(_G.QuestLineageOption2 and _G.QuestLineageOption2.knob and _G.QuestLineageOption2.track, "a switch with its track and knob")
+			QL.OpenOptions("general")
+			for i = 1, 14 do
+				local b = _G["QuestLineageOptionsPage" .. i]
+				b.scripts.OnClick(b)
+			end
+			QL.OpenOptions("appearance")
+			_G.QuestLineageOptionsSearch:SetText("arrow")
+			_G.QuestLineageOptionsSearch.scripts.OnTextChanged(_G.QuestLineageOptionsSearch)
+			_G.QuestLineageOptionsSearch:SetText("")
+			_G.QuestLineageOptionsSearch.scripts.OnTextChanged(_G.QuestLineageOptionsSearch)
+			local sw = _G.QuestLineageOption2
+			sw:SetChecked(true)
+			sw.scripts.OnClick(sw)
+			-- back to the classic window for the tests that follow
+			QL.DB().newUI = false
+			QL.TestRebuildOptions()
+			QL.DB().newUI = true
+			if QL.settingsWindow and QL.settingsWindow.Hide then QL.settingsWindow:Hide() end
+		end
 		-- search: the box, the tabs, the results; the creatures' and items' places open over the page
 		QL.ShowPage("search")
 		local sv = w.searchView
