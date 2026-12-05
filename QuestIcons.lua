@@ -408,7 +408,6 @@ local function hideWorld(from)
 	world.shown = (from or 1) - 1
 	QL.questIconsShown = world.shown
 	-- the key's tab goes with the last icon
-	if world.shown == 0 and QL.RefreshWorldMapLegend then pcall(QL.RefreshWorldMapLegend) end
 end
 
 -- Grouping (shared by both maps): what falls in one screen cell shares one icon at the middle of its
@@ -481,7 +480,6 @@ local function placeWorld()
 	QL.questIconsShown = n
 	-- the key (ZoneMap.lua) counts from these
 	world.counts = nil
-	if QL.RefreshWorldMapLegend then pcall(QL.RefreshWorldMapLegend) end
 end
 
 function QL.RefreshQuestIcons()

@@ -33,10 +33,6 @@ local frame, target, questId
 local hopTarget -- the travel step the arrow leads to (Travel.lua), kept so its projection is cached
 local routeSpotTarget -- the route planner's chosen spot, cached for coordinate projection
 local HOP_AT = 25
-local hopSpot -- where the arrow leads now on the way (a travel step's place), nil otherwise
-
--- The place the arrow leads to on the way (flight master, dock, tram), for detours drawn to it.
-function QL.ArrowHop() return hopSpot end
 local elapsedSince = 0
 
 local function L(s) return QL.L(s) end
@@ -659,7 +655,6 @@ function QL.UpdateArrow()
 	-- getting there (Travel.lua): the quest is in another zone or on another continent and a
 	-- flight, a boat, a zeppelin or the hearthstone is quicker; the arrow leads to that step first
 	local hopped, hopText = false, nil
-	hopSpot = nil
 	if QL.TripNext and questId and not target.corpse then
 		local selectedSpot = ri and ri.next == questId and ri.spots and ri.spots[1]
 		local ok, hop = pcall(QL.TripNext, questId, selectedSpot)
@@ -679,11 +674,9 @@ function QL.UpdateArrow()
 				paint(A[1], A[2], A[3], 0.9)
 				frame.glow:SetAlpha(0)
 				setDistance(hop.text)
-				-- there: a detour drawn to this place has done its job
-				if QL.DetourClear and hl.point then pcall(QL.DetourClear, hl.point) end
 				return
 			end
-			if hl and not hl.otherMap then loc, hopped, hopText, hopSpot = hl, true, hop.text, hl.point end
+			if hl and not hl.otherMap then loc, hopped, hopText = hl, true, hop.text end
 		end
 	end
 	if not loc then
@@ -705,17 +698,8 @@ function QL.UpdateArrow()
 	local C = QL.Theme.HUD
 	-- Keep the distance to the destination even when steering through road or detour points.
 	local destinationDistance = loc.dist
-	-- a detour drawn on the map (Paths.lua): the arrow leads through its points before the target
-	-- (on the way to a travel step, the detour drawn to that step's place)
-	local via, manualDetour = hopped, false
-	if QL.DetourNext then
-		local ok, vl, vi, vn = pcall(QL.DetourNext, loc)
-		if ok and vl then
-			via, manualDetour, loc = true, true, vl
-			frame.label:SetText(L("Detour %d/%d"):format(vi, vn) .. "  ·  " .. (hopText or target.label or ""))
-		end
-	end
-	-- A manually drawn detour takes precedence; otherwise follow the line the maps draw (QL.RouteLegNext:
+	local via = hopped
+	-- Follow the line the maps draw (QL.RouteLegNext:
 	-- the walking path or the roads, a point ~25 yd ahead), so the arrow and the line tell one way; the
 	-- road graph alone where no leg goes to this point.
 	local legHandled = false
@@ -728,7 +712,7 @@ function QL.UpdateArrow()
 			frame.label:SetText(L("Follow the path") .. "  ·  " .. (target.label or ""))
 		end
 	end
-	if not legHandled and not manualDetour and not target.corpse and QL.RouteLegNext and loc.point then
+	if not legHandled and not target.corpse and QL.RouteLegNext and loc.point then
 		local ok, handled, legLoc, source = pcall(QL.RouteLegNext, loc.point)
 		if ok and handled then
 			legHandled = true
@@ -739,7 +723,7 @@ function QL.UpdateArrow()
 			end
 		end
 	end
-	if not legHandled and not manualDetour and questId and not target.corpse and QL.RoadNext and loc.point then
+	if not legHandled and questId and not target.corpse and QL.RoadNext and loc.point then
 		local ok, roadLoc, roadIndex, roadCount = pcall(QL.RoadNext, loc.point)
 		if ok and roadLoc and not roadLoc.otherMap then
 			loc, via = roadLoc, true
@@ -751,8 +735,6 @@ function QL.UpdateArrow()
 		local fresh = mode ~= "arrived"
 		if fresh then
 			arrivedAt = GetTime and GetTime() or 0
-			-- arrived: the detour drawn to this spot has done its job, whatever is left of it
-			if QL.DetourClear and loc.point then pcall(QL.DetourClear, loc.point) end
 		end
 		mode, nearness = "arrived", 1
 		setRotation(0)

@@ -18,41 +18,32 @@ local L = QL.L
 local MEDIA = "Interface\\AddOns\\QuestLineage\\Media\\"
 
 QL.WHATS_NEW = {
-	version = "0.3.0",
+	version = "0.3.1",
 	slides = {
-		{ tag = "new", title = "A new look", icon = "nav_home", chips = { "Home", "Plan", "Quests" },
+		{ tag = "new", title = "A setup wizard", icon = "gear", chips = { "Setup", "EN | TR" },
 			points = {
-				"One look everywhere: deep navy, rounded cards, one gold accent, and a rail on the left of the main window.",
-				"Home, Plan, Quests, Chains, Dungeons, Loot and Search each have their own page, with details on the right.",
-				"The settings window, the arrow, the Where? bar and the NPC card share the same look.",
+				"Five short pages: the language, how the way shows on the maps, the route line's look and what stays on your screen.",
+				"Every choice is applied at once; /ql setup opens it again any time.",
 			},
-			try = function() if QL.ToggleWindow then QL.ToggleWindow() end end },
-		{ tag = "new", title = "The steps window", icon = "nav_plan", chips = { "Route", "Walk" },
+			try = function() if QL.ShowSetup then QL.ShowSetup() end end },
+		{ tag = "new", title = "A short tutorial", icon = "nav_home", chips = { "8 steps" },
 			points = {
-				"A route one step at a time: who to see, what to do with ticks, what comes next and the work close by.",
-				"The line on the maps goes only to the next point, along the way you would walk; five new line styles.",
-				"It takes the old quest window's place; tabs beside it open QuestLineage and the settings.",
+				"Eight steps that light the real windows: the minimap button, the main window, Plan, the steps window, the arrow, the quest card, your gear and the settings.",
+				"An EN | TR switch on its card; /ql tour starts it again.",
+			},
+			try = function() if QL.StartTour then QL.StartTour() end end },
+		{ tag = "better", title = "A cleaner world map", icon = "nav_zones", chips = { "Map" },
+			points = {
+				"The \"My route\" panel and the \"Map marks\" key are gone from the world map.",
+				"The route line already follows the way you would walk by itself; the marks explain themselves on hover.",
 			},
 			try = function() if QL.OpenOptions then QL.OpenOptions("route") end end },
-		{ tag = "new", title = "At the NPC", icon = "nav_quests", chips = { "Quest", "Chain" },
-			points = {
-				"The NPC card in the new look, with Quest, Story and Chain tabs: the whole chain in order.",
-				"Every task with its picture, counter, zone and how far it is; a click shows it on the map.",
-				"Nameplate badges with the counter and a thin progress bar.",
-			} },
-		{ tag = "better", title = "Gear that suits your class", icon = "gear", chips = { "Stats", "DPS" },
-			points = {
-				"Upgrades weigh the stats your class needs and a weapon's damage per second (an estimate).",
-				"The gear window opens beside the character window on its Slots tab, and at the auction house with a scan button.",
-			},
-			try = function() if QL.ShowGearWindow then QL.ShowGearWindow() end end },
 	},
 }
 
 -- "NEW" dots on the features themselves (QL.NewDot): a key per spot, shown for this version only
 QL.NEW_SPOTS = {
-	optionsRouteLines = { version = "0.3.0", tip = "Five new route line styles, picked from picture tiles" },
-	optionsGear = { version = "0.3.0", tip = "Gear suggestions weigh your class's stats; the gear window at the auction house" },
+	optionsSetup = { version = "0.3.1", tip = "Run the setup again, or start the tutorial" },
 }
 
 local TAGS = { new = "NEW", better = "BETTER", fix = "FIX" }

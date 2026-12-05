@@ -156,7 +156,7 @@ Settings = { RegisterCanvasLayoutCategory = function() return { GetID = function
 -- Load ------------------------------------------------------------------------------
 QuestLineageDB = nil
 local QL = {}
-for _, file in ipairs({ "Core.lua", "Locale.lua", "Data.lua", "Zone.lua", "State.lua", "Chain.lua", "Details.lua", "Nav.lua", "Theme.lua", "Brand.lua", "Tree.lua", "Inspector.lua", "ZoneMap.lua", "Window.lua", "Adventure.lua", "Home.lua", "Quests.lua", "Region.lua", "Dungeons.lua", "Dungeon.lua", "Chains.lua", "Loot.lua", "Search.lua", "Spots.lua", "Arrow.lua", "Route.lua", "Plan.lua", "RouteGeom.lua", "WalkPath.lua", "MapRoute.lua", "Services.lua", "Travel.lua", "FlightTimer.lua", "FlightCard.lua", "QuickBar.lua", "Toast.lua", "Current.lua", "Steps.lua", "ZoneProgress.lua", "TurnIns.lua", "Spells.lua", "QuestActions.lua", "Plates.lua", "QuestAreas.lua", "Corpse.lua", "QuestIcons.lua", "Paths.lua", "Waypoint.lua", "FDRDungeons.lua", "FDRFloors.lua", "FDREncounters.lua", "FDRTaxiNodes.lua", "DungeonLocator.lua", "DungeonMap.lua", "DungeonRoute.lua", "Nearby.lua", "MyQuests.lua", "Trainer.lua", "Gather.lua", "Gear.lua", "Auction.lua", "QuestCard.lua", "MinimapButton.lua", "Hooks.lua", "Items.lua", "Options.lua", "WhatsNew.lua", "Tour.lua" }) do
+for _, file in ipairs({ "Core.lua", "Locale.lua", "Data.lua", "Zone.lua", "State.lua", "Chain.lua", "Details.lua", "Nav.lua", "Theme.lua", "Brand.lua", "Tree.lua", "Inspector.lua", "ZoneMap.lua", "Window.lua", "Adventure.lua", "Home.lua", "Quests.lua", "Region.lua", "Dungeons.lua", "Dungeon.lua", "Chains.lua", "Loot.lua", "Search.lua", "Spots.lua", "Arrow.lua", "Route.lua", "Plan.lua", "RouteGeom.lua", "WalkPath.lua", "MapRoute.lua", "Services.lua", "Travel.lua", "FlightTimer.lua", "FlightCard.lua", "QuickBar.lua", "Toast.lua", "Current.lua", "Steps.lua", "ZoneProgress.lua", "TurnIns.lua", "Spells.lua", "QuestActions.lua", "Plates.lua", "QuestAreas.lua", "Corpse.lua", "QuestIcons.lua", "Waypoint.lua", "FDRDungeons.lua", "FDRFloors.lua", "FDREncounters.lua", "FDRTaxiNodes.lua", "DungeonLocator.lua", "DungeonMap.lua", "DungeonRoute.lua", "Nearby.lua", "MyQuests.lua", "Trainer.lua", "Gather.lua", "Gear.lua", "Auction.lua", "QuestCard.lua", "MinimapButton.lua", "Hooks.lua", "Items.lua", "Options.lua", "Setup.lua", "WhatsNew.lua", "Tour.lua" }) do
 	assert(loadfile(file))("QuestLineage", QL)
 	if file == "Core.lua" then QL0.UseTestBaseline(QL) end -- the settings the tests were written against
 end
@@ -1173,12 +1173,9 @@ do
 	QL.UpdateArrow()
 	Eq(requestedSpot, chosen, "travel plan uses the selected route stop")
 	Eq(sought, other, "active quest route follows the travel step")
-	local savedPaths = QL.PathStops
-	QL.PathStops = function() return nil end
 	local actualStops, travelInfo = QL.MapRouteStops()
 	Eq(actualStops[1].spot, other, "map shows the same next travel step as the arrow")
 	Check(travelInfo and travelInfo.next == 3, "travel retains route progress")
-	QL.PathStops = savedPaths
 	QL.RouteInfo = function() return nil end
 	QL.RouteActive = function() return false end
 	QL.TripNext = function() return { kind = "walk", point = other, text = "travel" } end
@@ -2277,16 +2274,6 @@ do
 	Eq(wstops[1].title, "Go to the zeppelin tower outside Orgrimmar", "the zeppelin tower")
 	Eq(wstops[1].spot.map, 1411, "on Durotar")
 	Eq(wstops[1].id, nil, "a place, not the quest")
-	-- a detour drawn now bends the way to the tower, and the arrow follows it
-	-- (in game the arrow went straight to the step and ignored the detour)
-	local hs = QL.DetourSpot()
-	Check(hs and hs.map == 1411 and math.abs(hs.x - 0.508) < 1e-6, "the detour belongs to the tower, not the quest")
-	QL.DetourInsert(hs, 1, 1411, 0.503, 0.30)
-	QL.UpdateArrow()
-	Check(QuestLineageArrow.label.text:find("Detour 1/1", 1, true), "the arrow follows the detour on the way: " .. tostring(QuestLineageArrow.label.text))
-	Check(QuestLineageArrow.label.text:find("zeppelin tower", 1, true), "and still names the step")
-	QL.DetourClear(hs)
-	QL.UpdateArrow()
 	-- the setting turns it all off
 	QL.Set("travelHints", false)
 	Eq(QL.TripFor(3), nil, "off: no plan")
@@ -3151,53 +3138,53 @@ do
 	Eq(QuestLineageOption14_1.checked, false, "the others not")
 	QL.Set("routeShow", "both")
 	-- the route line: five styles, colour with a swatch, thickness, a moving preview
-	Check(QuestLineageOption76_1 and QuestLineageOption76_5, "five line styles")
-	Eq(QuestLineageOption76_1.checked, true, "glowing by default")
-	Check(QuestLineageOption77_2 and QuestLineageRouteLineSwatch, "my own colour, with its swatch")
-	Check(QuestLineageOption78, "a thickness slider")
+	Check(QuestLineageOption75_1 and QuestLineageOption75_5, "five line styles")
+	Eq(QuestLineageOption75_1.checked, true, "glowing by default")
+	Check(QuestLineageOption76_2 and QuestLineageRouteLineSwatch, "my own colour, with its swatch")
+	Check(QuestLineageOption77, "a thickness slider")
 	Check(QuestLineageRouteLinePreview, "a preview of the line")
-	Check(QuestLineageOption76_6, "a sixth style: the thick solid line")
+	Check(QuestLineageOption75_6, "a sixth style: the thick solid line")
 	for _, label in ipairs({ "A dark edge under the line", "Move the line towards the next point", "Pattern spacing", "Opacity on the world map",
 		"Opacity on the minimap", "Size on the minimap", "Follow the walking path" }) do
 		Check(#QL.OptionsSearch(label) > 0, "the Route page has: " .. label)
 	end
-	QuestLineageOption76_5.scripts.OnClick(QuestLineageOption76_5)
+	QuestLineageOption75_5.scripts.OnClick(QuestLineageOption75_5)
 	Eq(QL.DB().routeLineStyle, "arrows", "a click picks arrows")
 	QuestLineageRouteLinePreview.scripts.OnUpdate(QuestLineageRouteLinePreview, 0.05)
 	Check(QL.routeLinePreviewDrawn and QL.routeLinePreviewDrawn.style == "arrows" and QL.routeLinePreviewDrawn.arrows > 0, "the preview shows arrows")
-	QuestLineageOption76_3.scripts.OnClick(QuestLineageOption76_3)
+	QuestLineageOption75_3.scripts.OnClick(QuestLineageOption75_3)
 	QuestLineageRouteLinePreview.scripts.OnUpdate(QuestLineageRouteLinePreview, 0.05)
 	Check(QL.routeLinePreviewDrawn.lines >= 4, "dashed in the preview")
 	-- the styles are picture tiles (Polestar's idea, our look): the chosen one edged in the accent
-	Check(QuestLineageRouteStyles and QuestLineageOption76_11, "eleven style tiles")
-	QuestLineageOption76_1.scripts.OnClick(QuestLineageOption76_1)
+	Check(QuestLineageRouteStyles and QuestLineageOption75_11, "eleven style tiles")
+	QuestLineageOption75_1.scripts.OnClick(QuestLineageOption75_1)
 	local acc = QL.Theme.C.accent
 	local function edge(tile) return tile.face.line.parts[1].vertex end
-	Eq(edge(QuestLineageOption76_1)[1], acc[1], "the chosen tile is edged in the accent")
-	Check(edge(QuestLineageOption76_2)[1] ~= acc[1], "the others are not")
-	Check(QuestLineageOption76_8.newPill and not QuestLineageOption76_1.newPill, "the new styles carry a NEW pill")
-	Eq(QuestLineageOption76_8.Text.text, "Footsteps", "a tile is named")
-	QuestLineageOption76_8.scripts.OnClick(QuestLineageOption76_8)
+	Eq(edge(QuestLineageOption75_1)[1], acc[1], "the chosen tile is edged in the accent")
+	Check(edge(QuestLineageOption75_2)[1] ~= acc[1], "the others are not")
+	Check(QuestLineageOption75_8.newPill and not QuestLineageOption75_1.newPill, "the new styles carry a NEW pill")
+	Eq(QuestLineageOption75_8.Text.text, "Footsteps", "a tile is named")
+	QuestLineageOption75_8.scripts.OnClick(QuestLineageOption75_8)
 	Eq(QL.DB().routeLineStyle, "footsteps", "a tile click picks footsteps")
-	Eq(edge(QuestLineageOption76_8)[1], acc[1], "and the accent moves to it")
+	Eq(edge(QuestLineageOption75_8)[1], acc[1], "and the accent moves to it")
 	QuestLineageRouteLinePreview.scripts.OnUpdate(QuestLineageRouteLinePreview, 0.05)
 	Check(QL.routeLinePreviewDrawn.style == "footsteps" and QL.routeLinePreviewDrawn.marks > 0, "the preview walks in footsteps")
 	Check(QL.routeLinePreviewDrawn.minimap > 0, "and the small minimap beside it too")
 	QuestLineageRouteStyles.scripts.OnUpdate(QuestLineageRouteStyles, 0.1)
-	Check(QuestLineageOption76_7.drawn and QuestLineageOption76_7.drawn.marks > 0, "the sparkles tile draws its sparkles")
+	Check(QuestLineageOption75_7.drawn and QuestLineageOption75_7.drawn.marks > 0, "the sparkles tile draws its sparkles")
 	local feet
-	for _, tx in ipairs(QuestLineageOption76_8.pool.arrows) do if tx.shown and tostring(tx.texture):find("route_foot") then feet = true end end
+	for _, tx in ipairs(QuestLineageOption75_8.pool.arrows) do if tx.shown and tostring(tx.texture):find("route_foot") then feet = true end end
 	Check(feet, "the footsteps tile shows footprints")
 	-- the compact settings sit in a two-column grid with short names; their notes are tooltips
-	Eq(QuestLineageOption78.label.text, "Thickness", "the thickness slider has a short name")
-	Eq(QuestLineageOption78.value.text, math.floor(QL.DB().routeLineWidth or QL.defaults.routeLineWidth) .. "%", "and its value in a box")
-	Eq(QuestLineageOption77_2.Text.text, "My own", "colour: short radios")
+	Eq(QuestLineageOption77.label.text, "Thickness", "the thickness slider has a short name")
+	Eq(QuestLineageOption77.value.text, math.floor(QL.DB().routeLineWidth or QL.defaults.routeLineWidth) .. "%", "and its value in a box")
+	Eq(QuestLineageOption76_2.Text.text, "My own", "colour: short radios")
 	Check(#QL.OptionsSearch("Fainter lets the map show through") > 0, "a grid cell's note is found by the search")
 	QL.Set("routeLineWidth", 120)
 	QL.RefreshOptions()
-	Eq(QuestLineageOption78.value.text, "120%", "the value box follows the setting")
+	Eq(QuestLineageOption77.value.text, "120%", "the value box follows the setting")
 	QL.Set("routeLineWidth", nil)
-	QuestLineageOption76_1.scripts.OnClick(QuestLineageOption76_1)
+	QuestLineageOption75_1.scripts.OnClick(QuestLineageOption75_1)
 	QuestLineageSettings:Hide()
 	QL.DB().optionsPage = "general"
 	-- writing every text again (fonts loaded late on a first start) leaves each text as it was
@@ -3544,46 +3531,114 @@ do
 	Eq(#QL.errors, before, "the zone progress window without errors: " .. table.concat(QL.errors, " | "))
 end
 
--- the first-run tour: a setup, then every window explained
+-- the setup wizard (a first start): five pages, every choice at once, its own EN | TR switch
 do
 	local before = #QL.errors
 	QuestLineageDB.tourDone = nil
+	Check(QL.CheckSetup(), "a first start opens the setup")
+	local sw = QuestLineageSetup
+	Check(sw and sw.shown, "the setup window shows")
+	Eq(QL.setupState.page, 1, "on its first page")
+	Eq(QL.setupState.lang, "en", "in English to start with")
+	Eq(sw.title.text, "Language", "the language page")
+	-- its own language: TR without WoWTR too
+	local savedQTR = QTR_QuestData
+	QTR_QuestData = nil
+	sw.langs[2].scripts.OnClick(sw.langs[2])
+	Eq(QL.setupState.lang, "tr", "TR switches the setup")
+	Eq(sw.title.text, "Dil", "the page in Turkish without WoWTR")
+	Eq(sw.next.label.text, "İleri  ›", "and its buttons")
+	sw.langs[1].scripts.OnClick(sw.langs[1])
+	Eq(sw.title.text, "Language", "EN back")
+	-- the addon's language: Türkçe needs WoWTR
+	local lp = sw.pages[1]
+	lp.cards[2].scripts.OnClick(lp.cards[2])
+	Eq(QL.DB().lang ~= "tr", true, "Türkçe refused without WoWTR")
+	QTR_QuestData = savedQTR
+	-- maps: the way on the maps and the walking path
+	sw.next.scripts.OnClick(sw.next)
+	Eq(QL.setupState.page, 2, "next: the maps page")
+	local mp = sw.pages[2]
+	mp.cards[4].scripts.OnClick(mp.cards[4])
+	Eq(QL.DB().routeShow, "icons", "an option card sets the way on the maps")
+	Eq(mp.cards[4].chosen, true, "and lights up")
+	QL.Set("routeShow", "both")
+	local walk = QL.DB().walkPaths ~= false
+	mp.walk.switch.scripts.OnClick(mp.walk.switch)
+	Eq(QL.DB().walkPaths ~= false, not walk, "the walking path switch")
+	QL.Set("walkPaths", walk)
+	-- the route line: the settings' tiles
+	sw.next.scripts.OnClick(sw.next)
+	local tiles = sw.pages[3].tiles
+	Check(tiles and #tiles.tiles == #QL.ROUTE_LINE_STYLES, "every line style as a tile")
+	tiles.tiles[8].scripts.OnClick(tiles.tiles[8])
+	Eq(QL.DB().routeLineStyle, "footsteps", "a tile picks the style")
+	Eq(tiles.tiles[8].checked, true, "and is ticked")
+	QL.Set("routeLineStyle", "glow")
+	-- on your screen: switches
+	sw.next.scripts.OnClick(sw.next)
+	local rows = sw.pages[4].rows
+	local card
+	for _, r in ipairs(rows) do if r.key == "questCard" then card = r end end
+	local was = QL.DB().questCard ~= false
+	card.switch.scripts.OnClick(card.switch)
+	Eq(QL.DB().questCard ~= false, not was, "a switch turns a part on or off")
+	QL.Set("questCard", was)
+	-- back, the step list
+	sw.back.scripts.OnClick(sw.back)
+	Eq(QL.setupState.page, 3, "back one page")
+	sw.steps[5].scripts.OnClick(sw.steps[5])
+	Eq(QL.setupState.page, 5, "a step in the list jumps there")
+	Eq(sw.next.label.text, "Finish", "the last page finishes")
+	-- start the tutorial from the last page: the setup is done, the tutorial in the setup's language
+	sw.langs[2].scripts.OnClick(sw.langs[2])
+	local rp = sw.pages[5]
+	rp.tour.scripts.OnClick(rp.tour)
+	Eq(sw.shown, false, "the setup closes")
+	Eq(QuestLineageDB.tourDone, true, "seen: a first start does not show it again")
+	Eq(QL.tourState.active, true, "the tutorial starts")
+	Eq(QL.tourState.lang, "tr", "in the setup's language")
+	QL.StopTour(true)
+	Eq(QL.CheckSetup(), false, "done: not shown again")
+	-- /ql setup opens it again, in English; Escape closes it (seen)
+	QL.Command("setup")
+	Eq(sw.shown, true, "/ql setup opens it")
+	Eq(QL.setupState.lang, "en", "in English again")
+	sw:Hide()
+	Eq(QL.setupState.shown, false, "Escape closes it")
+	Eq(#QL.errors, before, "the setup without errors: " .. table.concat(QL.errors, " | "))
+end
+
+-- the tutorial: eight steps through the real windows, its own EN | TR switch
+do
+	local before = #QL.errors
 	local w = QuestLineageFrame
 	if w then w:Hide() end
-	Check(QL.StartTour(), "the tour starts")
+	Eq(#QL.TOUR_STEPS, 8, "eight steps")
+	Check(QL.StartTour(), "the tutorial starts")
 	Check(QuestLineageTour and QuestLineageTour.shown, "its card shows")
-	Eq(QL.tourShown.id, "welcome", "on the welcome step")
-	-- setup: the choices set the settings at once
-	QL.TourNext()
-	Eq(QL.tourShown.id, "lang", "the language step")
-	QL.TourNext()
-	Eq(QL.tourShown.id, "route", "the route step")
-	local body = QuestLineageTour.body
-	local picked
-	for _, b in ipairs(body.parts) do
-		if b.label and b.label.text and b.label.text:find("Icons only", 1, true) then picked = b end
-	end
-	Check(picked, "the route step offers icons only")
-	picked.scripts.OnClick(picked)
-	Eq(QL.DB().routeShow, "icons", "a click sets it")
-	QL.Set("routeShow", "both")
-	QL.TourNext()
-	Eq(QL.tourShown.id, "parts", "the screen parts step")
+	Eq(QL.tourState.lang, "en", "in English to start with")
+	Eq(QL.tourShown.id, "minimap", "on the minimap button")
+	local tc = QuestLineageTour
+	tc.langs[2].scripts.OnClick(tc.langs[2])
+	Eq(tc.title.text, "Minimap düğmesi", "TR switches the card")
+	tc.langs[1].scripts.OnClick(tc.langs[1])
+	Eq(tc.title.text, "The minimap button", "EN back")
 	-- the walk: every step to the end, windows opened for a step closed when it is left
 	local seen, openedMain = {}, false
 	while QL.tourState.active and QL.tourState.index < #QL.TOUR_STEPS do
 		QL.TourNext()
 		seen[#seen + 1] = QL.tourShown.id
-		if QL.tourShown.id == "rail" then openedMain = QuestLineageFrame and QuestLineageFrame.shown end
-		if QL.tourShown.id == "routes" then Eq(QuestLineageFrame.shown, false, "the main window closed again when no step needs it") end
+		if QL.tourShown.id == "plan" then openedMain = QuestLineageFrame and QuestLineageFrame.shown end
+		if QL.tourShown.id == "steps" then Eq(QuestLineageFrame.shown, false, "the main window closed again when no step needs it") end
 	end
-	Eq(#seen, #QL.TOUR_STEPS - 4, "every step shown: " .. table.concat(seen, ","))
+	Eq(#seen, #QL.TOUR_STEPS - 1, "every step shown: " .. table.concat(seen, ","))
 	Check(openedMain, "the main window opened for its steps")
 	Eq(QL.tourShown.id, "settings", "the last step")
 	QL.TourBack()
-	Eq(QL.tourShown.id, "more", "back one step")
+	Eq(QL.tourShown.id, "gear", "back one step")
 	QL.TourNext()
-	-- combat: the tour waits and comes back
+	-- combat: the tutorial waits and comes back
 	for _, fn in ipairs(QL.events.PLAYER_REGEN_DISABLED or {}) do fn("PLAYER_REGEN_DISABLED") end
 	Eq(QuestLineageTour.shown, false, "hidden in combat")
 	Eq(QL.tourState.active, true, "but not over")
@@ -3591,17 +3646,14 @@ do
 	Eq(QuestLineageTour.shown, true, "back after combat")
 	QL.TourNext() -- finish
 	Eq(QL.tourState.active, false, "finished")
-	Eq(QuestLineageDB.tourDone, true, "seen: not shown again")
 	Eq(QuestLineageSettings.shown, false, "the settings it opened closed again")
-	-- skipping counts as seen; /ql tour starts it again
-	QuestLineageDB.tourDone = nil
+	-- /ql tour starts it again; Escape skips it
 	QL.Command("tour")
 	Eq(QL.tourState.active, true, "/ql tour starts it")
 	QuestLineageTour:Hide() -- Escape
 	Eq(QL.tourState.active, false, "Escape skips it")
-	Eq(QuestLineageDB.tourDone, true, "skipped: seen")
-	Check(QuestLineageTourButton, "the settings have a button for it")
-	Eq(#QL.errors, before, "the tour without errors: " .. table.concat(QL.errors, " | "))
+	Check(QuestLineageTourButton and QuestLineageSetupButton, "the settings have buttons for both")
+	Eq(#QL.errors, before, "the tutorial without errors: " .. table.concat(QL.errors, " | "))
 end
 
 -- the game's quest window never opens while the card stands in for it: its events are taken
@@ -3645,7 +3697,7 @@ do
 	Check(w and w.shown, "the window shows")
 	Eq(QL.whatsNewShown.index, 1, "on the first page")
 	Eq(w.title.text, "QuestLineage has been updated", "its heading")
-	Eq(w.slideTitle.text, "A new look", "the first page's title: the release's headline")
+	Eq(w.slideTitle.text, "A setup wizard", "the first page's title: the release's headline")
 	Check(n <= 4, "four pages at most")
 	for _, sl in ipairs(QL.WHATS_NEW.slides) do Check(#sl.points >= 2 and #sl.points <= 3, "two or three short points: " .. sl.title) end
 	Check(w.points[1].text.text ~= "", "with its points")
@@ -3663,14 +3715,14 @@ do
 	QL.WhatsNewGo(n)
 	Eq(QL.whatsNewShown.index, n, "the last page (the rest)")
 	-- "Try it" opens the feature, the window steps aside, seen
-	local realGear, opened = QL.ShowGearWindow, nil
-	QL.ShowGearWindow = function() opened = "gear" end
+	local realOptions, opened = QL.OpenOptions, nil
+	QL.OpenOptions = function(page) opened = page end
 	Eq(w.try.shown, true, "this page can be tried")
 	w.try.scripts.OnClick(w.try)
-	Eq(opened, "gear", "Try it opens the gear window")
+	Eq(opened, "route", "Try it opens the route settings")
 	Eq(w.shown, false, "the pages step aside")
 	Eq(QuestLineageDB.whatsNewSeen, QL.WHATS_NEW.version, "seen")
-	QL.ShowGearWindow = realGear
+	QL.OpenOptions = realOptions
 	-- /ql news opens them again on the same page
 	QL.Command("news")
 	Eq(w.shown, true, "/ql news opens them")
@@ -3726,7 +3778,7 @@ do
 		local b = _G["QuestLineageOptionsPage" .. i]
 		if b and b.newDot then found = found + 1; side = b end
 	end
-	Eq(found, 2, "the settings pages with this version's new settings are marked new (Route, Gear)")
+	Eq(found, 1, "the settings page with this version's new buttons is marked new (General)")
 	Eq(side.newDot.shown, true, "shown after an update")
 	side.newDot.scripts.OnEnter(side.newDot)
 	side.newDot.scripts.OnLeave(side.newDot)
@@ -4140,18 +4192,6 @@ end)()
 	local before = QL.RouteInfo().next
 	for _, fn in ipairs(QL.events.QUEST_TURNED_IN) do fn("QUEST_TURNED_IN", before) end
 	if QL.RouteActive() then same("after a hand-in") end
-	-- an own path parks the route; stopping it brings the route back or says so
-	QL.StopRoute()
-	QL.StartRoute({ 5, 2 }, true)
-	if QL.PathFollow then
-		QL.DB().paths = QL.DB().paths or {}
-		QL.DB().paths["__t"] = { points = { { map = 1411, x = 0.4, y = 0.4 }, { map = 1411, x = 0.5, y = 0.5 } } }
-		pcall(QL.PathFollow, "__t")
-		local parked = QL.RouteActive()
-		pcall(QL.PathStop)
-		QL.DB().paths["__t"] = nil
-		Check(QL.RouteActive() or not parked, "an own path ended: the parked route is not lost silently")
-	end
 	QL.StopRoute()
 end)()
 

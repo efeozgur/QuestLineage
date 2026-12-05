@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.1 (2026-12-05)
+
+A setup wizard and a short tutorial, and a cleaner world map.
+
+### New
+- **A setup wizard and a short tutorial.** A first start opens a setup window (steps on the left, the page on the right): the language, how the way shows on the maps (with the walking path and Questie's icons), the route line's look (the style tiles), and which parts stay on your screen; every choice is applied at once. Its last page starts the tutorial: eight steps that light the real windows (the minimap button, the QuestLineage window, Plan, the steps window, the arrow, the quest card, the gear window, the settings). Both have an EN | TR switch that works without WoWTR, and start in English. `/ql setup` and `/ql tour`, and two buttons on the General settings page, open them again. The old 23-step tour is gone.
+
+### Removed
+- **Your own routes and detours on the world map** (the "My route" panel, setting "Your own routes"): the route line follows the walking path by itself now. Saved routes and detours are dropped once at login.
+- **The "Map marks" key on the world map** (setting "A key on the world map"): the marks explain themselves on hover.
+
 ## 0.3.0 (2026-12-05)
 
 A big update: a new interface, the steps window in place of the old quest window, the route line along the way you would walk, the NPC card with its chain, and gear suggestions that weigh your class's stats.

@@ -40,7 +40,6 @@ QL.defaults = {
 	dungeonRouteToast = true, -- and a card says which route was loaded
 	dungeonLocate = true,     -- inside dungeons, work out your place from distances to flight masters (DungeonLocator.lua)
 	dungeonLocateMoving = true, -- and also while walking (about once a second)
-	mapPaths = false,      -- your own routes: the "My route" panel on the world map
 	routeShow = "both",
 	routeLineStyle = "arrows", -- the line's look: glow | thin | dashed | dotted | arrows
 	routeLineColorMode = "theme", -- theme | custom (routeLineColor, always a new table)
@@ -161,8 +160,6 @@ QL.defaults = {
 	hideGameQuestFrame = true, -- the game's quest window kept out of sight while the card shows (QuestLineage's windows by default)
 	acceptShow = "card", -- on a quest you accept: "card" (a card about it) | "window" (the main window) | "none"
 	acceptedCurrent = true, -- a quest you accept becomes the current quest (the arrow turns to it)
-	worldMapLegendOpen = false, -- the key's card kept open (a click on its tab); else it opens on hover
-	worldMapLegend = true, -- a key on the world map: what each QuestLineage mark means (ZoneMap.lua)
 	patrolPaths = true,   -- the way a wandering quest NPC walks, dashed on both maps (QuestAreas.lua)
 	areaIcons = true,    -- an icon in the middle of each objective area (what it asks: slay, loot, use, talk)
 	plateIcon = "item",  -- the nameplate badge: item (a dropper shows the item it drops, else what it is for) | kind | mark (!)
@@ -399,6 +396,8 @@ function QL.Command(msg)
 		if QL.FlightTimerTest then QL.FlightTimerTest() end
 	elseif cmd == "ucus" or cmd == "uçuş" or cmd == "flight" then
 		if QL.FlightCardTest then QL.FlightCardTest(rest) else QL.Chat(L("The arrow is not loaded: quit the game fully and start it again (new files need a restart).")) end
+	elseif cmd == "setup" or cmd == "kurulum" then
+		if QL.ShowSetup then QL.ShowSetup() else QL.Chat("QuestLineage: Setup.lua is not loaded: quit the game fully and start it again (a new file needs a restart, /reload is not enough).") end
 	elseif cmd == "tour" or cmd == "tur" then
 		if QL.StartTour then QL.StartTour() else QL.Chat(L("The arrow is not loaded: quit the game fully and start it again (new files need a restart).")) end
 	elseif cmd == "steps" or cmd == "adim" or cmd == "adım" then
@@ -474,6 +473,7 @@ function QL.Command(msg)
 		QL.Chat("/ql nearby  " .. L("quests to take around you, now"))
 		QL.Chat("/ql line  " .. L("why the route line shows on the maps, or not"))
 		QL.Chat("/ql zone  " .. L("how much of your zone you have done"))
+		QL.Chat("/ql setup  " .. L("the setup: language, maps, route line, what is on your screen"))
 		QL.Chat("/ql tour  " .. L("a short tour of QuestLineage"))
 		QL.Chat("/ql ucus [area]  " .. L("the flight card without flying (again: as if you landed)"))
 		QL.Chat("/ql news  " .. L("what is new in this version (also /ql yenilikler)"))
@@ -515,7 +515,9 @@ local RETIRED = { "flightTimer", "flightPoint", "flightTimes", "flightRates", "m
 	"currentLogCollapsed", "currentLogMax", "currentLogFilter", "logObjectives", "currentLogZoneSort", "currentSection",
 	"currentGuide", "currentLogZones", "currentLogStyle", "currentAlpha", "currentPoint", "currentLogLast", "logFolded",
 	"logZoneFolded", "routeDoneOpen", "compactLogV1",
-	"ahPanelPoint" } -- the old "For you" panel beside the auction house, 0.2.7
+	"ahPanelPoint", -- the old "For you" panel beside the auction house, 0.3.0
+	-- your own routes and detours (Paths.lua) and the world map's key, removed in 0.3.1
+	"mapPaths", "paths", "pathActive", "pathFollow", "detours", "worldMapLegend", "worldMapLegendOpen" }
 
 -- The two old route switches (world map, minimap) become one choice, once.
 function QL.MigrateRouteShow(db)

@@ -1355,219 +1355,6 @@ local function placeWorldPins()
 end
 
 -- Recompute the spots (map changes, quest-log changes, a new zone picked) and lay them out.
--- What the marks mean: a small key in the world map's bottom-left corner while QuestLineage's marks
--- are on it (setting worldMapLegend, on). No mouse: the map still drags and clicks under it. In the
--- Blizzard theme it sits in the game's frame. Rows: ! to take, ? to hand in, what it asks (in
--- progress), the dungeon gateway, and the grey ! only while "level too low" is shown.
-local LEGEND_ROWS = {
-	{ key = "available", status = "available", title = "To take", text = "A quest giver is waiting" },
-	{ key = "repeatable", status = "available", repeatable = true, title = "Repeatable", text = "Can be taken again and again" },
-	{ key = "ready", status = "ready", title = "Ready to hand in", text = "Done: take it back" },
-	{ key = "active", status = "active", kind = "slay", title = "In progress", text = "Swords, bag, hand, bubble: what to do there" },
-	{ key = "dungeon", dungeon = true, title = "Dungeon quest", text = "Inside a dungeon, or at its door" },
-	{ key = "patrol", patrol = true, title = "Patrol route", text = "Where a wandering quest NPC walks" },
-	{ key = "toolow", status = "toolow", title = "Not yet", text = "A few levels more" },
-	-- Waypoint.lua: always listed, also while another addon draws the quest icons (then it is the only row)
-	{ key = "way", way = true, title = "Way mark", text = "Ctrl/Alt + click: line and arrow" },
-}
-local LEGEND_W, LEGEND_ROW = 236, 34
-local function wayColor() return QL.WAY_COLOR or { 1, 0.4, 0.78 } end
-local function legendIcon(row)
-	if row.way then return MEDIA .. "disc", MEDIA .. "disc", wayColor(), false end
-	if row.patrol then return QL.Theme.WHITE, QL.Theme.WHITE, { 0.85, 0.12, 0.1 }, false end
-	if row.repeatable then return MEDIA .. "mark_excl", MEDIA .. "mark_excl_edge", { 0.32, 0.66, 1 }, false end
-	if row.dungeon then return MEDIA .. "nav_dungeons", MEDIA .. "nav_dungeons", { 1, 0.82, 0 }, true end
-	if row.kind then return MEDIA .. "obj_" .. row.kind, MEDIA .. "obj_" .. row.kind, { 0.35, 0.72, 1 }, true end
-	local _, c, tex, edge = QL.WorldMarkLook(row.status)
-	return tex, edge, c, false
-end
-
--- how many quests of each kind the map shows (before marks merge)
-local function legendCounts()
-	local n = { available = 0, ready = 0, active = 0, toolow = 0, dungeon = 0 }
-	for _, sp in ipairs(world.spots or {}) do
-		for _, id in ipairs(sp.ids or {}) do
-			if n[sp.status] then n[sp.status] = n[sp.status] + 1 end
-			if QL.QuestDungeon and QL.QuestDungeon(id) then n.dungeon = n.dungeon + 1 end
-		end
-	end
-	return n
-end
-
-local refreshLegend -- below: the tab's scripts call it
-
--- The tab in the corner (all that shows until asked): three small marks and "Map marks". Hovering
--- opens the card above it, leaving closes it; a click keeps it open (setting worldMapLegendOpen),
--- another click closes it. Only the tab takes the mouse, so the map stays free around it.
-local function ensureLegendTab(host)
-	if world.legendTab then return world.legendTab end
-	local T, C = QL.Theme, QL.Theme.HUD
-	local b = CreateFrame("Button", "QuestLineageWorldMapLegendTab", host)
-	b:SetHeight(26)
-	b:SetPoint("BOTTOMLEFT", host, "BOTTOMLEFT", 12, 12)
-	b:SetFrameLevel((world.overlay and world.overlay:GetFrameLevel() or 1) + 41)
-	b.fill = T.Fill(b, { T.PanelA(0.9) })
-	T.Border(b, C.line)
-	b.marks = {}
-	for i, look in ipairs({ "available", "ready", "active" }) do
-		local e = b:CreateTexture(nil, "ARTWORK", nil, 1)
-		local m = b:CreateTexture(nil, "ARTWORK", nil, 2)
-		b.marks[i] = { edge = e, icon = m, status = look }
-		m:SetPoint("CENTER", b, "LEFT", 14 + (i - 1) * 14, 0)
-		e:SetPoint("CENTER", m, "CENTER")
-	end
-	b.text = T.Text(b, 11, C.text, nil, true)
-	b.text:SetPoint("LEFT", b, "LEFT", 54, 0)
-	b.pin = T.Text(b, 11, C.muted, nil, true)
-	b.pin:SetPoint("RIGHT", b, "RIGHT", -10, 0)
-	b:SetScript("OnEnter", function(self) self.hover = true; pcall(refreshLegend) end)
-	b:SetScript("OnLeave", function(self) self.hover = nil; pcall(refreshLegend) end)
-	b:SetScript("OnClick", function() QL.Set("worldMapLegendOpen", not QL.DB().worldMapLegendOpen) end)
-	b:Hide()
-	world.legendTab = b
-	return b
-end
-
--- ours: QuestLineage's own marks are on the map; else (Questie draws them) the tab shows the way mark's dot alone
-local function paintLegendTab(b, ours)
-	for i, m in ipairs(b.marks) do
-		m.icon:SetShown(ours or i == 1); m.edge:SetShown(ours or i == 1)
-		local tex, edge, c, picture
-		if not ours then
-			tex, edge, c, picture = MEDIA .. "disc", MEDIA .. "disc", wayColor(), false
-		elseif m.status == "active" then
-			tex, edge, c, picture = MEDIA .. "obj_slay", MEDIA .. "obj_slay", { 0.35, 0.72, 1 }, true
-		else
-			local _, cc, t, e = QL.WorldMarkLook(m.status)
-			tex, edge, c, picture = t, e, cc, false
-		end
-		m.icon:SetTexture(tex); m.edge:SetTexture(edge)
-		local s = ours and 13 or 8
-		m.icon:SetSize(s, s); m.edge:SetSize(picture and 16 or (ours and 13 or 11), picture and 16 or (ours and 13 or 11))
-		m.icon:SetVertexColor(c[1], c[2], c[3], 1); m.edge:SetVertexColor(0, 0, 0, 0.95)
-	end
-	local left = ours and 54 or 28
-	b.text:ClearAllPoints(); b.text:SetPoint("LEFT", b, "LEFT", left, 0)
-	b.text:SetText(L("Map marks"))
-	b.pin:SetText(QL.DB().worldMapLegendOpen and "–" or "+")
-	b:SetWidth(left + (b.text:GetStringWidth() or 70) + 26)
-end
-
-local function ensureLegend()
-	if world.legend or not WorldMapFrame then return world.legend end
-	local T, C = QL.Theme, QL.Theme.HUD
-	local host = WorldMapFrame.ScrollContainer or WorldMapFrame
-	local tab = ensureLegendTab(host)
-	local f = CreateFrame("Frame", "QuestLineageWorldMapLegend", host)
-	f:SetPoint("BOTTOMLEFT", tab, "TOPLEFT", 0, 6)
-	f:SetFrameLevel((world.overlay and world.overlay:GetFrameLevel() or 1) + 40)
-	if f.EnableMouse then f:EnableMouse(false) end
-	f.fill = T.Fill(f, { T.PanelA(0.9) })
-	T.Border(f, C.line)
-	-- a soft wash of the accent behind the heading, a hairline under it
-	f.wash = f:CreateTexture(nil, "BACKGROUND", nil, 1)
-	f.wash:SetTexture(T.WHITE)
-	f.wash:SetPoint("TOPLEFT", 1, -1); f.wash:SetPoint("TOPRIGHT", -1, -1)
-	f.wash:SetHeight(30)
-	T.Gradient(f.wash, "VERTICAL", { C.accent[1], C.accent[2], C.accent[3], 0 }, { C.accent[1], C.accent[2], C.accent[3], 0.12 })
-	f.head = T.Text(f, 10, C.accent, nil, true)
-	f.head:SetPoint("TOPLEFT", 14, -11)
-	f.line = f:CreateTexture(nil, "ARTWORK")
-	f.line:SetTexture(T.WHITE)
-	f.line:SetPoint("TOPLEFT", 14, -27); f.line:SetPoint("TOPRIGHT", -14, -27)
-	f.line:SetHeight(1)
-	T.Gradient(f.line, "HORIZONTAL", { C.accent[1], C.accent[2], C.accent[3], 0.8 }, { C.accent2[1], C.accent2[2], C.accent2[3], 0 })
-	f.rows = {}
-	for i, row in ipairs(LEGEND_ROWS) do
-		local r = { def = row }
-		-- the mark on a dark round badge with a thin ring in its colour, as on the map
-		r.disc = f:CreateTexture(nil, "ARTWORK", nil, 0)
-		r.disc:SetTexture(MEDIA .. "disc")
-		r.disc:SetSize(26, 26)
-		r.disc:SetVertexColor(0.03, 0.03, 0.04, 0.85)
-		r.ring = f:CreateTexture(nil, "ARTWORK", nil, 1)
-		r.ring:SetTexture(MEDIA .. "ring")
-		r.ring:SetSize(28, 28)
-		r.ring:SetPoint("CENTER", r.disc, "CENTER")
-		r.edge = f:CreateTexture(nil, "ARTWORK", nil, 2)
-		r.edge:SetPoint("CENTER", r.disc, "CENTER")
-		r.icon = f:CreateTexture(nil, "ARTWORK", nil, 3)
-		r.icon:SetPoint("CENTER", r.disc, "CENTER")
-		r.title = T.Text(f, 12, C.text, nil, true)
-		r.title:SetJustifyH("LEFT")
-		r.sub = T.Text(f, 10, C.muted)
-		r.sub:SetJustifyH("LEFT")
-		r.count = T.Text(f, 13, C.text, nil, true)
-		r.count:SetJustifyH("RIGHT")
-		f.rows[i] = r
-	end
-	f:Hide()
-	world.legend = f
-	return f
-end
-
-function refreshLegend()
-	local f = world.legend
-	local ours = (world.shown or 0) > 0 or (QL.questIconsShown or 0) > 0
-	-- the key also stands without our marks (Questie draws them): then it only tells about the way mark
-	local on = QL.DB().worldMapLegend ~= false and (ours or (WorldMapFrame and WorldMapFrame.IsShown and WorldMapFrame:IsShown()))
-	if not on then
-		if f then f:Hide() end
-		if world.legendTab then world.legendTab:Hide() end
-		return
-	end
-	f = ensureLegend()
-	if not f then return end
-	local tab = world.legendTab
-	paintLegendTab(tab, ours)
-	tab:Show()
-	-- the card: while the tab is hovered, or kept open by a click
-	if not (tab.hover or QL.DB().worldMapLegendOpen) then f:Hide(); return end
-	local skinned = QL.Theme.Skinned and QL.Theme.Skinned()
-	f.line:SetShown(not skinned)
-	f.head:SetText(L("MAP MARKS"))
-	local hidden = QL.ZoneMapHidden()
-	-- the quest icons layer (QuestIcons.lua) when it is on, else this file's pins
-	local iconsOn = QL.DB().mapQuestIcons ~= false and QL.QuestIconCounts
-	local counts = iconsOn and QL.QuestIconCounts() or legendCounts()
-	counts.patrol = (QL.patrolsOnWorld or 0) > 0 and 1 or 0
-	local y = -36
-	for _, r in ipairs(f.rows) do
-		local row = r.def
-		local show = (row.way or ours) and not (row.status == "toolow" and hidden.toolow)
-		for _, part in ipairs({ r.disc, r.ring, r.edge, r.icon, r.title, r.sub, r.count }) do part:SetShown(show) end
-		if show then
-			local tex, edge, c, picture = legendIcon(row)
-			local size = row.status == "toolow" and 13 or 16
-			r.icon:SetTexture(tex); r.edge:SetTexture(edge)
-			r.icon:SetSize(size, size)
-			r.edge:SetSize(size + (picture and 4 or 0), size + (picture and 4 or 0))
-			if row.patrol then r.icon:SetSize(18, 3); r.edge:SetSize(20, 5) end -- a short red line
-			if row.way then r.icon:SetSize(8, 8); r.edge:SetSize(11, 11) end -- a pink dot
-			r.icon:SetVertexColor(c[1], c[2], c[3], 1)
-			r.edge:SetVertexColor(0, 0, 0, 0.95)
-			r.ring:SetVertexColor(c[1], c[2], c[3], 0.55)
-			r.disc:ClearAllPoints(); r.disc:SetPoint("CENTER", f, "TOPLEFT", 28, y - LEGEND_ROW / 2)
-			r.title:SetText(L(row.title))
-			r.title:ClearAllPoints(); r.title:SetPoint("TOPLEFT", f, "TOPLEFT", 50, y - 4)
-			r.sub:SetText(L(row.text))
-			r.sub:ClearAllPoints(); r.sub:SetPoint("TOPLEFT", r.title, "BOTTOMLEFT", 0, -2)
-			local n = counts[row.key] or 0
-			if row.way then n = 1 end -- a tip, not a count: always plain
-			r.count:SetText(row.way and ((QL.Waypoint and QL.Waypoint()) and L("on") or "") or (n > 0 and tostring(n) or "–"))
-			r.count:SetTextColor(c[1], c[2], c[3], 1)
-			r.count:ClearAllPoints(); r.count:SetPoint("RIGHT", f, "TOPRIGHT", -14, y - LEGEND_ROW / 2)
-			-- none of that kind on this map: the row stays, faint, so the key still reads
-			local a = n > 0 and 1 or 0.45
-			for _, part in ipairs({ r.disc, r.ring, r.edge, r.icon, r.title, r.sub, r.count }) do part:SetAlpha(a) end
-			y = y - LEGEND_ROW
-		end
-	end
-	f:SetSize(LEGEND_W, -y + 10)
-	f:Show()
-end
-QL.RefreshWorldMapLegend = refreshLegend
-QL.On("WAYPOINT_CHANGED", function() if world.legend and world.legend:IsShown() then pcall(refreshLegend) end end)
 
 function QL.RefreshWorldPins()
 	local o = world.overlay
@@ -1581,12 +1368,10 @@ function QL.RefreshWorldPins()
 	if yield or not shown or type(mapID) ~= "number" or not (QL.WorldMapArea(mapID) or pickedZone()) or not (QL.IndexReady and QL.IndexReady()) then
 		world.spots = nil
 		hideWorldPins(1)
-		pcall(refreshLegend)
 		return
 	end
 	world.spots = QL.WorldPinSpots(mapID)
 	placeWorldPins()
-	pcall(refreshLegend)
 end
 
 local function ensureWorldOverlay()
@@ -1624,7 +1409,7 @@ local function hookWorld()
 		if not ok then QL.Debug("world pins: " .. tostring(err)) end
 		pcall(QL.RefreshWorldPins)
 	end)
-	WorldMapFrame:HookScript("OnHide", function() hideWorldPins(1); pcall(refreshLegend) end)
+	WorldMapFrame:HookScript("OnHide", function() hideWorldPins(1) end)
 	if WorldMapFrame:IsShown() then pcall(ensureWorldOverlay); pcall(QL.RefreshWorldPins) end
 end
 

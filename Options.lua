@@ -206,8 +206,6 @@ local ROWS = {
 		label = "Remind me when I reach the current quest's area", note = "A card when you walk into the area where the current quest's objectives are." },
 	{ key = "quickBarVertical", page = "where", group = "The bar", parent = "quickBar",
 		label = "Vertical bar", note = "Lay the icons out in a column instead of a row. The bar's turn button does the same." },
-	{ key = "mapPaths", page = "route", group = "Your own routes",
-		label = "\"My route\" panel on the world map", note = "Put stops on the world map yourself (Shift+click while editing), save the route by name and let the arrow follow it." },
 	{ key = "nextQuestOffer", page = "nearby", group = "After a hand-in",
 		label = "Offer the next quest when the current one is handed in", note = "A small card for five seconds; a click switches to that quest, otherwise nothing changes." },
 	{ key = "worldMapPins", questieOff = true, page = "maps", group = "Quests",
@@ -386,8 +384,6 @@ local ROWS = {
 		label = "The game's own icons", note = "Hammer and anvil for repair, the Hearthstone for the inn, your faction's mount for flights, your class's emblem... Off: QuestLineage's plain icons." },
 	{ key = "patrolPaths", questieOff = true, page = "maps", group = "Quests",
 		label = "The way a wandering quest NPC walks", note = "Dashed on both maps, with its name where the way starts; the arrow leads to the nearest part of it. From the quest database, for the current quest's giver, the one to hand it in to and creatures it asks for." },
-	{ key = "worldMapLegend", page = "maps", group = "Quests",
-		label = "What the marks mean, on the world map", note = "A small tab in the world map's bottom-left corner: hover it for what each mark means (and how to put a way mark: Ctrl/Alt + click), click it to keep that open. With Questie drawing the quest icons it only tells about the way mark." },
 	{ key = "mapQuestIcons", questieOff = true, page = "maps", group = "Quest icons",
 		label = "Quest icons on the world map", note = "As a quest helper shows them: an icon at every spawn of what your quests ask, a ! where a quest is given (blue: repeatable), a ? where one is handed in. Hover one for the quest, click it to point the arrow." },
 	{ key = "minimapQuestIcons", questieOff = true, parent = "mapQuestIcons", page = "maps", group = "Quest icons",
@@ -479,7 +475,7 @@ local PAGES = {
 		groups = { "Cards about other quests", "New quests nearby", "After a hand-in" } },
 	{ id = "maps", section = "Maps and routes", title = "Maps", hint = "What QuestLineage draws on the minimap and the world map." },
 	{ id = "route", title = "Route", hint = "How routes are planned and shown.",
-		groups = { "Planning", "Forecast", "On the maps", "Route line", "Getting there", "In flight", "Your own routes" } },
+		groups = { "Planning", "Forecast", "On the maps", "Route line", "Getting there", "In flight" } },
 	{ id = "arrow", title = "Arrow", hint = "The arrow's look, size and position." },
 	{ id = "where", title = "\"Where?\" bar", hint = "Icons that point the arrow at the nearest trainer, vendor or service." },
 	{ id = "dungeons", section = "Dungeons", title = "Dungeons", hint = "Dungeon maps, your routes on them and your place inside.",
@@ -920,7 +916,8 @@ local function refresh()
 		end
 	end
 
-	if tourUI.button then tourUI.button:SetLabel(L("Start the tour")) end
+	if tourUI.button then tourUI.button:SetLabel(L("Start the tutorial")) end
+	if tourUI.setup then tourUI.setup:SetLabel(L("Run the setup")) end
 	if newsUI.button then newsUI.button:SetLabel(L("What's new")) end
 	-- the route line's own colour
 	if lineUI.swatch then
@@ -1126,76 +1123,68 @@ local function drawTile(tile, clock)
 	tile.drawn = used
 end
 
-local function buildStyleTiles(row, i, x, y)
+-- One style tile (also the setup wizard's, through QL.NewRouteStyleTiles): its face, sample, name,
+-- tick and NEW pill; SetChecked repaints it. name: the frame's global name (nil for none).
+local function makeTile(holder, ch, name, onClick, tipLabel)
 	local T, C = QL.Theme, QL.Theme.C
-	local lbl = label(y)
-	place(lbl, x + 4, y)
-	y = y - 26
-	local holder = CreateFrame("Frame", "QuestLineageRouteStyles", root)
-	place(holder, x + 4, y)
-	holder:SetPoint("RIGHT", root, "RIGHT", -24, 0)
-	local rows = math.ceil(#row.choice / TILE_COLS)
-	holder:SetHeight(rows * TILE_H + (rows - 1) * TILE_GAP)
-	local list = { label = lbl, holder = holder, tiles = true }
-	local owner = indexEntry({ frame = lbl, en = row.label, y = y, kind = "setting" })
-	for n, ch in ipairs(row.choice) do
-		local tile = CreateFrame("CheckButton", "QuestLineageOption" .. i .. "_" .. n, holder)
-		tile:SetSize(140, TILE_H)
-		tile.style = ch.value
-		tile.face = T.RoundCard(tile, C.canvas, C.line, 8)
-		tile.pool = { lines = {}, dots = {}, arrows = {} }
-		tile.Text = T.Text(tile, 11, C.muted)
-		tile.Text:SetPoint("BOTTOMLEFT", 10, 9)
-		tile.Text:SetPoint("RIGHT", tile, "RIGHT", ch.new and -48 or -8, 0)
-		if tile.Text.SetWordWrap then tile.Text:SetWordWrap(false) end
-		tile.stop = tile:CreateTexture(nil, "OVERLAY")
-		tile.stop:SetTexture(MEDIA .. "disc")
-		tile.stop:SetSize(9, 9)
-		tile.tick = tile:CreateTexture(nil, "OVERLAY")
-		tile.tick:SetTexture(MEDIA .. "step_check")
-		tile.tick:SetSize(14, 14)
-		tile.tick:SetPoint("TOPRIGHT", -8, -8)
-		tile.tick:SetVertexColor(C.accent[1], C.accent[2], C.accent[3], 1)
-		if ch.new then
-			tile.newPill = T.Pill(tile)
-			tile.newPill:SetHeight(16)
-			tile.newPill.face:SetFill(NEW_PILL)
-			tile.newPill.face:SetLine(NEW_PILL)
-			tile.newPill:SetPoint("BOTTOMRIGHT", -8, 7)
-		end
-		local setChecked = tile.SetChecked
-		tile.SetChecked = function(self, v) setChecked(self, v); paintTile(self) end
-		tile:SetScript("OnClick", function(self)
-			QL.Set(row.key, ch.value)
-			refresh()
-			pcall(drawTile, self, holder.clock or 0)
-		end)
-		tile:SetScript("OnEnter", function(self)
-			self.over = true
-			paintTile(self)
-			local tip = QL.Tip()
-			tip:SetOwner(self, "ANCHOR_TOP")
-			tip:AddLine(L(ch.short), 1, 1, 1)
-			tip:AddLine(L(ch.label), 0.8, 0.82, 0.88, true)
-			tip:Show()
-		end)
-		tile:SetScript("OnLeave", function(self)
-			self.over = nil
-			paintTile(self)
-			QL.Tip():Hide()
-		end)
-		local e = indexEntry({ frame = tile, en = ch.label, y = y, kind = "setting" })
-		if e then e.owner = owner end
-		list[n] = tile
-		paintTile(tile)
+	local tile = CreateFrame("CheckButton", name, holder)
+	tile:SetSize(140, TILE_H)
+	tile.style = ch.value
+	tile.choice = ch
+	tile.face = T.RoundCard(tile, C.canvas, C.line, 8)
+	tile.pool = { lines = {}, dots = {}, arrows = {} }
+	tile.Text = T.Text(tile, 11, C.muted)
+	tile.Text:SetPoint("BOTTOMLEFT", 10, 9)
+	tile.Text:SetPoint("RIGHT", tile, "RIGHT", ch.new and -48 or -8, 0)
+	if tile.Text.SetWordWrap then tile.Text:SetWordWrap(false) end
+	tile.stop = tile:CreateTexture(nil, "OVERLAY")
+	tile.stop:SetTexture(MEDIA .. "disc")
+	tile.stop:SetSize(9, 9)
+	tile.tick = tile:CreateTexture(nil, "OVERLAY")
+	tile.tick:SetTexture(MEDIA .. "step_check")
+	tile.tick:SetSize(14, 14)
+	tile.tick:SetPoint("TOPRIGHT", -8, -8)
+	tile.tick:SetVertexColor(C.accent[1], C.accent[2], C.accent[3], 1)
+	if ch.new then
+		tile.newPill = T.Pill(tile)
+		tile.newPill:SetHeight(16)
+		tile.newPill.face:SetFill(NEW_PILL)
+		tile.newPill.face:SetLine(NEW_PILL)
+		tile.newPill:SetPoint("BOTTOMRIGHT", -8, 7)
 	end
-	-- the tiles share the holder's width, four to a row
+	local setChecked = tile.SetChecked
+	tile.SetChecked = function(self, v) setChecked(self, v); paintTile(self) end
+	tile:SetScript("OnClick", function(self)
+		onClick(self)
+		pcall(drawTile, self, holder.clock or 0)
+	end)
+	tile:SetScript("OnEnter", function(self)
+		self.over = true
+		paintTile(self)
+		local tip = QL.Tip()
+		tip:SetOwner(self, "ANCHOR_TOP")
+		local a, b = tipLabel(ch)
+		tip:AddLine(a, 1, 1, 1)
+		tip:AddLine(b, 0.8, 0.82, 0.88, true)
+		tip:Show()
+	end)
+	tile:SetScript("OnLeave", function(self)
+		self.over = nil
+		paintTile(self)
+		QL.Tip():Hide()
+	end)
+	paintTile(tile)
+	return tile
+end
+
+-- the tiles share the holder's width, `cols` to a row; they draw themselves moving while shown
+local function tileHolder(holder, list, cols, width)
 	local function layout()
 		local W = holder:GetWidth()
-		if type(W) ~= "number" or W < 200 then W = CONTENT_W - x - 28 end
-		local tw = math.floor((W - TILE_GAP * (TILE_COLS - 1)) / TILE_COLS)
+		if type(W) ~= "number" or W < 200 then W = width() end
+		local tw = math.floor((W - TILE_GAP * (cols - 1)) / cols)
 		for n, tile in ipairs(list) do
-			local col, r = (n - 1) % TILE_COLS, math.floor((n - 1) / TILE_COLS)
+			local col, r = (n - 1) % cols, math.floor((n - 1) / cols)
 			tile:ClearAllPoints()
 			tile:SetPoint("TOPLEFT", holder, "TOPLEFT", col * (tw + TILE_GAP), -r * (TILE_H + TILE_GAP))
 			tile:SetSize(tw, TILE_H)
@@ -1213,11 +1202,68 @@ local function buildStyleTiles(row, i, x, y)
 	end)
 	holder:SetScript("OnShow", function(self) layout(); for _, tile in ipairs(list) do pcall(drawTile, tile, self.clock) end end)
 	for _, tile in ipairs(list) do pcall(drawTile, tile, 0) end
+	local rows = math.ceil(#list / cols)
+	holder:SetHeight(rows * TILE_H + (rows - 1) * TILE_GAP)
+	return layout
+end
+
+local function buildStyleTiles(row, i, x, y)
+	local T, C = QL.Theme, QL.Theme.C
+	local lbl = label(y)
+	place(lbl, x + 4, y)
+	y = y - 26
+	local holder = CreateFrame("Frame", "QuestLineageRouteStyles", root)
+	place(holder, x + 4, y)
+	holder:SetPoint("RIGHT", root, "RIGHT", -24, 0)
+	local rows = math.ceil(#row.choice / TILE_COLS)
+	local list = { label = lbl, holder = holder, tiles = true }
+	local owner = indexEntry({ frame = lbl, en = row.label, y = y, kind = "setting" })
+	for n, ch in ipairs(row.choice) do
+		local tile = makeTile(holder, ch, "QuestLineageOption" .. i .. "_" .. n, function()
+			QL.Set(row.key, ch.value)
+			refresh()
+		end, function(c) return L(c.short), L(c.label) end)
+		local e = indexEntry({ frame = tile, en = ch.label, y = y, kind = "setting" })
+		if e then e.owner = owner end
+		list[n] = tile
+	end
+	tileHolder(holder, list, TILE_COLS, function() return CONTENT_W - x - 28 end)
 	lineUI.tiles = list
 	y = y - (rows * TILE_H + (rows - 1) * TILE_GAP) - 8
 	list.note = text(y, row.note, 11, C.muted, x + 4)
 	if entryOf[list.note] then entryOf[list.note].owner = owner end
 	return list, y - 40
+end
+
+-- The line style tiles for another window (the setup wizard): a holder frame on `parent` with one
+-- tile per style, `cols` to a row. tr(text) gives a text in that window's language. holder.Refresh()
+-- ticks the chosen style and writes the names again.
+function QL.NewRouteStyleTiles(parent, cols, tr)
+	tr = tr or L
+	local choices
+	for _, r in ipairs(ROWS) do if r.key == "routeLineStyle" then choices = r.choice end end
+	if not choices then return nil end
+	local holder = CreateFrame("Frame", nil, parent)
+	local list = {}
+	local function refreshTiles()
+		local cur = QL.DB().routeLineStyle or QL.defaults.routeLineStyle
+		for _, tile in ipairs(list) do
+			tile.Text:SetText(tr(tile.choice.short))
+			if tile.newPill then tile.newPill:SetText(tr("NEW"), QL.Theme.C.text) end
+			tile:SetChecked(cur == tile.style)
+		end
+	end
+	for n, ch in ipairs(choices) do
+		list[n] = makeTile(holder, ch, nil, function()
+			QL.Set("routeLineStyle", ch.value)
+			refreshTiles()
+		end, function(c) return tr(c.short), tr(c.label) end)
+	end
+	holder.tiles = list
+	holder.Layout = tileHolder(holder, list, cols or 4, function() return (parent.GetWidth and parent:GetWidth() or 400) end)
+	holder.Refresh = refreshTiles
+	refreshTiles()
+	return holder
 end
 
 -- The compact settings of a group as a two-column grid (Route line, as a guide addon lays out its
@@ -2356,7 +2402,7 @@ local function build()
 		end
 		local nb = navButton(i, def, ny)
 		-- "NEW" on pages with new settings (WhatsNew.lua)
-		local spot = def.id == "dungeons" and "optionsDungeons" or def.id == "gear" and "optionsGear" or def.id == "route" and "optionsRouteLines" or nil
+		local spot = def.id == "dungeons" and "optionsDungeons" or def.id == "gear" and "optionsGear" or def.id == "route" and "optionsRouteLines" or def.id == "general" and "optionsSetup" or nil
 		if spot and nb and QL.NewDot then QL.NewDot(nb, spot, nb, "RIGHT", -12, 0) end
 		ny = ny - 30
 	end
@@ -2410,13 +2456,22 @@ local function build()
 				newsUI.button = nb
 				_G.QuestLineageWhatsNewButton = nb
 				y = y - 48
-				-- the tour (Tour.lua): start it again
-				y = groupHeading(y - 4, "Tour")
-				tourUI.note = text(y, "A short walk through QuestLineage: a few choices, then every window explained beside it.", 11, QL.Theme.C.muted, 20)
+				-- the setup wizard (Setup.lua) and the tutorial (Tour.lua): again
+				y = groupHeading(y - 4, "Setup and tutorial")
+				tourUI.note = text(y, "The setup asks a few choices (language, maps, route line, what is on your screen); the tutorial shows where everything is.", 11, QL.Theme.C.muted, 20)
 				y = y - 36
+				local sb = Btn(root, 170, 26)
+				place(sb, 20, y)
+				sb:SetActive(true)
+				sb:SetScript("OnClick", function()
+					local w = rawget(_G, "QuestLineageSettings")
+					if w then w:Hide() end
+					if QL.ShowSetup then QL.ShowSetup() end
+				end)
+				tourUI.setup = sb
+				_G.QuestLineageSetupButton = sb
 				local tb = Btn(root, 170, 26)
-				place(tb, 20, y)
-				tb:SetActive(true)
+				tb:SetPoint("LEFT", sb, "RIGHT", 10, 0)
 				tb:SetScript("OnClick", function()
 					local w = rawget(_G, "QuestLineageSettings")
 					if w then w:Hide() end

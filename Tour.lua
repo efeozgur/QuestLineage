@@ -1,17 +1,18 @@
--- QuestLineage: the first-run tour. A short setup (language, theme, the route line, the parts on the
--- screen) and then a walk through the real windows: each step lights the element it talks about with
--- a glowing frame and shows a card beside it (Back / Next / Skip tour). Windows a step needs are
--- opened for it and closed again afterwards (unless they were open before). Shown once per account
--- (QuestLineageDB.tourDone); /ql tour (tur) and the settings' General page start it again. In combat
--- it waits; Escape skips it.
---   QL.StartTour(stepId)  QL.StopTour(done)  QL.TourNext()  QL.TourBack()  QL.TOUR_STEPS
+-- QuestLineage: the tutorial. Eight short steps through the real windows: each lights the element it
+-- talks about with a glowing frame and shows a card beside it (Back / Next / Skip). Windows a step
+-- needs are opened for it and closed again afterwards (unless they were open before). Started from the
+-- setup wizard's last page (Setup.lua, which a first start shows), /ql tour (tur) and the General
+-- settings. Its own EN | TR switch (QL.LT, without WoWTR too); it starts in English unless the wizard
+-- hands its language on. In combat it waits; Escape skips it.
+--   QL.StartTour(stepId, lang)  QL.StopTour(done)  QL.TourNext()  QL.TourBack()  QL.TOUR_STEPS
 -- Test hook QL.tourState.
 
 local ADDON, QL = ...
-local L = QL.L
 local MEDIA = "Interface\\AddOns\\QuestLineage\\Media\\"
 
-local tour = { index = 0, active = false, opened = {} }
+local tour = { index = 0, active = false, opened = {}, lang = "en" }
+-- the tutorial's texts in its own language (EN | TR on the card)
+local function L(text) return QL.LT(text, tour.lang) end
 QL.tourState = tour
 
 local card, glow
@@ -72,69 +73,28 @@ local function page(name) return function() if QL.ShowPage then pcall(QL.ShowPag
 
 -- The steps. target: the frame the step is about (nil: the card stands in the middle).
 QL.TOUR_STEPS = {
-	{ id = "welcome", section = "WELCOME", title = "Welcome to Quest Lineage",
-		text = "A short tour: first a few choices, then a walk through what QuestLineage puts on your screen. It takes about two minutes; you can skip it now and start it again any time with /ql tour or from the settings." },
-	{ id = "lang", section = "SETUP", setup = "lang", title = "Language",
-		text = "QuestLineage speaks English and Turkish. Turkish needs the WoWTR addon (it brings the translated quest texts)." },
-	{ id = "route", section = "SETUP", setup = "route", title = "The way on the maps",
-		text = "How the way to your quest shows on the world map and the minimap, and how its line looks." },
-	{ id = "parts", section = "SETUP", setup = "parts", title = "On your screen",
-		text = "Which parts stay on your screen. Each one can be turned on or off again in the settings." },
-
-	{ id = "minimap", section = "BASICS", title = "The minimap button",
-		text = "Click: the QuestLineage window. Right-click: the settings. Shift-click: the \"Where?\" bar. Drag it round the minimap's rim.",
+	{ id = "minimap", title = "The minimap button",
+		text = "Click: the QuestLineage window. Right-click: the settings. Drag it round the minimap's rim.",
 		target = function() return frameNamed("QuestLineageMinimapButton") end },
-	{ id = "window", section = "BASICS", title = "The QuestLineage window", needs = { "main" }, prepare = page("home"),
-		text = "Home: where you are, the regions for your level and what is going on. Every quest click also points the arrow at it.",
-		target = mainWindow },
-	{ id = "rail", section = "BASICS", title = "The pages", needs = { "main" },
-		text = "Home, Plan, Quests, Chains, Dungeons, Loot and Search; the settings at the bottom.",
-		target = function() return mainPart("rail") end },
-	{ id = "quests", section = "BASICS", title = "Quests", needs = { "main" }, prepare = page("quests"),
-		text = "Your log, the quests ready to hand in, the ones you can take here and nearby. Search and sort; Go points the arrow and draws the way, the pin shows the quest on the world map.",
-		target = function() return mainPart("questsView") end },
-	{ id = "detail", section = "BASICS", title = "The detail panel", needs = { "main" }, prepare = page("quests"),
-		text = "The quest giver in 3D, the objectives, the story, the rewards and how to get there (flight paths, boats, the hearthstone).",
-		target = function() local q = mainPart("questsView"); return q and q.inspector and q.inspector.frame end },
-	{ id = "tree", section = "BASICS", title = "Chains", needs = { "main" }, prepare = page("zone"),
-		text = "The chains of your zone: what comes next in each, and the whole chain as a family tree.",
-		target = function() return mainPart("chainsView") end },
-	{ id = "dungeons", section = "BASICS", title = "Dungeons", needs = { "main" }, prepare = page("dungeons"),
-		text = "Every dungeon, raid and battleground with quests for you. Open one: its quests, an arrow to its entrance and one click to put them into your route.",
-		target = function() return mainPart("dungeonsView") end },
-	{ id = "card", section = "BASICS", title = "At a quest giver",
-		text = "When you talk to an NPC, QuestLineage's own card shows the offer: the chain it belongs to, warnings (too high, closes another quest), the objectives and the rewards." },
-
-	{ id = "arrow", section = "TRAVELLING", title = "The arrow", needs = { "arrow" },
-		text = "It points at the quest you picked, along the roads, and counts the yards. Right-click it to stop it; drag it anywhere.",
-		target = function() return frameNamed("QuestLineageArrow") end },
-	{ id = "current", section = "TRAVELLING", title = "The steps window",
-		text = "Your route one step at a time: who to see and where, what to do there and what comes next. With no route it shows your current quest. The tab beside it opens the QuestLineage window.",
+	{ id = "window", title = "The QuestLineage window", needs = { "main" }, prepare = page("home"),
+		text = "Quests, chains, dungeons and loot each have a page on the rail. Every quest click also points the arrow at it.",
+		target = function() return mainPart("rail") or mainWindow() end },
+	{ id = "plan", title = "Plan", needs = { "main" }, prepare = page("adventure"),
+		text = "The quests around you as a route: pick up, do, hand in. Start guide, and the arrow leads stop by stop.",
+		target = function() local p = mainPart("adventurePage"); return (p and type(p.start) == "table" and p.start) or p or mainWindow() end },
+	{ id = "steps", title = "The steps window",
+		text = "Your route one step at a time: who to see, what to do and what comes next. The tabs beside it open QuestLineage and the settings.",
 		target = function() return frameNamed("QuestLineageSteps") end },
-	{ id = "adventure", section = "TRAVELLING", title = "Plan", needs = { "main" }, prepare = page("adventure"),
-		text = "A plan for the quests around you: pick up, do, turn in, nearest first, with nearby work before going back to hand in. Start it as a guide and the arrow leads stop by stop.",
-		target = function() return mainPart("adventurePage") or mainWindow() end },
-	{ id = "routes", section = "TRAVELLING", title = "My routes", needs = { "routes" },
-		text = "Up to ten routes: a new route never drops the running one, it waits here. Continue, keep waiting, stop or delete.",
-		target = function() return frameNamed("QuestLineageRoutes") end },
-	{ id = "where", section = "TRAVELLING", title = "The \"Where?\" bar",
-		text = "One click: the arrow turns to the nearest repair, inn, flight master, trainer or mailbox, and the world map marks it. Click again for the next one.",
-		target = function() return frameNamed("QuestLineageQuickBar") end },
-	{ id = "maps", section = "TRAVELLING", title = "On the maps",
-		text = "The way to your quest shows on the world map and the minimap, with your quest's objective areas. The Route page of the settings chooses how." },
-	{ id = "nearby", section = "TRAVELLING", title = "New quests nearby",
-		text = "While you travel, a card tells you about quests for your level around you that you have not taken yet. A click shows them in a window: what each asks, where it starts, what it gives." },
-
-	{ id = "actions", section = "EXTRAS", title = "Quest items and targets",
-		text = "A small panel for the current quest: its usable items as buttons, and the creatures it needs (with what they drop); a click targets one. Both can be bound to keys.",
-		target = function() return frameNamed("QuestLineageQuestActions") end },
-	{ id = "gear", section = "EXTRAS", title = "Your gear", needs = { "gear" },
-		text = "Every slot against your level, the quest rewards that beat what you wear, and the last auction house scan. At the auction house it opens beside it, where one click scans for upgrades to buy.",
+	{ id = "arrow", title = "The arrow", needs = { "arrow" },
+		text = "It points along the way you would walk and counts the distance. Drag it anywhere.",
+		target = function() return frameNamed("QuestLineageArrow") end },
+	{ id = "card", title = "At a quest giver",
+		text = "QuestLineage's card shows the quest: its chain, each task with where it is, and the rewards. Enter accepts." },
+	{ id = "gear", title = "Your gear", needs = { "gear" },
+		text = "C opens it beside the character window: each slot against its best known replacement, and where to get it.",
 		target = function() return frameNamed("QuestLineageGear") end },
-	{ id = "more", section = "EXTRAS", title = "And more",
-		text = "Ore veins and herbs around you on the maps (with Mining or Herbalism), a card at each level up naming your new class skills, quest badges on nameplates, quest items marked in your bags." },
-	{ id = "settings", section = "EXTRAS", title = "The settings", needs = { "settings" },
-		text = "Everything can be changed here, page by page. That is the end of the tour: have a good adventure!",
+	{ id = "settings", title = "The settings", needs = { "settings" },
+		text = "Everything can be changed here; /ql setup runs the setup again. Have a good adventure!",
 		target = function() return frameNamed("QuestLineageSettings") end },
 }
 local STEPS = QL.TOUR_STEPS
@@ -242,11 +202,17 @@ local function buildCard()
 	c.text:SetWidth(CARD_W - 32)
 	if c.text.SetWordWrap then c.text:SetWordWrap(true) end
 	c.text:SetJustifyH("LEFT")
-	c.body = CreateFrame("Frame", nil, c)
-	c.body:SetPoint("TOPLEFT", c.text, "BOTTOMLEFT", 0, -10)
-	c.body:SetSize(CARD_W - 32, 1)
-	c.body.parts = {}
-	c.dots = {}
+	-- the tutorial's own language: EN | TR at the top right
+	c.langs = {}
+	for i, lang in ipairs({ "en", "tr" }) do
+		local b = T.ModernButton(c, 34, 20)
+		b:SetPoint("TOPRIGHT", -14 - (2 - i) * 38, -10)
+		b:SetLabel(lang:upper())
+		b.lang = lang
+		b:SetScript("OnClick", function(self) tour.lang = self.lang; QL.TourRedraw() end)
+		c.langs[i] = b
+	end
+	c.kicker:SetPoint("TOPRIGHT", -96, -14)
 	-- the author's mark on the welcome card
 	if QL.Brand and QL.Brand.Badge then
 		c.brand = QL.Brand.Badge(c)
@@ -273,84 +239,6 @@ local function buildCard()
 	if UISpecialFrames then table.insert(UISpecialFrames, "QuestLineageTour") end
 	c:Hide()
 	return c
-end
-
--- Setup controls -----------------------------------------------------------------------------------
-
-local function clearBody()
-	for _, p in ipairs(card.body.parts) do p:Hide() end
-	card.body.parts = {}
-	card.body.used = card.body.used or {}
-	card.body.n = 0
-end
-
--- a choice button (lit while chosen); x/y inside the body
-local function choice(label, on, x, y, w, onClick, enabled)
-	local body = card.body
-	body.n = body.n + 1
-	local b = body.used[body.n]
-	if not b then b = button(body, w, 22); body.used[body.n] = b end
-	b:SetSize(w, 22)
-	b:ClearAllPoints()
-	b:SetPoint("TOPLEFT", body, "TOPLEFT", x, -y)
-	b:SetLabel((on and "✓ " or "") .. label)
-	b:SetActive(on and true or false)
-	b:SetEnabled(enabled ~= false)
-	b:SetAlpha(enabled == false and 0.45 or 1)
-	b:SetScript("OnClick", function() onClick(); QL.TourRedraw() end)
-	b:Show()
-	body.parts[#body.parts + 1] = b
-	return b
-end
-
-local SETUP = {}
-SETUP.lang = function()
-	local db = QL.DB()
-	local h = 0
-	choice("English", db.lang ~= "tr", 0, h, 145, function() QL.Set("lang", "en") end)
-	choice("Türkçe", db.lang == "tr", 153, h, 145, function() QL.Set("lang", "tr") end, QL.HasWoWTR and QL.HasWoWTR())
-	return 26
-end
-SETUP.route = function()
-	local db = QL.DB()
-	local y = 0
-	local shows = {
-		{ "both", "Line on both maps" }, { "icons", "Icons only" }, { "minimap", "Line: minimap only" },
-		{ "world", "Line: world map only" }, { "none", "Nothing on the maps" },
-	}
-	for i, s in ipairs(shows) do
-		local col = (i - 1) % 2
-		choice(L(s[2]), (db.routeShow or "both") == s[1], col * 153, y, 145, function() QL.Set("routeShow", s[1]) end)
-		if col == 1 then y = y + 26 end
-	end
-	y = y + 26 + 6
-	local styles = { { "glow", "Glowing" }, { "thin", "Thin solid" }, { "dashed", "Dashed" }, { "dotted", "Dotted" }, { "arrows", "Arrows" },
-		{ "sparkles", "Sparkles" }, { "footsteps", "Footsteps" }, { "chevrons", "Chevrons" }, { "rails", "Rails" }, { "beads", "Diamond beads" } }
-	for i, s in ipairs(styles) do
-		local col = (i - 1) % 2
-		choice(L(s[2]), (db.routeLineStyle or "glow") == s[1], col * 153, y, 145, function() QL.Set("routeLineStyle", s[1]) end)
-		if col == 1 then y = y + 26 end
-	end
-	return y + (#styles % 2 == 1 and 26 or 0)
-end
-SETUP.parts = function()
-	local db = QL.DB()
-	local parts = {
-		{ "quickBar", "The \"Where?\" bar" },
-		{ "questActions", "Quest items and targets" }, { "hideGameTracker", "Hide the game's quest tracker" },
-		{ "hideGameQuestFrame", "QuestLineage's window at quest givers (the game's hidden)" },
-	}
-	local y = 0
-	for _, p in ipairs(parts) do
-		local on = db[p[1]] ~= false
-		choice(L(p[2]), on, 0, y, CARD_W - 32, function()
-			QL.Set(p[1], not on)
-			-- QuestLineage's window at quest givers needs its quest card on
-			if p[1] == "hideGameQuestFrame" and not on then QL.Set("questCard", true) end
-		end)
-		y = y + 26
-	end
-	return y
 end
 
 -- Drawing a step --------------------------------------------------------------------------------------
@@ -387,29 +275,25 @@ local function place(step)
 	end
 end
 
-local SECTION = { WELCOME = "WELCOME", SETUP = "SETUP", BASICS = "BASICS", TRAVELLING = "TRAVELLING", EXTRAS = "EXTRAS" }
-
 local function draw()
 	local step = STEPS[tour.index]
 	if not step or not card then return end
 	tour.redrawing = true
 	local C = QL.Theme.C
-	card.kicker:SetText(L(SECTION[step.section] or step.section) .. "  ·  " .. tour.index .. "/" .. #STEPS)
+	card.kicker:SetText(L("TUTORIAL") .. "  ·  " .. tour.index .. "/" .. #STEPS)
 	card.title:SetText(L(step.title))
 	card.text:SetText(L(step.text))
-	clearBody()
-	local bodyH = step.setup and SETUP[step.setup] and SETUP[step.setup]() or 0
-	card.body:SetHeight(math.max(1, bodyH))
+	for _, b in ipairs(card.langs) do b:SetActive(b.lang == tour.lang) end
 	local last = tour.index == #STEPS
-	card.back:SetLabel(L("Back"))
+	card.back:SetLabel(L("Go back"))
 	card.back:SetShown(tour.index > 1)
-	card.next:SetLabel(L(tour.index == 1 and "Let's go" or (last and "Finish" or "Next")))
-	card.skip.text:SetText(L(tour.index == 1 and "Not now" or "Skip tour"))
+	card.next:SetLabel(L(last and "Finish" or "Next"))
+	card.skip.text:SetText(L("Skip"))
 	card.skip:SetShown(not last)
 	if card.brand then card.brand:SetShown(tour.index == 1) end
 	local textH = card.text:GetStringHeight() or 40
 	local titleH = card.title:GetStringHeight() or 18
-	card:SetHeight(14 + 12 + 6 + titleH + 8 + textH + (bodyH > 0 and (10 + bodyH) or 0) + 18 + 26 + 14 + (tour.index == 1 and 30 or 0))
+	card:SetHeight(14 + 12 + 6 + titleH + 8 + textH + 18 + 26 + 14 + (tour.index == 1 and 30 or 0))
 	card:Show()
 	place(step)
 	tour.redrawing = false
@@ -442,9 +326,10 @@ function QL.TourBack()
 	go(tour.index - 1)
 end
 
-function QL.StartTour(stepId)
+function QL.StartTour(stepId, lang)
 	if not CreateFrame then return false end
 	if not card then card = buildCard(); glow = buildGlow() end
+	tour.lang = (lang == "tr") and "tr" or "en" -- English unless the setup hands its language on
 	tour.active, tour.paused = true, false
 	tour.page = QL.DB().page
 	local start = 1
@@ -482,20 +367,6 @@ QL.Event("PLAYER_REGEN_ENABLED", function()
 	if not tour.active or not tour.paused then return end
 	tour.paused = false
 	go(math.max(1, tour.index))
-end)
-
--- The first start: once per account ---------------------------------------------------------------
-
-local entered = false
-QL.Event("PLAYER_ENTERING_WORLD", function()
-	if entered then return end
-	entered = true
-	if type(QuestLineageDB) == "table" and QuestLineageDB.tourDone then return end
-	local function begin()
-		if tour.active or (type(QuestLineageDB) == "table" and QuestLineageDB.tourDone) then return end
-		if QL.WhenIndexed then QL.WhenIndexed(function() pcall(QL.StartTour) end) else pcall(QL.StartTour) end
-	end
-	if C_Timer and C_Timer.After then C_Timer.After(4, begin) else begin() end
 end)
 
 -- the language changes the card's text: draw it again

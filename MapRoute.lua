@@ -174,11 +174,6 @@ end
 -- Data -----------------------------------------------------------------------------------------------
 
 function QL.MapRouteStops()
-	-- your own route (Paths.lua) while it is edited, followed or looked at
-	if QL.PathStops then
-		local ps, pinfo = QL.PathStops()
-		if ps then return ps, pinfo end
-	end
 	local stops = {}
 	-- while the arrow leads to your corpse the route's line steps aside: the corpse's own way and
 	-- tombstone are on the maps (Corpse.lua), and two lines to two places told two ways
@@ -233,17 +228,16 @@ function QL.MapRoutePoints(mapID, w, h)
 	out.info = info
 	if #stops == 0 then return out end
 	local map, px, py = QL.PlayerPosition()
-	-- a route only looked at or edited starts at its first stop, not at you
-	if map and px and not (info and info.custom and not info.following) then
+	if map and px then
 		local x, y = QL.ProjectToMap(map, px, py, mapID)
 		if x then out.player = { x * w, -y * h } end
 	end
 	for _, s in ipairs(stops) do
 		local x, y = QL.ProjectToMap(s.spot.map, s.spot.x, s.spot.y, mapID)
-		if x then out.stops[#out.stops + 1] = { x * w, -y * h, id = s.id, n = s.n, title = s.title, custom = s.custom, spot = s.spot } end
+		if x then out.stops[#out.stops + 1] = { x * w, -y * h, id = s.id, n = s.n, title = s.title, spot = s.spot } end
 	end
-	-- Each leg has its own path and cache entry. Manual detours still control leg one.
-	if QL.MapRoadPath and not (info and info.custom) and not (QL.DetourEditing and QL.DetourEditing()) then
+	-- Each leg has its own path and cache entry.
+	if QL.MapRoadPath then
 		out.roads = {}
 		local start = out.player and { map = map, x = px, y = py } or nil
 		for i, stop in ipairs(out.stops) do
@@ -258,17 +252,6 @@ function QL.MapRoutePoints(mapID, w, h)
 			start = stop.spot
 		end
 		out.road = out.roads[1]
-	end
-	-- the stop-over points of a detour drawn to the arrow's spot (Paths.lua), for the first leg
-	if QL.DetourVias and not (info and info.custom) then
-		local spot = QL.DetourSpot and QL.DetourSpot()
-		if spot then
-			out.vias = {}
-			for _, v in ipairs(QL.DetourVias(spot, QL.DetourEditing and QL.DetourEditing())) do
-				local x, y = QL.ProjectToMap(v.map, v.x, v.y, mapID)
-				if x then out.vias[#out.vias + 1] = { x * w, -y * h, i = v.i } end
-			end
-		end
 	end
 	return out
 end
@@ -384,8 +367,6 @@ local function buildLeg()
 		stops, info = { { spot = { map = wp.map, x = wp.x, y = wp.y }, title = L("Way mark"), waypoint = true } }, nil
 	end
 	if #stops == 0 then return nil end
-	-- your own route while you edit it: every stop (you are placing them); otherwise one leg
-	if info and info.custom and info.editing then return nil end
 	if not info then
 		local t = QL.ArrowTarget and QL.ArrowTarget()
 		if t and t.corpse then return nil end -- the way to your corpse is Corpse.lua's
@@ -402,19 +383,6 @@ local function buildLeg()
 	local key = spotKey(stop.spot)
 	if legState.key ~= key then legState = { key = key, from = 2, walkFrom = 2 } end
 	local pts
-	-- a detour drawn by hand bends the way
-	if QL.DetourVias then
-		local vias = QL.DetourVias(stop.spot)
-		if vias and #vias > 0 then
-			pts = { { wx, wy } }
-			for _, v in ipairs(vias) do
-				local c, x, y = toWorld(v.map, v.x, v.y)
-				if c == inst then pts[#pts + 1] = { x, y } end
-			end
-			pts[#pts + 1] = { tx, ty }
-			leg.source = "detour"
-		end
-	end
 	-- the walking path
 	if not pts and QL.WalkPathFor and type(inst) == "number" then
 		local walk, state = QL.WalkPathFor(stop.spot)
@@ -463,7 +431,7 @@ function QL.RouteLeg()
 		QL.Debug("route leg: " .. tostring(leg))
 		leg = nil
 		local okStops, stops, info = pcall(QL.MapRouteStops)
-		if okStops and stops and stops[1] and not (info and info.custom and info.editing) then
+		if okStops and stops and stops[1] then
 			leg = { stop = stops[1], info = info, source = "none" }
 		end
 	end
@@ -472,7 +440,7 @@ function QL.RouteLeg()
 end
 -- all: forget the kept paths too (tests; a fresh start)
 function QL.ClearRouteLeg(all) legCache, legAt = nil, nil; if all then legState = {} end end
-for _, m in ipairs({ "ROUTE_CHANGED", "ARROW_CHANGED", "SETTING_CHANGED", "PATH_CHANGED", "WALK_PATH_READY", "WAYPOINT_CHANGED" }) do
+for _, m in ipairs({ "ROUTE_CHANGED", "ARROW_CHANGED", "SETTING_CHANGED", "WALK_PATH_READY", "WAYPOINT_CHANGED" }) do
 	QL.On(m, function() legCache, legAt = nil, nil end)
 end
 
@@ -505,12 +473,10 @@ function QL.RoadDebug()
 	local map, x, y = QL.PlayerPosition()
 	local stops, info = QL.MapRouteStops()
 	local shown = WorldMapFrame and WorldMapFrame.GetMapID and WorldMapFrame:GetMapID() or map
-	QL.Chat(('road: player map=%s x=%s y=%s displayed=%s custom=%s'):format(tostring(map), tostring(x), tostring(y), tostring(shown), tostring(info and info.custom or false)))
+	QL.Chat(('road: player map=%s x=%s y=%s displayed=%s'):format(tostring(map), tostring(x), tostring(y), tostring(shown)))
 	local spot = stops and stops[1] and stops[1].spot
 	if not map or not x or not y or not spot then QL.Chat('road: player position or route stop unavailable'); return end
 	QL.Chat(('road: target map=%s x=%s y=%s'):format(tostring(spot.map), tostring(spot.x), tostring(spot.y)))
-	if info and info.custom then QL.Chat('road: custom path uses straight segments'); return end
-	if QL.DetourEditing and QL.DetourEditing() then QL.Chat('road: manual detour editing'); return end
 	local ok, path, why = pcall(QL.MapRoadPath, { map = map, x = x, y = y }, spot, shown)
 	if not ok then QL.Chat('road: error ' .. tostring(path)); return end
 	QL.Chat(path and ('road: ' .. #path .. ' points') or ('road: ' .. tostring(why or 'unavailable')))
@@ -756,26 +722,17 @@ local function badge()
 		b:SetScript("OnEnter", function(self)
 			local tip = QL.Tip()
 			tip:SetOwner(self, "ANCHOR_RIGHT")
-			if self.title then tip:AddLine(self.pathIndex and (self.title .. "  ·  " .. L("stop %d"):format(self.pathIndex)) or self.title, 1, 1, 1) end
-			if self.questId then QL.FillQuestTooltip(tip, self.questId) end
-			if self.pathIndex then
-				if QL.PathEditing and QL.PathEditing() then tip:AddLine(L("Drag: move · Right-click: remove"), 0.5, 0.5, 0.5) end
-			elseif self.questId then
+			if self.title then tip:AddLine(self.title, 1, 1, 1) end
+			if self.questId then
+				QL.FillQuestTooltip(tip, self.questId)
 				tip:AddLine(L("Click: open in QuestLineage"), 0.5, 0.5, 0.5)
 			end
 			tip:Show()
 		end)
 		b:SetScript("OnLeave", function() QL.Tip():Hide() end)
 		b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-		b:SetScript("OnClick", function(self, button)
-			if self.pathIndex then
-				if button == "RightButton" and QL.PathBadgeRemove then QL.PathBadgeRemove(self.pathIndex) end
-			elseif self.questId then
-				QL.Open(self.questId)
-			end
-		end)
-		b:SetScript("OnMouseDown", function(self, button)
-			if self.pathIndex and button == "LeftButton" and QL.PathBadgeDown then QL.PathBadgeDown(self.pathIndex) end
+		b:SetScript("OnClick", function(self)
+			if self.questId then QL.Open(self.questId) end
 		end)
 		badges[used.badge] = b
 	end
@@ -783,70 +740,7 @@ local function badge()
 	return b
 end
 
-local viaBadges, handles = {}, {}
-
--- a small round badge for a stop-over point (draggable while a detour is edited)
-local function viaBadge(n)
-	local T, C = QL.Theme, QL.Theme.HUD
-	local b = viaBadges[n]
-	if not b then
-		b = CreateFrame("Button", nil, overlay)
-		b:SetSize(18, 18)
-		b.disc = b:CreateTexture(nil, "ARTWORK")
-		b.disc:SetTexture(MEDIA .. "disc")
-		b.disc:SetAllPoints()
-		b.disc:SetVertexColor(QL.Theme.PanelA(0.95))
-		b.ring = b:CreateTexture(nil, "ARTWORK", nil, 1)
-		b.ring:SetTexture(MEDIA .. "ring")
-		b.ring:SetAllPoints()
-		b.ring:SetVertexColor(C.accent[1], C.accent[2], C.accent[3], 1)
-		b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-		b:SetScript("OnEnter", function(self)
-			local tip = QL.Tip()
-			tip:SetOwner(self, "ANCHOR_RIGHT")
-			tip:AddLine(L("Detour point %d"):format(self.viaIndex or 0), 1, 1, 1)
-			if QL.DetourEditing and QL.DetourEditing() then tip:AddLine(L("Drag: move · Right-click: remove"), 0.5, 0.5, 0.5) end
-			tip:Show()
-		end)
-		b:SetScript("OnLeave", function() QL.Tip():Hide() end)
-		b:SetScript("OnMouseDown", function(self, button)
-			if button == "LeftButton" and QL.DetourViaDown then QL.DetourViaDown(self.viaIndex) end
-		end)
-		b:SetScript("OnClick", function(self, button)
-			if button == "RightButton" and QL.DetourViaRemove then QL.DetourViaRemove(self.viaIndex) end
-		end)
-		viaBadges[n] = b
-	end
-	b:Show()
-	return b
-end
-
--- a faint handle in the middle of a line piece: drag it to bend the line there
-local function handle(n)
-	local C = QL.Theme.HUD
-	local h = handles[n]
-	if not h then
-		h = CreateFrame("Button", nil, overlay)
-		h:SetSize(16, 16)
-		h.ring = h:CreateTexture(nil, "ARTWORK")
-		h.ring:SetTexture(MEDIA .. "ring")
-		h.ring:SetAllPoints()
-		h.ring:SetVertexColor(C.accent[1], C.accent[2], C.accent[3], 1)
-		h.ring:SetAlpha(0.55)
-		h:SetScript("OnEnter", function(self) self.ring:SetAlpha(1) end)
-		h:SetScript("OnLeave", function(self) self.ring:SetAlpha(0.55) end)
-		h:SetScript("OnMouseDown", function(self, button)
-			if button == "LeftButton" and QL.DetourHandleDown then QL.DetourHandleDown(self.at) end
-		end)
-		handles[n] = h
-	end
-	h:Show()
-	return h
-end
-
 local function hideAll()
-	for _, b in ipairs(viaBadges) do b:Hide() end
-	for _, h in ipairs(handles) do h:Hide() end
 	for _, pool in ipairs({ glows, cores, dots, badges, sdots, sarrows, mlines, marrows, mouts, odots }) do
 		for _, o in ipairs(pool) do o:Hide() end
 	end
@@ -948,15 +842,10 @@ local function drawFocus(mapID, w, h, zoom)
 end
 
 -- The caption at the bottom of the map
-local function setCaption(info, first, editingDetour, vias)
+local function setCaption(info, first)
 	local C = QL.Theme.HUD
 	local text
-	if info and info.custom then
-		text = QL.Theme.Hex(C.accent) .. "QuestLineage|r  ·  " .. info.name
-		if info.following then text = text .. "  ·  " .. L("Stop %d/%d"):format(info.index, info.total) end
-		if info.length and info.length > 0 and QL.DistanceTextYards then text = text .. "  ·  " .. L("about %s in all"):format(QL.DistanceTextYards(info.length)) end
-		if info.editing then text = text .. "  ·  " .. L("Shift+click: add a stop") end
-	elseif info then
+	if info then
 		text = QL.Theme.Hex(C.accent) .. "QuestLineage|r  ·  " .. L("Route %d/%d"):format(info.index, info.total) .. "  ·  " .. QL.QuestTitle(info.next)
 		if info.length and info.length > 0 then text = text .. "  ·  " .. L("about %s in all"):format(QL.DistanceTextYards(info.length)) end
 	elseif first then
@@ -964,9 +853,6 @@ local function setCaption(info, first, editingDetour, vias)
 	end
 	local d = first and not first.title and first.id and QL.DistanceText and QL.DistanceText(first.id)
 	if d and text then text = text .. "  ·  " .. d end
-	if editingDetour then
-		text = QL.Theme.Hex(C.accent) .. "QuestLineage|r  ·  " .. L("Detour") .. "  ·  " .. L("%d points"):format(vias and #vias or 0) .. "  ·  " .. L("Shift+click: add a point · drag the line: bend it")
-	end
 	if caption and text then
 		caption:SetText(text)
 		caption.bg:SetWidth((caption:GetStringWidth() or 200) + 28)
@@ -1011,9 +897,8 @@ local function drawLegWorld(leg, mapID, w, h, mode)
 		place(b, bx * w, -by * h)
 		b.questId = s.id
 		b.title = s.title
-		b.pathIndex = s.custom and s.n or nil
 		b.num:SetText(tostring(s.n or ""))
-		if s.custom or not s.id then b.icon:Hide(); b.chip:Hide(); b.chipNum:Hide(); b.num:Show()
+		if not s.id then b.icon:Hide(); b.chip:Hide(); b.chipNum:Hide(); b.num:Show()
 		else stopFace(b, s.id, leg.info and s.n or nil, 18) end
 		b.ring:SetVertexColor(C.accent[1], C.accent[2], C.accent[3], 1)
 		b.halo:SetVertexColor(C.accent[1], C.accent[2], C.accent[3], 1)
@@ -1053,16 +938,10 @@ function QL.RefreshMapRoute()
 	local wayLeg = mode and QL.RouteLeg and QL.RouteLeg()
 	drawWaypoint(mapID, w, h, canvasScale(), wayLeg and wayLeg.waypoint)
 	drawFocus(mapID, w, h, canvasScale())
-	-- editing your own route or a detour needs its line, whatever the setting
-	local editingRoute = (QL.DetourEditing and QL.DetourEditing()) or (QL.PathStops and select(2, QL.PathStops()) and select(2, QL.PathStops()).editing)
-	if editingRoute then mode = "line" end
 	if not mode then return end
-	-- one leg, from you to the next point (your own route looked at or edited, and a detour being
-	-- edited, still draw every stop below)
-	if not editingRoute then
-		local leg = QL.RouteLeg()
-		if leg then drawLegWorld(leg, mapID, w, h, mode); return end
-	end
+	-- one leg, from you to the next point (every stop below only when no leg could be made)
+	local leg = QL.RouteLeg()
+	if leg then drawLegWorld(leg, mapID, w, h, mode); return end
 	local pts = QL.MapRoutePoints(mapID, w, h)
 	if #pts.stops == 0 then return end
 	local zoom = canvasScale()
@@ -1070,11 +949,9 @@ function QL.RefreshMapRoute()
 
 	-- the path: you -> stop 1 -> stop 2 ... (not drawn with icons only)
 	local prev = pts.player
-	local editingDetour = QL.DetourEditing and QL.DetourEditing()
-	local piece = 0
 	local iconsOnly = mode == "icons"
 	for k, s in ipairs(iconsOnly and {} or pts.stops) do
-		if pts.roads and pts.roads[k] and not (k == 1 and pts.vias and #pts.vias > 0) then
+		if pts.roads and pts.roads[k] then
 			for _, p in ipairs(pts.roads[k]) do
 				if prev then
 					local c, alpha = legColor(k)
@@ -1083,42 +960,9 @@ function QL.RefreshMapRoute()
 				prev = p
 			end
 		end
-		if k == 1 and pts.vias then
-			-- the first leg bends through the detour's points
-			for vn, v in ipairs(pts.vias) do
-				if prev then
-					local c, alpha = legColor(1)
-					segment(prev[1], prev[2], v[1], v[2], c, alpha, zoom, true)
-					piece = piece + 1
-					if editingDetour then
-						local hd = handle(piece)
-						hd:SetScale(1 / zoom)
-						hd:SetFrameLevel(overlay:GetFrameLevel() + 12)
-						hd.at = (pts.vias[vn - 1] and pts.vias[vn - 1].i or (v.i - 1)) + 1
-						place(hd, (prev[1] + v[1]) / 2, (prev[2] + v[2]) / 2)
-					end
-				end
-				local b = viaBadge(vn)
-				b:SetScale(1 / zoom)
-				b:SetFrameLevel(overlay:GetFrameLevel() + 14)
-				b.viaIndex = v.i
-				b:EnableMouse(editingDetour and true or false)
-				place(b, v[1], v[2])
-				prev = v
-			end
-		end
 		if prev then
 			local c, alpha = legColor(k)
 			segment(prev[1], prev[2], s[1], s[2], c, alpha, zoom, k == 1)
-			if k == 1 and editingDetour then
-				piece = piece + 1
-				local hd = handle(piece)
-				hd:SetScale(1 / zoom)
-				hd:SetFrameLevel(overlay:GetFrameLevel() + 12)
-				local last = pts.vias and pts.vias[#pts.vias]
-				hd.at = (last and last.i or 0) + 1
-				place(hd, (prev[1] + s[1]) / 2, (prev[2] + s[2]) / 2)
-			end
 		end
 		prev = s
 	end
@@ -1131,13 +975,11 @@ function QL.RefreshMapRoute()
 		place(b, s[1], s[2])
 		b.questId = s.id
 		b.title = s.title
-		b.pathIndex = s.custom and s.n or nil
 		b.num:SetText(tostring(s.n))
 		-- a quest stop shows what it asks (! pick up, ? hand in, swords/bag/hand/bubble), its number small
-		if s.custom then b.icon:Hide(); b.chip:Hide(); b.chipNum:Hide(); b.num:Show()
-		else stopFace(b, s.id, s.n, 18) end
-		-- the next stop leads (accent, pulsing); a route only looked at or edited has no "next"
-		local lead = k == 1 and not (pts.info and pts.info.custom and not pts.info.following)
+		stopFace(b, s.id, s.n, 18)
+		-- the next stop leads (accent, pulsing)
+		local lead = k == 1
 		local c = lead and C.accent or C.accent2
 		b.ring:SetVertexColor(c[1], c[2], c[3], 1)
 		b.halo:SetVertexColor(c[1], c[2], c[3], 1)
@@ -1168,7 +1010,7 @@ function QL.RefreshMapRoute()
 	end
 
 	-- caption
-	setCaption(pts.info, pts.stops[1], editingDetour, pts.vias)
+	setCaption(pts.info, pts.stops[1])
 end
 
 -- Flowing lights and the pulse: every frame, from the segments drawn last.
@@ -1289,7 +1131,7 @@ end
 QL.Event("PLAYER_LOGIN", function() pcall(hook) end)
 -- the world map may load later on some clients
 QL.Event("ADDON_LOADED", function(_, name) if name == "Blizzard_WorldMap" then pcall(hook) end end)
-for _, m in ipairs({ "ROUTE_CHANGED", "ARROW_CHANGED", "SETTING_CHANGED", "PATH_CHANGED", "WAYPOINT_CHANGED", "WALK_PATH_READY" }) do
+for _, m in ipairs({ "ROUTE_CHANGED", "ARROW_CHANGED", "SETTING_CHANGED", "WAYPOINT_CHANGED", "WALK_PATH_READY" }) do
 	QL.On(m, function() if overlay then pcall(QL.RefreshMapRoute) end end)
 end
 
@@ -1341,19 +1183,11 @@ function QL.MinimapRoutePoints(half)
 		return nx * half, ny * half
 	end
 	local out = {}
-	local hasDetour = false
-	-- a detour bends the first leg (only a quest route's first stop or the followed stop has one)
-	if mode == "line" and QL.DetourVias and not (info and info.editing) then
-		for _, v in ipairs(QL.DetourVias(stops[1].spot)) do
-			local x, y = offset(v)
-			if x then out[#out + 1] = { x = x, y = y, via = true }; hasDetour = true end
-		end
-	end
 	local previous = { map = map, x = px, y = py }
 	for i, s in ipairs(stops) do
 		local x, y = offset(s.spot)
 		if x then
-			if mode == "line" and previous and QL.MapRoadPath and not (info and info.custom) and not (i == 1 and (hasDetour or (QL.DetourEditing and QL.DetourEditing()))) then
+			if mode == "line" and previous and QL.MapRoadPath then
 				local ok, road = pcall(QL.MapRoadPath, previous, s.spot, map)
 				if ok and road then
 					-- Endpoints are already represented by the player and the numbered stop.
@@ -1707,7 +1541,7 @@ local function drawMinimapLeg(leg)
 		local s = leg.stop
 		b.ring:SetVertexColor(C.accent[1], C.accent[2], C.accent[3], 1)
 		b.num:SetText(leg.info and s.n and tostring(s.n) or "")
-		if s.id and not s.custom then stopFace(b, s.id, leg.info and s.n or nil, 11) else b.icon:Hide(); b.chip:Hide(); b.chipNum:Hide(); b.num:Show() end
+		if s.id then stopFace(b, s.id, leg.info and s.n or nil, 11) else b.icon:Hide(); b.chip:Hide(); b.chipNum:Hide(); b.num:Show() end
 		b:SetSize(14, 14)
 		b:SetAlpha(inside and 1 or 0.8)
 		b:ClearAllPoints()
@@ -1828,10 +1662,7 @@ function QL.RouteLineDebug()
 		chat(("drawing: ONE leg to the next point · source %s · %d points · walk state %s"):format(
 			tostring(leg.source), leg.pts and #leg.pts or 0, tostring(leg.walkState)))
 	else
-		chat("drawing: every stop (your own route is being edited, or nothing to draw)")
-	end
-	if info and info.custom then
-		chat(("your own route '%s' wins over the quest route (looked at / followed / edited); close the world map or the My route panel to leave it"):format(tostring(info.name)))
+		chat("drawing: every stop (no leg could be made, or nothing to draw)")
 	end
 	local half = Minimap and Minimap.GetWidth and ((Minimap:GetWidth() or 140) / 2) or 70
 	local mm = QL.MinimapRoutePoints(half)
