@@ -18,24 +18,29 @@ local L = QL.L
 local MEDIA = "Interface\\AddOns\\QuestLineage\\Media\\"
 
 QL.WHATS_NEW = {
-	version = "0.3.1",
+	version = "0.3.2",
 	slides = {
-		{ tag = "new", title = "A setup wizard", icon = "gear", chips = { "Setup", "EN | TR" },
+		{ tag = "new", title = "Does it fit your route?", icon = "nav_plan", chips = { "Steps window" },
 			points = {
-				"Five short pages: the language, how the way shows on the maps, the route line's look and what stays on your screen.",
-				"Every choice is applied at once; /ql setup opens it again any time.",
+				"Quests your route leaves out get a green, orange or red ring and one line why; hover for level, creatures and the way it adds.",
+				"\"Add the ones that fit\" adds only the green ones.",
 			},
-			try = function() if QL.ShowSetup then QL.ShowSetup() end end },
-		{ tag = "new", title = "A short tutorial", icon = "nav_home", chips = { "8 steps" },
+			try = function() if QL.RefreshSteps then QL.RefreshSteps() end end },
+		{ tag = "new", title = "Home shows your log", icon = "nav_home", chips = { "Home" },
 			points = {
-				"Eight steps that light the real windows: the minimap button, the main window, Plan, the steps window, the arrow, the quest card, your gear and the settings.",
-				"An EN | TR switch on its card; /ql tour starts it again.",
+				"The window opens on Home: your level and pace, your log by group, quests to hand in and to take close by.",
+				"Tiles for gear, the class trainer and a dungeon for your level.",
 			},
-			try = function() if QL.StartTour then QL.StartTour() end end },
-		{ tag = "better", title = "A cleaner world map", icon = "nav_zones", chips = { "Map" },
+			try = function() if QL.ShowPage then QL.ShowPage("home") end end },
+		{ tag = "better", title = "A route that ends well", icon = "nav_zones", chips = { "Steps" },
 			points = {
-				"The \"My route\" panel and the \"Map marks\" key are gone from the world map.",
-				"The route line already follows the way you would walk by itself; the marks explain themselves on hover.",
+				"A finished route shows what it gave you and what is left to hand in.",
+				"The stop says what to do and how far; a quest handed in elsewhere says who and where.",
+			} },
+		{ tag = "better", title = "Settings you can read", icon = "gear", chips = { "Settings" },
+			points = {
+				"One short line per setting; the long text is an (i) tooltip.",
+				"Quest tools mark the target with a star above it.",
 			},
 			try = function() if QL.OpenOptions then QL.OpenOptions("route") end end },
 	},
@@ -43,7 +48,7 @@ QL.WHATS_NEW = {
 
 -- "NEW" dots on the features themselves (QL.NewDot): a key per spot, shown for this version only
 QL.NEW_SPOTS = {
-	optionsSetup = { version = "0.3.1", tip = "Run the setup again, or start the tutorial" },
+	optionsRoutePlan = { version = "0.3.2", tip = "New: creature levels and route order settings" },
 }
 
 local TAGS = { new = "NEW", better = "BETTER", fix = "FIX" }

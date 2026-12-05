@@ -282,6 +282,20 @@ local function stepper(parent, key, min, max, step, show)
 	return s
 end
 
+-- A stop of a plan is done when every step of it is: its quest is past that stage (or finished), or the
+-- step was ticked by hand in the Steps window. (Same rule as Steps.lua's gameDone.)
+function QL.AdventureStopDone(stop, ctx)
+	if not stop or not stop.steps or #stop.steps == 0 then return false end
+	local rank = QL.PLAN_RANK or { pickup = 1, objective = 2, turnin = 3 }
+	for _, st in ipairs(stop.steps) do
+		local now = QL.QuestStage and QL.QuestStage(st.id, ctx)
+		local done = now == nil or (rank[now] or 0) > (rank[st.stage] or 0)
+		if not done and QL.StepTicked and QL.StepTicked(st.id, st.stage) then done = true end
+		if not done then return false end
+	end
+	return true
+end
+
 local function newRow(i)
 	local T, C = QL.Theme, QL.Theme.C
 	local list = page.list.child
@@ -302,6 +316,12 @@ local function newRow(i)
 	row.ring:SetSize(34, 34)
 	row.ring:SetPoint("CENTER", row.node, "CENTER")
 	row.ring:Hide()
+	row.tick = row:CreateTexture(nil, "OVERLAY")
+	row.tick:SetTexture(MEDIA .. "step_check")
+	row.tick:SetSize(12, 12)
+	row.tick:SetPoint("CENTER", row.node, "TOPRIGHT", -2, -2)
+	row.tick:SetVertexColor(QL.Theme.STATUS.done[1], QL.Theme.STATUS.done[2], QL.Theme.STATUS.done[3], 1)
+	row.tick:Hide()
 	row.number = T.Text(row, 12, C.bg, nil, true)
 	row.number:SetPoint("CENTER", row.node, "CENTER", 0, 0)
 	row.number:SetJustifyH("CENTER")
@@ -389,10 +409,10 @@ local function newRow(i)
 	end)
 	row.remove:HookScript("OnLeave", function() QL.Tip():Hide() end)
 	local function controls(on)
-		local edit = on and row.kind == "stop"
+		local edit = on and row.kind == "stop" and not page.running
 		row.up:SetShown(edit); row.down:SetShown(edit)
-		row.remove:SetShown(on)
-		row.next:SetShown(not on and row.stopIndex == 1)
+		row.remove:SetShown(on and not page.running)
+		row.next:SetShown(not on and row.stopIndex ~= nil and row.stopIndex == (page.nextStop or 1) and not row.stopDone)
 	end
 	row.controls = controls
 	row:SetScript("OnEnter", function(self)
@@ -406,6 +426,7 @@ local function newRow(i)
 		for _, s in ipairs(steps) do
 			if not seen[s.id] then seen[s.id] = true; questReasonLines(tip, s.id, plan and plan.info[s.id]) end
 		end
+		if self.stopDone then tip:AddLine(L("Done"), 0.13, 0.77, 0.37) end
 		tip:AddLine(L("Click: see the quests of this stop"), 0.5, 0.5, 0.5)
 		tip:Show()
 	end)
@@ -503,6 +524,7 @@ local function trayRow(i)
 		page.included[id] = true
 		saveExcluded()
 		page.plan, page.edited = nil, false
+		page.runPlan, page.runToken = nil, nil
 		QL.RenderWindow(false)
 	end)
 	r.add:HookScript("OnEnter", function(self)
@@ -601,6 +623,7 @@ function QL.BuildAdventure(f, left, top)
 	page.generate:SetPoint("LEFT", page.stepRadius, "RIGHT", 14, 0)
 	page.generate:SetScript("OnClick", function()
 		page.plan, page.edited = nil, false
+		page.runPlan, page.runToken = nil, nil
 		if QL.AdventureControlsChanged then QL.AdventureControlsChanged() else QL.RenderWindow(false) end
 	end)
 	do
@@ -622,6 +645,7 @@ function QL.BuildAdventure(f, left, top)
 	page.update:SetActive(true)
 	page.update:SetScript("OnClick", function()
 		page.plan, page.edited = nil, false
+		page.runPlan, page.runToken = nil, nil
 		QL.RenderWindow(false)
 	end)
 	page.update:Hide()
@@ -686,7 +710,7 @@ function QL.BuildAdventure(f, left, top)
 	local since, clock = 0, 0
 	page:SetScript("OnUpdate", function(_, elapsed)
 		clock = clock + (elapsed or 0)
-		local nb = page.badges[1]
+		local nb = page.badges[page.nextStop or 1]
 		if nb and nb:IsShown() and nb.halo then nb.halo:SetAlpha(0.18 + 0.22 * (0.5 + 0.5 * math.sin(clock * 3))) end
 		since = since + (elapsed or 0)
 		if since < REBUILD_EVERY then return end
@@ -703,7 +727,7 @@ end
 
 -- walked far enough from where the plan was made: make it again (or offer to)
 function QL.AdventureCheckMove()
-	if not page or not page:IsShown() or not page.plan or not page.builtAt then return end
+	if not page or not page:IsShown() or not page.plan or not page.builtAt or page.running then return end
 	local here = worldHere()
 	local from = page.builtPos
 	if not here or not from or here.inst ~= from.inst then return end
@@ -724,6 +748,16 @@ end
 
 -- the plan to show now: kept, made again, or kept with an update offered
 local function currentPlan(ctx)
+	-- a route started from this page runs: its plan stays as it was (the stops done fade in place)
+	if page.runPlan then
+		if QL.RouteActive and QL.RouteActive() and QL.RouteToken and QL.RouteToken() == page.runToken then
+			page.plan, page.running = page.runPlan, true
+			page.updateAvailable = false
+			return page.plan
+		end
+		page.runPlan, page.runToken, page.plan = nil, nil, nil
+	end
+	page.running = false
 	if not page.plan then buildPlan(ctx); return page.plan end
 	local changed = page.dirty or page.moved or page.planStamp ~= stamp(ctx) or planStale(page.plan, ctx)
 	if not changed then return page.plan end
@@ -788,7 +822,7 @@ function QL.AdventureHighlight(i)
 			b.disc:SetSize(22 * k, 22 * k)
 			b.ring:SetSize(26 * k, 26 * k)
 			b.halo:SetSize(40 * k, 40 * k)
-			b.halo:SetShown(on or n == 1)
+			b.halo:SetShown(on or n == (page.nextStop or 1))
 			if on then b.halo:SetAlpha(0.45) end
 		end
 	end
@@ -833,7 +867,8 @@ function QL.AdventureStartWith(ids, steps)
 	local win = rawget(_G, "QuestLineageFrame")
 	local function begin()
 		if QL.StartRoute(ids, false, nil, steps) == false then return end
-		page.plan = nil
+		-- the plan that started the route stays on this page while it runs (done stops fade in place)
+		page.runPlan, page.runToken = page.plan, QL.RouteToken and QL.RouteToken() or nil
 		if win then win:Hide() end
 		announce(L("Guide started: %d quests are in your route."):format(#ids))
 	end
@@ -849,7 +884,7 @@ function QL.AdventureStartWith(ids, steps)
 	end
 	QL.Theme.Confirm(L("A ROUTE IS RUNNING"), text, L("Add to the route"), function()
 		QL.MergeIntoRoute(ids, steps)
-		page.plan = nil
+		page.runPlan, page.runToken = page.plan, QL.RouteToken and QL.RouteToken() or nil
 		if win then win:Hide() end
 		announce(L("%d quests were added to your route."):format(#ids))
 	end, room and L("Start as a new route") or nil, room and begin or nil)
@@ -915,7 +950,8 @@ local function drawMap(plan)
 			local c = stageColor(stop.steps[1] and stop.steps[1].stage)
 			b.disc:SetVertexColor(c[1], c[2], c[3], 1)
 			b.halo:SetVertexColor(c[1], c[2], c[3], 1)
-			b.halo:SetShown(i == 1)
+			b.halo:SetShown(i == (page.nextStop or 1))
+			b:SetAlpha(page.stopDone and page.stopDone[i] and 0.4 or 1)
 			b.text:SetText(tostring(i))
 			b.disc:SetSize(22, 22); b.ring:SetSize(26, 26); b.halo:SetSize(40, 40)
 			b:ClearAllPoints()
@@ -1067,6 +1103,14 @@ local function drawTimeline(plan, ctx)
 	local T, C = QL.Theme, QL.Theme.C
 	for _, row in ipairs(page.rows) do row:Hide(); row.rail:Hide() end
 	page.unplacedHead:Hide()
+	-- a running route's plan: the stops done fade in place, the first one left is next
+	page.stopDone, page.nextStop = {}, nil
+	if page.running then
+		for i, stop in ipairs(plan.stops) do
+			page.stopDone[i] = QL.AdventureStopDone(stop, ctx)
+			if not page.stopDone[i] and not page.nextStop then page.nextStop = i end
+		end
+	end
 	local list = page.list.child
 	local width = TIMELINE_W - 8
 	local y, n = 0, 0
@@ -1084,6 +1128,11 @@ local function drawTimeline(plan, ctx)
 	for i, stop in ipairs(stops) do
 		local r = row("stop")
 		r.stopIndex, r.stop, r.questId, r.unplaced = i, stop, stop.steps[1].id, nil
+		local faded = page.stopDone[i] == true
+		r.stopDone = faded
+		r:SetAlpha(faded and 0.45 or 1)
+		r.rail:SetAlpha(faded and 0.4 or 1)
+		r.tick:SetShown(faded)
 		local stage = stop.steps[1].stage
 		local c = stageColor(stage)
 		r.node:SetVertexColor(c[1], c[2], c[3], 1)
@@ -1177,6 +1226,7 @@ local function drawTimeline(plan, ctx)
 		for _, u in ipairs(plan.unplaced) do
 			local r = row("unplaced")
 			r.stopIndex, r.stop, r.questId, r.unplaced = nil, nil, u.id, u
+			r.stopDone = false; r:SetAlpha(1); r.rail:SetAlpha(1); r.tick:Hide()
 			r.node:SetVertexColor(C.dim[1], C.dim[2], C.dim[3], 0.6)
 			r.number:SetText("?")
 			r.title:SetText(T.Hex(C.dim) .. L(STAGE_VERB[u.stage]) .. ":|r " .. QL.QuestTitle(u.id))
@@ -1315,7 +1365,12 @@ function QL.RenderAdventure()
 	do
 		page.tags = page.tags or {}
 		local words = {
-			L("%d quests"):format(nq), L("%d stops"):format(#plan.stops),
+			L("%d quests"):format(nq), (function()
+				if not page.running then return L("%d stops"):format(#plan.stops) end
+				local done = 0
+				for _, stop in ipairs(plan.stops) do if QL.AdventureStopDone(stop, ctx) then done = done + 1 end end
+				return L("%d/%d stops done"):format(done, #plan.stops)
+			end)(),
 			(#plan.stops > 0) and ("~" .. QL.FormatDistance(plan.total or 0) .. " " .. L("straight line")) or nil,
 			(fc and fc.xp > 0) and (QL.XPText(fc.xp) .. (fc.unknown > 0 and " +?" or "")) or nil,
 		}
@@ -1359,7 +1414,8 @@ function QL.RenderAdventure()
 			end
 		end
 	end
-	local can = #plan.stops > 0 and not stale
+	local can = #plan.stops > 0 and not stale and not page.running
+	page.start:SetLabel(page.running and L("Guide running") or L("Start guide"))
 	page.start:SetEnabled(can)
 	page.start:SetAlpha(can and 1 or 0.5)
 	drawTimeline(plan, ctx)
@@ -1377,6 +1433,7 @@ local PLAN_SETTINGS = { routeForecast = true, adventureAvailable = true, planLev
 QL.On("SETTING_CHANGED", function(key)
 	if page and PLAN_SETTINGS[key] then
 		page.plan, page.edited = nil, false
+		page.runPlan, page.runToken = nil, nil
 	end
 	if page and (key == "routeLineStyle" or key == "routeLineWidth" or key == "routeLineColorMode" or key == "routeLineColor") then page.mapShown = nil end
 end)

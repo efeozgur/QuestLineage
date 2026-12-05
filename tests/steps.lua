@@ -34,7 +34,7 @@ local offRoute = false
 QL.RouteOff = function() return offRoute end
 QL.QuestStageTarget = function(id, stage)
 	if id == 12 and stage == "objective" then return nil end -- the database knows no place
-	local who = ({ [10] = "Bob", [11] = "Alice", [12] = "Boars" })[id]
+	local who = ({ [10] = "Bob", [11] = "Alice", [12] = "Boars", [20] = "Carl", [21] = "Dora" })[id]
 	return { kind = stage, label = stage .. ": " .. who, who = who, points = { { map = 1, x = 0.4, y = 0.5 } } }
 end
 QL.QuestsForecast = function() return { xp = 1200, unknown = 1, gain = { levels = 0.4, level = 10, frac = 0.4 } } end
@@ -187,5 +187,44 @@ Eq(m.stop, nil, "no stop")
 Eq(m.progress, nil, "no progress bar")
 routeOn = true
 Eq(QL.StepsActive(), true, "the window always stands in for the quest window")
+
+-- seen in game: the route re-ordered itself (a hand-in waits while other work is near), so the arrow
+-- led to a pick-up while the window still showed the hand-in. The window follows the route's order.
+do
+	local savedSteps, savedInfo, savedStage = QL.RouteSteps, QL.RouteInfo, {}
+	for k, v in pairs(stageNow) do savedStage[k] = v end
+	-- quests 20 (ready to hand in) and 21 (to pick up); the plan had 20's hand-in first
+	local st = {
+		{ id = 20, stage = "turnin", stop = 1 }, { id = 21, stage = "pickup", stop = 2 },
+		{ id = 21, stage = "objective", stop = 3 }, { id = 21, stage = "turnin", stop = 4 },
+	}
+	stageNow[20], stageNow[21] = "turnin", "pickup"
+	QL.RouteSteps = function() return st end
+	QL.RouteInfo = function() return { index = 1, total = 2, order = { 21, 20 } } end -- the arrow: pick up 21 first
+	QL.QuestLevel = function(id) return 10 end
+	local m2 = QL.StepModel(ctx)
+	Eq(m2.stops[2].steps[1].id, 20, "the hand-in stop is second now")
+	Eq(m2.stop.lead.id, 21, "the current stop is the pick-up of quest 21, where the arrow goes")
+	Eq(m2.stop.lead.stage, "pickup", "a pick-up, not the hand-in")
+	Eq(m2.stop.verb, "pickup", "its words say Pick up")
+	Eq(m2.next and m2.thenAll[1].index, 2, "the hand-in comes after it")
+	-- the plan's own order (nothing re-ordered): as before
+	QL.RouteInfo = function() return { index = 1, total = 2, order = { 20, 21 } } end
+	m2 = QL.StepModel(ctx)
+	Eq(m2.stop.lead.id, 20, "the plan's order: the hand-in first")
+	-- stops with only later steps keep their places (21's hand-in stays last)
+	local last = m2.stops[#m2.stops]
+	Eq(last.steps[1].id, 21, "quest 21's later stops stay behind")
+	Eq(last.steps[1].stage, "turnin", "its hand-in last")
+	-- a done stop stays first
+	stageNow[20] = nil
+	QL.RouteInfo = function() return { index = 1, total = 2, order = { 21 } } end
+	m2 = QL.StepModel(ctx)
+	Eq(m2.stops[1].done, true, "a finished stop stays first")
+	Eq(m2.stop.lead.id, 21, "and the open one is the arrow's quest")
+	QL.RouteSteps, QL.RouteInfo = savedSteps, savedInfo
+	for k in pairs(stageNow) do stageNow[k] = savedStage[k] end
+	stageNow[20], stageNow[21] = nil, nil
+end
 
 print("steps: ok")

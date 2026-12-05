@@ -2739,7 +2739,39 @@ do
 	f:Show(); QL.ShowPage('adventure')
 	f.adventurePage.start.scripts.OnClick(f.adventurePage.start)
 	Check(QL.RouteActive() and #QL.RouteInfo().order == 2, 'starting the guide creates a real route')
+	-- the plan that started the route stays while it runs; a stop done fades in place (PoleFoto/onizleme-plan-soluk.png)
+	do
+		local ap = f.adventurePage
+		local planNow = ap.plan
+		Check(planNow ~= nil and ap.runPlan == planNow, "the plan that started the route is kept")
+		local realStage = QL.QuestStage
+		-- quest 2 is done (handed in), quest 3 still to do
+		QL.QuestStage = function(id) if id == 2 then return nil end return realStage(id, ctx) end
+		f:Show(); QL.ShowPage('adventure')
+		Check(ap.plan == planNow, "the plan is not made again while the route runs")
+		Check(ap.running == true, "the page knows a route runs")
+		Check(ap.rows[1].stopDone == true and ap.rows[1].number.text == "1", "stop 1 stays, numbered 1, marked done")
+		Check(ap.rows[1].tick:IsShown(), "with a tick")
+		Eq(ap.rows[1].alpha, 0.45, "and faded")
+		Check(ap.rows[2].stopDone ~= true and ap.rows[2].alpha ~= 0.45, "stop 2 is not faded")
+		Eq(ap.nextStop, 2, "the next stop is the first one left")
+		ap.rows[1].controls(true)
+		Check(not ap.rows[1].up:IsShown() and not ap.rows[1].remove:IsShown(), "no edit buttons while the route runs")
+		ap.rows[2].controls(false)
+		Check(ap.rows[2].next:IsShown(), "NEXT on stop 2")
+		Check(not ap.rows[1].next:IsShown(), "not on the done stop")
+		Eq(ap.start.label.text, "Guide running", "the start button says so")
+		Eq(ap.start.enabled, false, "and is off")
+		Check(QL.AdventureStopDone({ steps = { { id = 2, stage = "objective" }, { id = 2, stage = "turnin" } } }, ctx), "a quest that is finished: its stop is done")
+		-- Refresh: a new plan again
+		ap.generate.scripts.OnClick(ap.generate)
+		Check(ap.runPlan == nil, "Refresh lets the plan go")
+		QL.QuestStage = realStage
+	end
 	QL.StopRoute()
+	f.adventurePage.plan = nil
+	f:Show(); QL.ShowPage('adventure')
+	Eq(f.adventurePage.running, false, "no route: the preview page")
 	QL.BuildGuidePlan, QL.Context = oldBuild, oldCtx
 end
 
@@ -3825,7 +3857,7 @@ do
 	Check(w and w.shown, "the window shows")
 	Eq(QL.whatsNewShown.index, 1, "on the first page")
 	Eq(w.title.text, "QuestLineage has been updated", "its heading")
-	Eq(w.slideTitle.text, "A setup wizard", "the first page's title: the release's headline")
+	Eq(w.slideTitle.text, "Does it fit your route?", "the first page's title: the release's headline")
 	Check(n <= 4, "four pages at most")
 	for _, sl in ipairs(QL.WHATS_NEW.slides) do Check(#sl.points >= 2 and #sl.points <= 3, "two or three short points: " .. sl.title) end
 	Check(w.points[1].text.text ~= "", "with its points")
@@ -3906,7 +3938,7 @@ do
 		local b = _G["QuestLineageOptionsPage" .. i]
 		if b and b.newDot then found = found + 1; side = b end
 	end
-	Eq(found, 1, "the settings page with this version's new buttons is marked new (General)")
+	Eq(found, 1, "the settings page with this version's new buttons is marked new (Route)")
 	Eq(side.newDot.shown, true, "shown after an update")
 	side.newDot.scripts.OnEnter(side.newDot)
 	side.newDot.scripts.OnLeave(side.newDot)

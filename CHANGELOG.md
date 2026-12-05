@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.3.2 (2026-12-05)
+
+A clearer steps window, a fit check for the quests your route leaves out, a richer Home page and a settings page you can read.
+
+### New
+- **Does a quest fit your route?** In the steps window the quests of your log that the route does not take now show a coloured ring (green fits, orange look first, red does not) and one line why ("On your way · ~+80 yd", "Creatures Lv 36 elite", "In another zone: Stonetalon"), best fits first. Hover a row for the quest and a ROUTE FIT list (level, creatures, the way it adds, dungeon) with a verdict. "Add the ones that fit" adds only the green ones. Someone new to QuestLineage starts with a full log: this is where they decide.
+- **A route that ends with a card.** When the last stop is done the steps window shows "Route complete": quests, XP (an estimate), time, the levels it took you through, what is left to hand in elsewhere and in your log, and buttons for a new route of those, a new plan and Close.
+- **The steps window says more.** The stop's head has a line "Turn in · 3 quests · ~45 yd" (click it to point the arrow there); a quest to hand in elsewhere names who takes it and where (click: the arrow turns there, "+ Add" puts it in the route); the bar says what it counts ("Route · 8/8 stops"), the level forecast has its own line, and the tab shows the zone instead of "Route 29".
+- **Home has your log at a glance.** The main window now opens on Home's Home tab, with cards for your level (this session's XP, pace, where your log takes you: estimates), your log (ready to hand in, above your level, creatures too high, grey, in another zone; "Plan from your log"), quests ready to hand in (a hand-in route) and to take close by, and tiles for gear, the class trainer and a dungeon for your level.
+- **Creature levels in plans.** Quests whose creatures are far above you (setting, 3 levels by default, elites count more) stay out of a new plan and are listed apart; quests already in your log are kept with a warning.
+- **Route order.** A quest well above your level waits while easier work is left (setting), and a quest you add to a running route goes where it lengthens the way least instead of at the end. "+ Add" is on the quests the route does not take.
+- **Quest tools mark the target.** Clicking a target in the quest tools panel marks the nearest one in range with a star (a raid target icon above it, a bit bigger) and selects it.
+- **The settings page can be read.** Each setting has one short line, its long description is an (i) tooltip; sliders show their value on the right; crowded groups are split.
+
+### Better
+- The forecast card on the Plan page sits left of "My routes" and never over the tags.
+- Route lines are hidden while you fly.
+- The tabs and the sort buttons on the Quests page no longer overlap.
+
+### Fixed
+- A route could show 100% and never end when a quest had joined it without a step.
+
 ## 0.3.1 (2026-12-05)
 
 A setup wizard and a short tutorial, and a cleaner world map.

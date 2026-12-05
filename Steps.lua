@@ -113,8 +113,8 @@ end
 -- who and where for a stop: the first step still to do, its person (pick up, turn in) or the names
 -- of its objectives, the zone of its nearest place, and that place; known = a place was found
 local function placeOf(stop)
-	local step
-	for _, s in ipairs(stop.steps) do if not s.done then step = s; break end end
+	local step = stop.lead
+	if not step then for _, s in ipairs(stop.steps) do if not s.done then step = s; break end end end
 	step = step or stop.steps[1]
 	if not step then return nil, nil, nil, false end
 	local t = QL.QuestStageTarget and QL.QuestStageTarget(step.id, step.stage)
@@ -192,6 +192,40 @@ function QL.StepsAvailableNearby(ctx)
 	return out
 end
 
+-- The route re-orders itself nearest first when a quest changes stage (turn-ins wait while other work
+-- is near), but route.steps keeps the plan's first order: the arrow then led to a pick-up while the
+-- window still showed a hand-in. This puts the stops the quests are at NOW (a stop with an open step
+-- of a quest's current stage) in the order of `order` (route.plan, the quests as the arrow visits
+-- them); stops with only later steps (a hand-in of a quest still at its work) keep their places, and
+-- done stops stay first. Such a stop's `lead` is its step of the quest that comes first in `order`
+-- (its person, place and verb follow it). Stable; pure apart from QL.QuestStage.
+--   stops: { {steps = { {id, stage, done} }, done} }; -> a new list
+function QL.StepsOrderStops(stops, order, ctx)
+	local at = {}
+	for i, id in ipairs(order or {}) do at[id] = i end
+	local out, slots, movable = {}, {}, {}
+	for n, stop in ipairs(stops) do
+		out[n] = stop
+		stop.lead = nil
+		if not stop.done then
+			local key
+			for _, s in ipairs(stop.steps) do
+				local pos = at[s.id]
+				if not s.done and pos and QL.QuestStage and QL.QuestStage(s.id, ctx) == s.stage and (not key or pos < key) then
+					key, stop.lead = pos, s
+				end
+			end
+			if key then slots[#slots + 1] = n; movable[#movable + 1] = { stop = stop, key = key, n = n } end
+		end
+	end
+	table.sort(movable, function(a, b)
+		if a.key ~= b.key then return a.key < b.key end
+		return a.n < b.n
+	end)
+	for i, slot in ipairs(slots) do out[slot] = movable[i].stop end
+	return out
+end
+
 function QL.StepModel(ctx)
 	ctx = ctx or QL.Context()
 	local info = QL.RouteActive and QL.RouteActive() and QL.RouteInfo and QL.RouteInfo()
@@ -236,8 +270,13 @@ function QL.StepModel(ctx)
 			totalSteps = totalSteps + 1
 			if s.done then doneSteps = doneSteps + 1 else stop.done = false end
 		end
+	end
+	-- the stops in the order the route follows now (the arrow's order), not the plan's first order
+	if info and info.order then stops = QL.StepsOrderStops(stops, info.order, ctx) end
+	for _, stop in ipairs(stops) do
 		stop.person, stop.zone, stop.point, stop.known, stop.dist = placeOf(stop)
 		-- what to do here: the first open step's kind, and how many open steps of that kind
+		if stop.lead then stop.verb, stop.verbCount = stop.lead.stage, 0 end
 		for _, s in ipairs(stop.steps) do
 			if not s.done then
 				if not stop.verb then stop.verb, stop.verbCount = s.stage, 0 end
@@ -653,8 +692,8 @@ local function build()
 	frame.map:SetPoint("RIGHT", frame.search, "LEFT", -6, 0)
 	frame.skip = iconButton(frame, "step_skip", function()
 		local stop = lastModel and lastModel.stops[lastModel.current]
-		local step
-		for _, s in ipairs(stop and stop.steps or {}) do if not s.done then step = s; break end end
+		local step = stop and stop.lead
+		if not step then for _, s in ipairs(stop and stop.steps or {}) do if not s.done then step = s; break end end end
 		if step and QL.PostponeCurrent then QL.PostponeCurrent(step.id) end
 	end, L("Do this stop later: it goes to the end of the route"))
 	frame.skip:SetPoint("RIGHT", frame.map, "LEFT", -6, 0)
@@ -678,8 +717,8 @@ local function build()
 		if not stop then return end
 		local isCurrent = lastModel and lastModel.stops[lastModel.current] == stop
 		if isCurrent and QL.RouteOff and QL.RouteOff() and QL.ResumeRoute then QL.ResumeRoute(); QL.RefreshSteps(); return end
-		local step
-		for _, s in ipairs(stop.steps) do if not s.done then step = s; break end end
+		local step = stop.lead
+		if not step then for _, s in ipairs(stop.steps) do if not s.done then step = s; break end end end
 		if step and QL.SetArrowTarget then QL.SetArrowTarget(step.id) end
 		QL.RefreshSteps()
 	end)
@@ -1782,6 +1821,14 @@ function QL.StepsDebug(arg)
 	local m = QL.StepModel()
 	if m then
 		chat(("  stops: %d · current: %d · steps %d/%d done"):format(m.total, m.current, m.progress.done, m.progress.total))
+		-- the arrow's quest and the stop the window calls current: they should be the same
+		local arrow = QL.ArrowQuest and QL.ArrowQuest()
+		local first
+		first = m.stop and m.stop.lead
+		for _, st in ipairs(not first and m.stop and m.stop.steps or {}) do if not st.done then first = st; break end end
+		chat(("  arrow: %s · window's current stop: %s (%s)%s"):format(tostring(arrow and QL.QuestTitle(arrow)),
+			tostring(first and QL.QuestTitle(first.id)), tostring(first and first.stage),
+			(arrow and first and arrow ~= first.id and not (QL.RouteOff and QL.RouteOff())) and " · DIFFERENT" or ""))
 		-- a route quest with no step in the list: the window cannot show it, and the route cannot end
 		-- while it is there (it ends when every quest of route.ids is done)
 		local info = QL.RouteInfo and QL.RouteInfo()
