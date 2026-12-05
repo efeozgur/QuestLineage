@@ -134,6 +134,29 @@ local function plans13(p)
 end
 QL.DB().planLevelAbove = 10
 Eq(plans13(QL.BuildGuidePlan(ctx, { available = true })), true, "planLevelAbove 10 lets a quest 10 levels above in")
+-- a quest whose creatures are far above you is left out and offered apart
+do
+	local realHigh = QL.MobTooHigh
+	QL.MobTooHigh = function(id) if id == 11 then return true, { level = 20, shown = 20, elite = false } end return false end
+	local p = QL.BuildGuidePlan(ctx, { available = true })
+	for _, q in ipairs(p.quests) do Check(q ~= 11, "quest 11 is not planned") end
+	local apart
+	for _, s in ipairs(p.spare) do if s.id == 11 then apart = s end end
+	Check(apart and apart.why == "mobs" and apart.mob.level == 20, "but listed apart, with its creatures' level")
+	p = QL.BuildGuidePlan(ctx, { available = true, include = { [11] = true } })
+	local back = false
+	for _, q in ipairs(p.quests) do if q == 11 then back = true end end
+	Check(back, "added from the list on purpose: planned")
+	-- a quest already in your log stays in the plan, with the warning in its reasons
+	QL.MobTooHigh = function(id) if id == 12 then return true, { level = 20, shown = 20, elite = false } end return false end
+	p = QL.BuildGuidePlan(ctx, { available = true })
+	local kept = false
+	for _, q in ipairs(p.quests) do if q == 12 then kept = true end end
+	Check(kept, "the logged quest 12 is still planned")
+	Check(p.info[12] and p.info[12].mobHigh and p.info[12].mobHigh.level == 20, "with its creatures' level as a warning")
+	for _, s in ipairs(p.spare) do Check(not (s.id == 12 and s.why == "mobs"), "not listed apart") end
+	QL.MobTooHigh = realHigh
+end
 QL.DB().planLevelAbove = 3
 Eq(plans13(QL.BuildGuidePlan(ctx, { available = true })), false, "back to 3 leaves it out")
 QL.DB().planQuests = 1

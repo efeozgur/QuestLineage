@@ -29,6 +29,17 @@ local UNPLACED_WHY = {
 local REBUILD_EVERY, MOVE_YARDS = 2, 150
 local TIMELINE_W, SIDE, GAP = 430, 270, 20
 local HERO_H, BODY_TOP = 124, 156
+-- the forecast card in the header: left of My routes (140 wide, 24 from the right edge), never over
+-- the tags on the left. QL.AdventureForecastBox(heroW, tagsRight) -> width or nil (no room: the tags
+-- carry the XP and the levels instead). Pure.
+local FORECAST_MAX, FORECAST_MIN = 320, 210
+function QL.AdventureForecastBox(heroW, tagsRight)
+	if type(heroW) ~= "number" or heroW <= 0 then return FORECAST_MAX end
+	local right = heroW - 24 - 140 - 12          -- the card's right edge
+	local room = right - (tagsRight or 0) - 16    -- what is left after the tags and a gap
+	if room < FORECAST_MIN then return nil end
+	return math.min(FORECAST_MAX, room)
+end
 
 local function now() return GetTime and GetTime() or 0 end
 
@@ -122,6 +133,10 @@ local function questReasonLines(tip, id, info)
 	if info.chain then parts[#parts + 1] = L("Chain %d/%d"):format(info.chain.index, info.chain.total) end
 	tip:AddLine(QL.QuestTitle(id), 1, 1, 1)
 	tip:AddLine(table.concat(parts, "  ·  "), 0.7, 0.72, 0.78, true)
+	if info.mobHigh and QL.MobText then
+		local c = QL.Theme.STATUS.toolow
+		tip:AddLine(L("Its creatures are %s (database levels: an estimate)"):format(QL.MobText(info.mobHigh)), c[1], c[2], c[3], true)
+	end
 end
 
 local function planQuestCount(plan)
@@ -539,9 +554,17 @@ function QL.BuildAdventure(f, left, top)
 	page.start:SetScript("OnClick", function() QL.AdventureStart() end)
 	page.options = T.ModernButton(hero, 110, 38)
 	page.options:SetPoint("RIGHT", page.start, "LEFT", -10, 0)
+	-- where the plan leaves you: the level bar with the XP (it was there before the new look; the
+	-- user asked for it back, 2026-12-05). Setting routeForecast.
+	-- (placed after My routes is made: it sits left of that button, see QL.AdventureForecastBox)
 	page.routes = T.ModernButton(hero, 140, 28)
 	page.routes:SetPoint("TOPRIGHT", page.start, "BOTTOMRIGHT", 0, -10)
 	page.routes:SetScript("OnClick", function() if QL.ShowRoutesWindow then QL.ShowRoutesWindow() end end)
+	if QL.ForecastCard then
+		page.forecast = QL.ForecastCard(hero, true)
+		page.forecast:SetPoint("TOPRIGHT", page.routes, "TOPLEFT", -12, 4)
+		page.forecast:SetWidth(FORECAST_MAX)
+	end
 
 	-- controls
 	local bar = CreateFrame("Frame", nil, page)
@@ -1100,6 +1123,14 @@ local function drawTimeline(plan, ctx)
 				if name ~= "" and not seenName[name] then seenName[name] = true; parts[#parts + 1] = name end
 			end
 			if stop.dist then parts[#parts + 1] = "~" .. QL.FormatDistance(stop.dist) end
+			-- a quest of your log whose creatures are far above you (it stays in the plan): a red word
+			for _, st in ipairs(stop.steps) do
+				local inf = plan.info and plan.info[st.id]
+				if st.stage == "objective" and inf and inf.mobHigh and QL.MobText then
+					parts[#parts + 1] = T.Hex(T.STATUS.toolow) .. L("creatures %s"):format(QL.MobText(inf.mobHigh)) .. "|r" .. T.Hex(C.muted)
+					break
+				end
+			end
 			if xp > 0 then parts[#parts + 1] = T.Hex(T.STATUS.done) .. "+" .. QL.XPText(xp) .. (missing and " +?" or "") .. "|r" .. T.Hex(C.muted) end
 			r.sub:SetText(T.Hex(C.muted) .. table.concat(parts, "  ·  ") .. "|r")
 			r.sub2:SetText("")
@@ -1185,6 +1216,9 @@ local function drawTray(plan, ctx)
 		if not it.removed then
 			bits[#bits + 1] = L(it.logged and "In your log" or "Not taken yet")
 			if it.why == "filter" then bits[#bits + 1] = L("left out by the filter") end
+			if it.why == "mobs" and it.mob then
+				bits[#bits + 1] = T.Hex(T.STATUS.toolow) .. L("creatures too high: %s (you %d)"):format(QL.MobText(it.mob), tonumber(ctx.level) or 0) .. "|r"
+			end
 		end
 		r.sub:SetText(table.concat(bits, "  ·  "))
 		r:ClearAllPoints()
@@ -1285,8 +1319,27 @@ function QL.RenderAdventure()
 			(#plan.stops > 0) and ("~" .. QL.FormatDistance(plan.total or 0) .. " " .. L("straight line")) or nil,
 			(fc and fc.xp > 0) and (QL.XPText(fc.xp) .. (fc.unknown > 0 and " +?" or "")) or nil,
 		}
-		if fc and fc.gain and fc.gain.level and fc.gain.startLevel then
-			words[5] = L("Lv %d"):format(fc.gain.startLevel) .. " → " .. (fc.gain.approx and "~" or "") .. L("Lv %d"):format(fc.gain.level)
+		-- the tags' right end without the two the card would take, and the room left for it
+		local tagsRight = 32
+		for i = 1, 3 do
+			local p = page.tags[i]
+			if words[i] and p then
+				if p.text then p:SetText(words[i]) end
+				tagsRight = tagsRight + (p:GetWidth() or 0) + 8
+			end
+		end
+		local boxW = page.forecast and QL.AdventureForecastBox(page.hero:GetWidth() or 0, tagsRight)
+		local card = page.forecast and boxW and QL.DB().routeForecast ~= false and fc and fc.gain
+		if card then
+			page.forecast:SetWidth(boxW)
+			-- the card shows the XP and the levels: the tags keep the rest
+			words[4] = nil
+			page.forecast:Set(fc, L("AFTER THIS PLAN"))
+		else
+			if page.forecast then page.forecast:Hide() end
+			if fc and fc.gain and fc.gain.level and fc.gain.startLevel then
+				words[5] = L("Lv %d"):format(fc.gain.startLevel) .. " → " .. (fc.gain.approx and "~" or "") .. L("Lv %d"):format(fc.gain.level)
+			end
 		end
 		local x = 0
 		for i = 1, 5 do
@@ -1319,7 +1372,7 @@ function QL.RenderAdventure()
 end
 
 -- a plan setting changed (here or on the Options page): made again
-local PLAN_SETTINGS = { routeForecast = true, adventureAvailable = true, planLevelAbove = true, routeTurninWait = true,
+local PLAN_SETTINGS = { routeForecast = true, adventureAvailable = true, planLevelAbove = true, mobLevelAbove = true, routeLevelWait = true, routeTurninWait = true,
 	planGrey = true, planQuests = true, planRadius = true, planFilter = true }
 QL.On("SETTING_CHANGED", function(key)
 	if page and PLAN_SETTINGS[key] then

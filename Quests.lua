@@ -75,6 +75,55 @@ local function sortRows(rows, mode, ctx)
 	return rows
 end
 
+-- The tab row and the sort buttons: the tabs as wide as their words (Turkish ones are longer), the
+-- sort buttons on the same row when there is room, else on a row of their own under the tabs, and the
+-- list starts under whatever is last (they overlapped on a narrow window).
+function QL.LayoutQuestsBar(page)
+	local T = QL.Theme
+	-- measured without touching the text's own width (these labels have none: setting one, even to
+	-- measure, can leave them drawn at width 0, invisible)
+	local function width(fs, pad, least)
+		local w
+		if fs.GetUnboundedStringWidth then local ok, v = pcall(fs.GetUnboundedStringWidth, fs); if ok then w = v end end
+		if (type(w) ~= "number" or w <= 0) and fs.GetStringWidth then local ok, v = pcall(fs.GetStringWidth, fs); if ok then w = v end end
+		if type(w) ~= "number" or w <= 0 then
+			local text = fs.GetText and fs:GetText() or ""
+			w = #tostring(text or "") * 7 -- not drawn yet: a rough guess, laid out again once it is
+		end
+		return math.max(least, math.floor(w + pad))
+	end
+	local x = 32
+	for _, b in ipairs(page.tabs) do
+		local w = width(b.label, 28, 96)
+		b:SetWidth(w)
+		b:ClearAllPoints()
+		b:SetPoint("TOPLEFT", page, "TOPLEFT", x, -108)
+		x = x + w + 6
+	end
+	local sortsW = 0
+	for _, b in ipairs(page.sorts) do
+		local w = width(b.label, 24, 70)
+		b:SetWidth(w)
+		sortsW = sortsW + w + 6
+	end
+	sortsW = sortsW + width(page.sortLabel, 0, 40) + 10
+	local pw = page.GetWidth and page:GetWidth() or 0
+	local listRight = (type(pw) == "number" and pw > 0) and (pw - (page.SIDE or 344) - 24) or 99999
+	local below = x + 12 + sortsW > listRight
+	local y = below and -146 or -109
+	local sx = -((page.SIDE or 344) + 24)
+	for i = #page.sorts, 1, -1 do
+		local b = page.sorts[i]
+		b:ClearAllPoints()
+		b:SetPoint("TOPRIGHT", page, "TOPRIGHT", sx, y)
+		sx = sx - (b:GetWidth() or 80) - 6
+	end
+	page.list:ClearAllPoints()
+	page.list:SetPoint("TOPLEFT", 32, below and -188 or -156)
+	page.list:SetPoint("BOTTOMRIGHT", page, "BOTTOMRIGHT", -((page.SIDE or 344) + 24), 16)
+	page.sortsBelow = below
+end
+
 function QL.QuestsPageData(ctx, tab, sort, query)
 	ctx = ctx or QL.Context()
 	local area = QL.PlayerZone and QL.PlayerZone()
@@ -312,11 +361,14 @@ function QL.BuildQuestsPage(f, left, top)
 	end
 	page.sortLabel = T.Text(page, 11, C.dim)
 	page.sortLabel:SetPoint("RIGHT", page.sorts[1], "LEFT", -10, 0)
+	page.SIDE = SIDE
 	-- the cards
 	page.list = T.Scroll(page)
 	page.list:SetPoint("TOPLEFT", 32, -156)
 	page.list:SetPoint("BOTTOMRIGHT", page, "BOTTOMRIGHT", -(SIDE + 24), 16)
 	page.empty = T.Text(page.list.child, 13, C.dim)
+	-- the bar is laid out again when the window is resized
+	if page.HookScript then page:HookScript("OnSizeChanged", function() pcall(QL.LayoutQuestsBar, page) end) end
 	page.empty:SetPoint("TOPLEFT", 4, -12)
 	page.empty:SetWidth(520)
 	page:SetScript("OnShow", function() QL.RenderQuestsPage() end)
@@ -367,6 +419,7 @@ function QL.RenderQuestsPage()
 		for _, s in ipairs(SORTS) do if s[1] == b.mode then b:SetLabel(L(s[2])) end end
 		b:SetActive(db.questsSort == b.mode)
 	end
+	pcall(QL.LayoutQuestsBar, page)
 	-- keep the pick if it is in the list, else the first
 	local found
 	for _, r in ipairs(data.rows) do if r.id == selected then found = true end end

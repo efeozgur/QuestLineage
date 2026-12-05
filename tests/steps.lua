@@ -67,7 +67,8 @@ Eq(m.stops[4].known, false, "said unknown, not guessed")
 Eq(m.progress.total, 6, "six steps in all")
 Eq(m.progress.done, 1, "one done")
 Check(math.abs(m.progress.fraction - 1 / 6) < 1e-9, "a sixth of the way")
-Eq(m.pace, "By stop 4: ~Lv 10.4 (estimate, some XP unknown)", "the level by the last stop, said to be an estimate")
+Eq(m.pace, "When done: ~Lv 10.4", "the level when the route is done")
+Eq(m.paceNote, "(estimate, some XP unknown)", "said to be an estimate, some XP unknown")
 
 -- the next stop, the note when the route leaves the zone, the log's quests the route does not take
 Eq(m.next and m.next.index, 2, "the next stop is the second")

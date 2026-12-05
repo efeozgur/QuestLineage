@@ -444,9 +444,209 @@ local ROWS = {
 		slider = { min = 50, max = 150, step = 10, text = "Size on the minimap: %d%%" }, note = "The minimap's line beside the world map's (100%: half its thickness, as the minimap is small)." },
 	{ key = "routeLinePreview", page = "route", group = "Route line", sort = -3,
 		build = function(y, x, i) return buildLinePreview(y, x, i) end },
+	{ key = "questActionsMark", parent = "questActions", page = "tracking", group = "Steps window",
+		label = "Mark the creature you target from the quest tools", note = "A click on a creature in the quest tools panel targets the nearest one in range and puts a star over its head. In a group only the leader and assistants can mark." },
+	{ key = "mobLevelAbove", page = "route", group = "Planning",
+		slider = { min = 0, max = 10, step = 1, text = "Leave out quests whose creatures are more than %d levels above me" }, note = "From the database's creature levels (an estimate): a quest not taken yet that sends you to creatures this far above your level is not planned and is listed apart under Can be added, from where you can still add it. Quests in your log stay in the plan with a red warning. Elite creatures count 3 levels higher. 10 = off." },
+	{ key = "routeLevelWait", page = "route", group = "Planning",
+		label = "Quests well above my level come after easier work", note = "When a route is ordered, a quest 2 or more levels above you counts farther away (+2: 1.5 times, +3: twice, +4 and up: 2.5 times) while easier work is left, so you have gained levels by the time you get there. Turn-ins are not held back by it." },
 	{ key = "arrowCardFolded", page = "arrow", group = "Behaviour",
 		label = "Fold the card under the arrow", note = "Only the distance shows. The small arrow on the card folds and opens it too. (New interface.)" },
 }
+
+-- Readable rows (the user's call, 2026-12-05: the page was a wall of grey text). Under each setting
+-- one short line (`brief`); the long note is the tooltip of the (i) beside the name, and search still
+-- finds it. A slider row has a short name (`slider.name`) with its value on the right (`slider.value`,
+-- a format). Crowded groups are split (`group` set here, so ROWS keeps its order and numbers).
+local BRIEF = {
+	lang = "Titles, objectives and the interface, from WoWTR",
+	toasts = "Off: messages go to the chat",
+	minimapButton = "Click opens QuestLineage",
+	hideOther = "Lists show what this character can do",
+	hideGameTracker = "The steps window takes its place",
+	questCard = "Offers, hand-ins and the NPC's quest list",
+	hideGameQuestFrame = "Only the card shows",
+	acceptShow = "What shows right after you accept",
+	detailButton = "When the quest card is off",
+	tooltip = "Where a giver's quest stands in its chain",
+	logButton = "Opens the selected quest's chain",
+	questAreas = "Soft rings round the objectives",
+	hideGameAreas = "Only QuestLineage's rings stay",
+	routeShow = "For a route and the arrow's target",
+	corpseRoute = "The arrow leads to your corpse",
+	voiceAutoplay = "Needs WoWTR Voices",
+	acceptedCurrent = "The arrow turns to it (not on a route)",
+	questsHideChains = "Chains have their own tab",
+	nearbyTarget = "A card names the quest",
+	nearbyPlates = "Needs the game's nameplates on",
+	nearbyAreas = "For every quest in your log",
+	nearbyCooldown = "However it came up",
+	questAreasOthers = "Softer rings, one colour per quest",
+	cardScale = "The window at quest givers",
+	quickBar = "Arrow to the nearest trainer, vendor, service",
+	nearbyCurrent = "A card when you reach it",
+	quickBarVertical = "Icons in a column",
+	nextQuestOffer = "A small card for five seconds",
+	worldMapPins = "! to take, ? to hand in",
+	currentLocked = "No drag moves it",
+	creatureSearch = "Creatures by name on the Search tab",
+	quickBarLocked = "The padlock on the bar does the same",
+	quickBarScale = "The whole bar, icons included",
+	quickBarAlpha = "Lower is more see-through",
+	quickBarTips = "With their distance",
+	quickBarTipCount = "How many the tip shows",
+	quickBarCycle = "A second click: the next nearest",
+	travelHints = "Flights, boats, the tram and riding",
+	travelArrow = "Flight master or dock first",
+	travelHearth = "When the inn is nearer to the quest",
+	questActions = "Use the quest item, target its creatures",
+	itemTooltip = "So it is not sold by mistake",
+	bagMarks = "Amber while needed, green when done",
+	adventureAvailable = "The giver becomes a stop",
+	planLevelAbove = "Higher quests are left out",
+	planGrey = "Logged quests are always planned",
+	planQuests = "The nearest ones are taken",
+	planRadius = "Straight line, on your continent",
+	routeForecast = "Level and XP after the route (an estimate)",
+	gatherMap = "Spots around you from the database",
+	gatherMinimap = "The nearest ones, up to 40",
+	gatherSize = "Size of the marks",
+	gatherRadius = "Straight line from where you stand",
+	gatherMining = "Ringed in the skill colour",
+	gatherHerbs = "Ringed in the skill colour",
+	gatherGrey = "Still worth it for materials",
+	gatherAbove = "You cannot gather them yet",
+	gatherWithout = "To look before you learn it",
+	trainerAlert = "New skills, their cost, a way there",
+	trainerGuess = "An estimate: every even level",
+	trainerNames = "The others are counted",
+	trainerWaiting = "Skills you could learn but have not",
+	trainerCost = "And your money when it is not enough",
+	trainerLife = "Hovering it holds it",
+	trainerArrow = "Without a click, right after the card",
+	trainerArrowRoute = "The route waits",
+	levelWarning = "Nothing is refused",
+	gearQuests = "A green ▲ on the quest (an estimate)",
+	gearOld = "In the gear window",
+	ahPanel = "Scans upgrades with their price",
+	ahBudget = "Dearer upgrades are greyed",
+	nearbyOffers = "A card, each quest once per session",
+	quickBarMap = "The chosen place large, others small",
+	routeTurninWait = "Nearby work comes before hand-ins",
+	routeLineStyle = "Only the way to the next point",
+	zoneProgressAuto = "On a first visit and after progress",
+	turninWaitArrow = "Without a route, nearer work first",
+	dungeonMapAuto = "The floor and your route for it",
+	dungeonLocate = "From flight masters' distances",
+	dungeonLocateMoving = "Your dot follows you",
+	dungeonRouteToast = "A card when you go in",
+	serviceArriveClose = "On a route it turns to the next stop",
+	gearWithCharacter = "Opens and closes with it",
+	gearDockX = "Right (higher) or left (lower)",
+	lootShowAbove = "Faded, the level in red",
+	lootMinQuality = "Lower quality is left out",
+	lootOnlyUpgrades = "What beats your gear (an estimate)",
+	lootOthers = "Under \"Other creatures\"",
+	lootWorld = "Random drops under their own heading",
+	lootLearn = "Fills the Loot tab over time",
+	whatsNewAuto = "Once per version",
+	flightCard = "A few pages to read on the way",
+	flightCardArrival = "Quests to take and hand in there",
+	flightCardSession = "Quests, XP and XP per hour",
+	flightCardTips = "A short tip every few seconds",
+	flightCardHideUI = "It comes back when you land",
+	questActionsCollapsed = "Only its header; its keys still work",
+	acceptedAsk = "A short question each time",
+	areaIcons = "Swords, bag, hand or bubble",
+	quickBarGameIcons = "Off: QuestLineage's plain icons",
+	patrolPaths = "Dashed, with its name",
+	mapQuestIcons = "Objectives, ! givers and ? hand-ins",
+	minimapQuestIcons = "The nearest ones",
+	mapObjectiveSpawns = "At every spawn they still ask for",
+	mapQuestGivers = "A ! at every giver on the map",
+	yieldToQuestie = "Route, arrow and gathering stay",
+	spellsCheck = "Nothing is placed without a click",
+	spellsRemind = "Skills never put on a bar",
+	spellsAutoReplace = "Only the old rank's slot",
+	nearbyAbove = "For the new quests card",
+	nearbyBelow = "Further below gives little XP",
+	nearbyRadius = "For the card and the Nearby window",
+	turnInsAuto = "The ready ones handed in there",
+	seasonalQuests = "Off: only once they are in your log",
+	followQuestie = "Quests it draws no ! for stay out",
+	bagMarksLater = "A soft blue mark",
+	itemSaleWarning = "Buy it back from the vendor",
+	questieIcons = "Read only",
+	quickBarPick = "Off: a click goes to the nearest",
+	arrowShowNext = "\"Then: <quest>\" under the card",
+	arrowFadeArrived = "Three seconds after you arrive",
+	arrowCombatAlpha = "While you fight",
+	arrowMountAlpha = "While you ride",
+	walkPaths = "Round hills and buildings",
+	questActionsMark = "A star over its head",
+	mobLevelAbove = "Elites count 3 higher · 10 = off",
+	routeLevelWait = "+2 levels and up after easier work",
+	arrowCardFolded = "Only the distance shows",
+}
+local SLIDER_NAME = {
+	nearbyCooldown = { "Same quest's card again after", "%d min" },
+	cardScale = { "Quest card size", "%d%%" },
+	quickBarScale = { "Bar size", "%d%%" },
+	quickBarAlpha = { "Background opacity", "%d%%" },
+	quickBarTipCount = { "Places in the tip", "%d" },
+	quickBarCycle = { "Next nearest on a click within", "%d s" },
+	planLevelAbove = { "Quests above my level, at most", "+%d" },
+	planQuests = { "Quests in one plan", "%d" },
+	planRadius = { "Search radius", "%d yd" },
+	gatherSize = { "Mark size", "%d%%" },
+	gatherRadius = { "Nearby means within", "%d yd" },
+	trainerNames = { "Skills named on the card", "%d" },
+	trainerLife = { "The card stays", "%d s" },
+	gearOld = { "Gear is old this many levels below yours", "%d" },
+	ahBudget = { "Budget of your money", "%d%%" },
+	routeTurninWait = { "Turn-ins wait", "%d%%" },
+	gearDockX = { "Shift beside the character window", "%d px" },
+	nearbyAbove = { "Levels above mine", "+%d" },
+	nearbyBelow = { "Levels below mine", "-%d" },
+	nearbyRadius = { "Search radius", "%d yd" },
+	arrowCombatAlpha = { "Opacity in combat", "%d%%" },
+	arrowMountAlpha = { "Opacity on a mount", "%d%%" },
+	mobLevelAbove = { "Creatures too high above", "+%d" },
+}
+local REGROUP = {
+	adventureAvailable = "Which quests",
+	planLevelAbove = "Which quests",
+	planGrey = "Which quests",
+	planQuests = "Which quests",
+	planRadius = "Which quests",
+	levelWarning = "Which quests",
+	seasonalQuests = "Which quests",
+	followQuestie = "Which quests",
+	mobLevelAbove = "Which quests",
+	routeTurninWait = "Order of the stops",
+	turninWaitArrow = "Order of the stops",
+	routeLevelWait = "Order of the stops",
+	questActions = "Quest tools panel",
+	questActionsCollapsed = "Quest tools panel",
+	questActionsMark = "Quest tools panel",
+	questAreas = "Quest areas",
+	questAreasOthers = "Quest areas",
+	areaIcons = "Quest areas",
+	hideGameAreas = "Quest areas",
+}
+for _, row in ipairs(ROWS) do
+	row.brief = row.brief or BRIEF[row.key]
+	local sn = SLIDER_NAME[row.key]
+	if row.slider and sn and not row.grid then row.slider.name, row.slider.value = sn[1], sn[2] end
+	if REGROUP[row.key] then row.group = REGROUP[row.key] end
+end
+-- the first sentence of a note, for a row without a brief
+local function firstSentence(note)
+	if type(note) ~= "string" then return nil end
+	local s = note:match("^(.-[%.:;])%s") or note
+	return (s:gsub("[%.:;]$", ""))
+end
+QL.OptionRows = ROWS -- for tests
 
 -- which kinds each map shows (QuestIcons.lua: wIcon_<group> world map, mIcon_<group> minimap)
 do
@@ -475,7 +675,7 @@ local PAGES = {
 		groups = { "Cards about other quests", "New quests nearby", "After a hand-in" } },
 	{ id = "maps", section = "Maps and routes", title = "Maps", hint = "What QuestLineage draws on the minimap and the world map." },
 	{ id = "route", title = "Route", hint = "How routes are planned and shown.",
-		groups = { "Planning", "Forecast", "On the maps", "Route line", "Getting there", "In flight" } },
+		groups = { "Which quests", "Order of the stops", "Forecast", "On the maps", "Route line", "Getting there", "In flight" } },
 	{ id = "arrow", title = "Arrow", hint = "The arrow's look, size and position." },
 	{ id = "where", title = "\"Where?\" bar", hint = "Icons that point the arrow at the nearest trainer, vendor or service." },
 	{ id = "dungeons", section = "Dungeons", title = "Dungeons", hint = "Dungeon maps, your routes on them and your place inside.",
@@ -567,6 +767,82 @@ local function text(y, english, size, color, x, bold)
 	texts[#texts + 1] = { fs = fs, en = english, size = size, bold = bold }
 	indexEntry({ frame = fs, en = english, y = y, kind = (size or 12) >= 16 and "page" or "note" })
 	return fs
+end
+
+-- The short line under a setting: one line, never under the switch, a lighter grey than the old notes.
+-- The full note stays searchable (an index entry of its own pointing at the same line).
+local SOFT = { 0.74, 0.77, 0.86, 1 }
+local SOFT_DIM = { 0.45, 0.48, 0.58, 1 }
+-- a text's colour from a palette entry (slot 4 may be a label: only a number there is an alpha)
+local function textColor(fs, c)
+	local a = type(c[4]) == "number" and c[4] or 1
+	fs:SetTextColor(c[1], c[2], c[3], a)
+end
+local function briefOf(row) return row.brief or firstSentence(row.note) end
+QL.OptionBrief = briefOf
+local function briefLine(y, row, x)
+	local fs = text(y, briefOf(row) or "", 12, SOFT, x)
+	fs:SetPoint("RIGHT", root, "RIGHT", -84, 0)
+	if fs.SetWordWrap then fs:SetWordWrap(false) end
+	if fs.SetMaxLines then fs:SetMaxLines(1) end
+	fs.qlBrief = true
+	local briefEntry = entryOf[fs]
+	if row.note and row.note ~= briefOf(row) then
+		local e = indexEntry({ en = row.note, y = y, kind = "note" })
+		-- (no frame: its text is the translated note, so Turkish words find it too)
+		if e then fs.qlNoteEntry = e end
+	end
+	fs.qlBriefEntry = briefEntry
+	return fs
+end
+
+-- The (i) beside a setting's name: its tooltip is the long note. Placed after the name's text on every
+-- refresh (the words change with the language).
+local infos = {}
+local function textWidthOf(fs)
+	local w
+	if fs.GetUnboundedStringWidth then local ok, v = pcall(fs.GetUnboundedStringWidth, fs); if ok then w = v end end
+	if (type(w) ~= "number" or w <= 0) and fs.GetStringWidth then local ok, v = pcall(fs.GetStringWidth, fs); if ok then w = v end end
+	w = type(w) == "number" and w or 0
+	local max = fs.GetWidth and fs:GetWidth()
+	if type(max) == "number" and max > 0 and w > max then w = max end
+	return w
+end
+local function infoIcon(parent, labelFs, row)
+	if not (row.note and row.note ~= "") then return nil end
+	local T = QL.Theme
+	local b = CreateFrame("Button", nil, parent)
+	b:SetSize(14, 14)
+	b.ring = b:CreateTexture(nil, "ARTWORK")
+	b.ring:SetTexture(MEDIA .. "ring")
+	b.ring:SetAllPoints()
+	b.ring:SetVertexColor(SOFT_DIM[1], SOFT_DIM[2], SOFT_DIM[3], 1)
+	b.i = T.Text(b, 9, SOFT, nil, true)
+	b.i:SetPoint("CENTER", 0, 0)
+	b.i:SetText("i")
+	b.row, b.labelFs = row, labelFs
+	b:SetScript("OnEnter", function(self)
+		self.ring:SetVertexColor(T.C.accent[1], T.C.accent[2], T.C.accent[3], 1)
+		local tip = QL.Tip()
+		tip:SetOwner(self, "ANCHOR_RIGHT")
+		local name = self.row.slider and self.row.slider.name or self.row.label
+		if name then tip:AddLine(L(name), 1, 1, 1) end
+		tip:AddLine(L(self.row.note), 0.8, 0.82, 0.88, true)
+		tip:Show()
+	end)
+	b:SetScript("OnLeave", function(self)
+		self.ring:SetVertexColor(SOFT_DIM[1], SOFT_DIM[2], SOFT_DIM[3], 1)
+		QL.Tip():Hide()
+	end)
+	b:SetPoint("LEFT", labelFs, "LEFT", 0, 0)
+	infos[#infos + 1] = b
+	return b
+end
+local function placeInfos()
+	for _, b in ipairs(infos) do
+		b:ClearAllPoints()
+		b:SetPoint("LEFT", b.labelFs, "LEFT", math.floor(textWidthOf(b.labelFs) + 7), 0)
+	end
 end
 
 -- Groups sit on soft cards: a group heading closes the card before it and opens its own; a page
@@ -770,8 +1046,14 @@ local function slider(name, key, min, max, y, sizeLabel, opts)
 	if s.SetHitRectInsets then s:SetHitRectInsets(0, 0, -8, -8) end
 	local function paintFill(v)
 		local frac = (max > min) and math.max(0, math.min(1, (v - min) / (max - min))) or 0
-		s.fill:SetWidth(math.max(1, width * frac))
+		local w = width
+		if opts.fill then
+			local real = s.GetWidth and s:GetWidth()
+			if type(real) == "number" and real > 1 then w = real end
+		end
+		s.fill:SetWidth(math.max(1, w * frac))
 	end
+	if opts.fill and s.HookScript then s:HookScript("OnSizeChanged", function() paintFill(tonumber(s:GetValue()) or min) end) end
 	s.paintFill = paintFill
 	s.low = T.Text(root, 10, T.C.dim)
 	s.low:SetPoint("TOPLEFT", s, "BOTTOMLEFT", 0, -2)
@@ -892,13 +1174,17 @@ local function refresh()
 			if c.short then
 				c.label:SetText(L(row.short))
 				c.value:SetText(("%d%%"):format(v))
+			elseif c.named then
+				c.label:SetText(L(row.slider.name))
+				c.value:SetText(L(row.slider.value or "%d"):format(v))
 			else
 				c.label:SetText(L(row.slider.text):format(v))
 			end
 			local on = enabled(row, db)
 			c:SetEnabled(on)
-			c.label:SetTextColor(unpack(on and C.text or C.dim))
-			c.note:SetTextColor(unpack(on and C.muted or C.dim))
+			textColor(c.label, on and C.text or C.dim)
+			if c.named then textColor(c.value, on and C.accent or C.dim) end
+			if c.note.qlBrief then textColor(c.note, on and SOFT or SOFT_DIM) else textColor(c.note, on and C.muted or C.dim) end
 		else
 		local fs = setLabel(c, L(c.short and row.short or row.label), c.short and 12 or 13)
 		if row.lang then
@@ -911,10 +1197,13 @@ local function refresh()
 			local on = enabled(row, db)
 			c:SetEnabled(on)
 			if fs then fs:SetTextColor(unpack(on and C.text or C.dim)) end
-			if c.note then c.note:SetTextColor(unpack(on and C.muted or C.dim)) end
+			if c.note then
+				if c.note.qlBrief then textColor(c.note, on and SOFT or SOFT_DIM) else textColor(c.note, on and C.muted or C.dim) end
+			end
 		end
 		end
 	end
+	placeInfos()
 
 	if tourUI.button then tourUI.button:SetLabel(L("Start the tutorial")) end
 	if tourUI.setup then tourUI.setup:SetLabel(L("Run the setup")) end
@@ -1442,6 +1731,18 @@ local function buildRows(pageId, y)
 	local order = {}
 	for _, g in ipairs(groups) do for _, i in ipairs(byGroup[g]) do order[#order + 1] = i end end
 	local group, prevToggle, grid
+	-- a hairline between the plain rows of a group (switches, sliders and choices alike)
+	local function hairline(row, y)
+		if prevToggle and prevToggle.group == row.group then
+			local sep = root:CreateTexture(nil, "BORDER")
+			sep:SetTexture(QL.Theme.WHITE)
+			sep:SetHeight(1)
+			place(sep, 24, y + 8)
+			sep:SetPoint("RIGHT", root, "RIGHT", -24, 0)
+			QL.Theme.Color(sep, QL.Theme.C.line)
+		end
+		prevToggle = { group = row.group }
+	end
 	for _, i in ipairs(order) do
 		local row = ROWS[i]
 		do
@@ -1465,9 +1766,12 @@ local function buildRows(pageId, y)
 				-- a row that draws itself (a preview): it returns where the next row starts
 				y = row.build(y, x, i)
 			elseif row.choice then
-				-- one radio per value under a label, then the note
+				-- one radio per value under a label, then the short line
+				hairline(row, y)
 				local lbl = label(y)
+				QL.Theme.SetFont(lbl, 13)
 				place(lbl, x + 4, y)
+				infoIcon(root, lbl, row)
 				y = y - 24
 				local list = { label = lbl }
 				for n, ch in ipairs(row.choice) do
@@ -1477,13 +1781,44 @@ local function buildRows(pageId, y)
 					end, "radio")
 					y = y - 26
 				end
-				list.note = text(y - 2, row.note, 11, QL.Theme.C.muted, x + 4)
+				list.note = briefLine(y - 2, row, x + 4)
 				checks[i] = list
 				local owner = indexEntry({ frame = lbl, en = row.label, y = y, kind = "setting" })
 				for n = 1, #row.choice do if entryOf[list[n]] then entryOf[list[n]].owner = owner end end
 				if entryOf[list.note] then entryOf[list.note].owner = owner end
-				y = y - 48
+				if list.note.qlBriefEntry then list.note.qlBriefEntry.owner = owner end
+				if list.note.qlNoteEntry then list.note.qlNoteEntry.owner = owner end
+				y = y - 34
+			elseif row.slider and row.slider.name then
+				-- a short name on the left, the value on the right, the slider the row's width under them
+				hairline(row, y)
+				local sl = row.slider
+				local lbl = label(y)
+				QL.Theme.SetFont(lbl, 13)
+				place(lbl, x + 4, y)
+				local val = QL.Theme.Text(root, 13, QL.Theme.C.accent, nil, true)
+				val:SetJustifyH("RIGHT")
+				local page = root -- (root moves on to the next page while building)
+				place(val, function() return (page:GetWidth() or 600) - 140 end, y)
+				val:SetPoint("RIGHT", root, "RIGHT", -24, 0)
+				local function valueText(v) return L(sl.value or "%d"):format(math.floor(v + 0.5)) end
+				local s = slider("QuestLineageOption" .. i, row.key, sl.min, sl.max, y - 26, val,
+					{ step = sl.step or 1, text = valueText, ends = function() return "" end, fill = true })
+				place(s, x + 10, y - 26)
+				s:SetPoint("RIGHT", root, "RIGHT", -28, 0)
+				s.label, s.value, s.named = lbl, val, true
+				lbl:SetPoint("RIGHT", val, "LEFT", -12, 0)
+				infoIcon(root, lbl, row)
+				s.note = briefLine(y - 42, row, x + 4)
+				checks[i] = s
+				local owner = indexEntry({ frame = lbl, en = sl.name, y = y, kind = "setting" })
+				indexEntry({ frame = val, en = row.label or sl.text, y = y, kind = "setting" }).owner = owner
+				if entryOf[s.note] then entryOf[s.note].owner = owner end
+				if s.note.qlBriefEntry then s.note.qlBriefEntry.owner = owner end
+				if s.note.qlNoteEntry then s.note.qlNoteEntry.owner = owner end
+				y = y - 70
 			elseif row.slider then
+				hairline(row, y)
 				local sl = row.slider
 				local lbl = label(y)
 				place(lbl, x + 4, y)
@@ -1491,22 +1826,17 @@ local function buildRows(pageId, y)
 					{ step = sl.step or 1, text = function(v) return L(sl.text):format(math.floor(v + 0.5)) end, ends = function(v) return tostring(v) end })
 				place(s, x + 10, y - 22)
 				s.label = lbl
-				s.note = text(y - 56, row.note, 11, QL.Theme.C.muted, x + 4)
+				infoIcon(root, lbl, row)
+				s.note = briefLine(y - 56, row, x + 4)
 				checks[i] = s
 				local owner = indexEntry({ frame = lbl, en = row.label, y = y, kind = "setting" })
 				if entryOf[s.note] then entryOf[s.note].owner = owner end
+				if s.note.qlBriefEntry then s.note.qlBriefEntry.owner = owner end
+				if s.note.qlNoteEntry then s.note.qlNoteEntry.owner = owner end
 				y = y - 84
 			else
 			-- a hairline between the rows of a group
-			if not row.build and prevToggle and prevToggle.group == row.group then
-				local sep = root:CreateTexture(nil, "BORDER")
-				sep:SetTexture(QL.Theme.WHITE)
-				sep:SetHeight(1)
-				place(sep, 24, y + 6)
-				sep:SetPoint("RIGHT", root, "RIGHT", -24, 0)
-				QL.Theme.Color(sep, QL.Theme.C.line)
-			end
-			prevToggle = { group = row.group }
+			hairline(row, y)
 			local c = check("QuestLineageOption" .. i, x, y, function(self)
 				if row.lang then
 					QL.Set("lang", self:GetChecked() and "tr" or "en")
@@ -1515,7 +1845,10 @@ local function buildRows(pageId, y)
 				end
 				refresh()
 			end)
-			c.note = text(y - 24, row.note, 11, QL.Theme.C.muted, x + 2)
+			c.note = briefLine(y - 24, row, x + 2)
+			c.info = infoIcon(c, c.Text, row)
+			-- the name stops before the (i) and the switch
+			if c.info then c.Text:SetPoint("RIGHT", c, "RIGHT", -86, 0) end
 			-- a setting that depends on another: a thin line on its left, from its switch to its note
 			if row.parent or row.parentOff then
 				local guide = root:CreateTexture(nil, "BORDER")
@@ -1528,7 +1861,9 @@ local function buildRows(pageId, y)
 			checks[i] = c
 			if entryOf[c] then entryOf[c].en = row.label end
 			if entryOf[c.note] then entryOf[c.note].owner = entryOf[c] end
-			y = y - 52
+			if c.note.qlBriefEntry then c.note.qlBriefEntry.owner = entryOf[c] end
+			if c.note.qlNoteEntry then c.note.qlNoteEntry.owner = entryOf[c] end
+			y = y - 54
 			end
 		end
 	end

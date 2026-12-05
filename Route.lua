@@ -17,6 +17,7 @@ local _, QL = ...
 local MAX_POINTS = 30 -- per stop, when measuring
 
 local function L(s) return QL.L(s) end
+local warnMobs -- (defined before QL.MergeIntoRoute)
 
 -- Geometry: every stop's points on the player's map, in yards ------------------------------------
 
@@ -282,9 +283,13 @@ function QL.PlanRoute(ids, ctx, fixedOrder, opts)
 		local pts = (t and map and px and w) and stopPoints(t, map, w, h) or {}
 		if #pts > 0 then
 			-- a turn-in waits while other work is near (setting routeTurninWait; chains never wait)
+			-- and a quest well above your level waits while easier work is left (setting routeLevelWait)
 			local weight = 1
-			if not fixedOrder and QL.RouteStopCost and QL.QuestStage and QL.QuestStage(id, ctx) == "turnin" then
+			local stage = (not fixedOrder and QL.QuestStage) and QL.QuestStage(id, ctx) or nil
+			if stage == "turnin" and QL.RouteStopCost then
 				weight = QL.RouteStopCost(id, "turnin", 1, ctx) or 1
+			elseif stage and QL.LevelWait then
+				weight = QL.LevelWait(id, stage, ctx) or 1
 			end
 			stops[#stops + 1] = { id = id, pts = pts, weight = weight }
 		else
@@ -420,7 +425,7 @@ local function store()
 	local db = QL.DB()
 	if type(db.routes) ~= "table" then db.routes = {} end
 	if route then
-		db.routes[charKey()] = { ids = route.ids, startCount = route.startCount, manualOrder = route.manualOrder, completed = route.completed, steps = route.steps, off = route.off, offId = route.offId, name = route.name, reordered = route.reordered }
+		db.routes[charKey()] = { ids = route.ids, startCount = route.startCount, manualOrder = route.manualOrder, completed = route.completed, steps = route.steps, off = route.off, offId = route.offId, name = route.name, reordered = route.reordered, startedAt = route.startedAt, startLevel = route.startLevel }
 	else
 		db.routes[charKey()] = nil
 	end
@@ -486,7 +491,8 @@ end
 
 local function snapshot(r)
 	return { name = r.name, ids = copyList(r.ids) or {}, startCount = r.startCount, manualOrder = copyList(r.plan or r.manualOrder),
-		completed = copyList(r.completed) or {}, steps = r.steps, savedAt = time and time() or 0 }
+		completed = copyList(r.completed) or {}, steps = r.steps, savedAt = time and time() or 0,
+		startedAt = r.startedAt, startLevel = r.startLevel }
 end
 
 -- What each route quest needs right now; a change means: plan again.
@@ -505,6 +511,75 @@ end
 -- reorder: a quest's stage changed (or one was handed in): a staged route orders what is left again
 -- from where you stand, the turn-ins waiting while other work is near (QL.TurninWait > 1)
 local bestOnce -- the next re-plan tries every order (QL.RecalculateRoute)
+-- Your level with the part of it done (12.4 = level 12, 40% of the way to 13); nil without the client.
+function QL.LevelNow()
+	local lv = UnitLevel and UnitLevel("player")
+	if type(lv) ~= "number" or (issecretvalue and issecretvalue(lv)) then return nil end
+	local xp, max = UnitXP and UnitXP("player"), UnitXPMax and UnitXPMax("player")
+	if type(xp) == "number" and type(max) == "number" and max > 0 and not (issecretvalue and (issecretvalue(xp) or issecretvalue(max))) then
+		return lv + math.min(0.999, xp / max)
+	end
+	return lv
+end
+
+-- The card the Steps window shows once a route is finished (until you close it or start another):
+-- QuestLineageDB.finishedRouteCard[char] = { name, count, xp (the quests' XP at your level: an
+-- estimate), startedAt, endedAt, startLevel, endLevel }
+function QL.NoteFinishedRoute(r, ctx)
+	if not r then return end
+	local xp, lvl = 0, ctx and ctx.level or (UnitLevel and UnitLevel("player"))
+	for _, id in ipairs(r.completed or {}) do
+		local ok, v = false, nil
+		if QL.QuestXPAt and type(lvl) == "number" then ok, v = pcall(QL.QuestXPAt, id, lvl) end
+		if ok and type(v) == "number" then xp = xp + v end
+	end
+	local db = QL.DB()
+	db.finishedRouteCard = type(db.finishedRouteCard) == "table" and db.finishedRouteCard or {}
+	db.finishedRouteCard[charKey()] = { name = r.name, count = #(r.completed or {}), xp = xp > 0 and xp or nil,
+		startedAt = r.startedAt, endedAt = time and time() or nil, startLevel = r.startLevel, endLevel = QL.LevelNow() }
+end
+
+function QL.FinishedRoute()
+	local db = QL.DB()
+	return type(db.finishedRouteCard) == "table" and db.finishedRouteCard[charKey()] or nil
+end
+
+-- quiet: the caller fires ROUTE_CHANGED itself (a route starting or stopping)
+function QL.DismissFinishedRoute(quiet)
+	local db = QL.DB()
+	if type(db.finishedRouteCard) == "table" and db.finishedRouteCard[charKey()] then
+		db.finishedRouteCard[charKey()] = nil
+		if not quiet then QL.Fire("ROUTE_CHANGED") end
+	end
+end
+
+-- A staged route's quest with no step in route.steps (it joined while your place could not be read, or
+-- placing it failed): the Steps window could not show it and the route could not end while it waited
+-- (seen in game: 100% and still running). Its stages ahead go to the end of the steps, objective only
+-- where it has a target, as the plan does. -> how many quests got steps
+function QL.HealRouteSteps(r, ctx)
+	r = r or route
+	if not r or type(r.steps) ~= "table" or not (QL.QuestStage and QL.PLAN_STAGES and QL.PLAN_RANK) then return 0 end
+	ctx = ctx or QL.Context()
+	local has, healed = {}, 0
+	for _, s in ipairs(r.steps) do has[s.id] = true end
+	for _, id in ipairs(r.ids or {}) do
+		local now = not has[id] and QL.QuestStage(id, ctx)
+		if now then
+			local rank = QL.PLAN_RANK
+			for _, stage in ipairs(QL.PLAN_STAGES) do
+				if (rank[stage] or 0) >= (rank[now] or 0) then
+					local t = QL.QuestStageTarget and QL.QuestStageTarget(id, stage)
+					if t or stage ~= "objective" then r.steps[#r.steps + 1] = { id = id, stage = stage } end
+				end
+			end
+			has[id] = true
+			healed = healed + 1
+		end
+	end
+	return healed
+end
+
 local function replan(quiet, reorder)
 	if not route then return end
 	local ctx = QL.Context()
@@ -530,11 +605,13 @@ local function replan(quiet, reorder)
 		end
 	end
 	route.ids = keep
+	if #keep > 0 then QL.HealRouteSteps(route, ctx) end
 	if #keep == 0 then
 		QL.Print(L("Route complete."), "success")
 		local db = QL.DB()
 		db.finishedRoutes = type(db.finishedRoutes) == 'table' and db.finishedRoutes or {}
 		db.finishedRoutes[charKey()] = route.completed
+		QL.NoteFinishedRoute(route, ctx)
 		route = nil
 		store()
 		if QL.ClearArrow then QL.ClearArrow() end
@@ -621,8 +698,10 @@ function QL.StartRoute(ids, quiet, manual, steps)
 	end
 	local db = QL.DB()
 	if type(db.finishedRoutes) == 'table' then db.finishedRoutes[charKey()] = nil end
+	QL.DismissFinishedRoute(true)
 	route = { ids = list, startCount = #list, gone = {}, completed = {}, manualOrder = (manual or steps) and list or nil,
-		steps = type(steps) == "table" and #steps > 0 and steps or nil, name = newRouteName() }
+		steps = type(steps) == "table" and #steps > 0 and steps or nil, name = newRouteName(),
+		startedAt = time and time() or nil, startLevel = QL.LevelNow() }
 	-- the ticks became this route: clear them, or they would come back as ticks when it ends
 	selected, selOrder = {}, {}
 	-- a new route of your own picks (no hand order, no plan's steps): its shortest order from here
@@ -640,6 +719,7 @@ function QL.StopRoute()
 	-- an old finished route's "Completed" rows would stay on the Route filter: gone with it
 	local db = QL.DB()
 	if type(db.finishedRoutes) == 'table' then db.finishedRoutes[charKey()] = nil end
+	QL.DismissFinishedRoute(true)
 	store()
 	if QL.ClearArrow then QL.ClearArrow() end
 	QL.Fire("ROUTE_CHANGED")
@@ -669,7 +749,7 @@ function QL.ResumeSavedRoute(index)
 	if route then table.insert(list, 1, snapshot(route)) end
 	route = { ids = copyList(r.ids) or {}, startCount = tonumber(r.startCount) or #(r.ids or {}), manualOrder = copyList(r.manualOrder),
 		steps = type(r.steps) == "table" and #r.steps > 0 and r.steps or nil, completed = copyList(r.completed) or {}, gone = {},
-		name = r.name }
+		name = r.name, startedAt = tonumber(r.startedAt), startLevel = tonumber(r.startLevel) }
 	if #route.ids == 0 then route = nil; store(); QL.Fire("ROUTE_CHANGED"); return false end
 	replan(true)
 	if route then QL.Print(L("Route: %s · %d stops left"):format(route.name or L("Route"), #route.ids), "info") end
@@ -686,9 +766,24 @@ function QL.DeleteSavedRoute(index)
 end
 
 -- Put quests (and a plan's steps) into the running route instead of starting another.
+local placeNew -- a new quest where it costs least (defined with QL.AddRouteQuest, below)
+
+-- quests added by hand whose creatures are far above you (QL.MobTooHigh): added all the same, said so
+function warnMobs(ids)
+	if not QL.MobTooHigh then return end
+	local ctx = QL.Context()
+	for _, id in ipairs(ids) do
+		local ok, high, mob = pcall(QL.MobTooHigh, id, ctx)
+		if ok and high and mob then
+			QL.Print(L("Careful: the creatures of %s are %s, you are %d."):format(tostring(QL.QuestTitle(id)), QL.MobText(mob), tonumber(ctx.level) or 0), "warn")
+		end
+	end
+end
+
 function QL.MergeIntoRoute(ids, steps)
 	if not route then return false end
 	local have, added = {}, 0
+	local new = {}
 	for _, id in ipairs(route.ids) do have[id] = true end
 	for _, id in ipairs(ids or {}) do
 		if not have[id] then
@@ -696,14 +791,33 @@ function QL.MergeIntoRoute(ids, steps)
 			route.ids[#route.ids + 1] = id
 			if route.manualOrder and route.manualOrder ~= route.ids then route.manualOrder[#route.manualOrder + 1] = id end
 			added = added + 1
+			new[#new + 1] = id
 		end
 	end
-	if route.steps and type(steps) == "table" then
-		for _, st in ipairs(steps) do route.steps[#route.steps + 1] = st end
+	-- each new quest where it lengthens the way least (its stages into the steps); the plan's own steps
+	-- are only the fallback where nothing could be measured
+	local ctx = QL.Context()
+	local placed = {}
+	if route.steps then
+		local isNew = {}
+		for _, id in ipairs(new) do
+			isNew[id] = true
+			local n = #route.steps
+			placeNew(id, ctx)
+			if #route.steps > n then placed[id] = true end
+		end
+		if type(steps) == "table" then
+			for _, st in ipairs(steps) do
+				if isNew[st.id] and not placed[st.id] then route.steps[#route.steps + 1] = st end
+			end
+		end
+	else
+		for _, id in ipairs(new) do placeNew(id, ctx) end
 	end
 	route.startCount = route.startCount + added
 	replan(true)
 	if route then QL.Print(L("%d quests added to %s."):format(added, route.name or L("the route")), "success") end
+	warnMobs(new)
 	return added
 end
 
@@ -811,6 +925,125 @@ end
 
 -- Insert an accepted quest into the existing plan. An explicitly ordered plan
 -- keeps its order and appends the new quest; automatic plans are optimized again.
+-- Cheapest insertion (the user's call, 2026-12-05): a quest added to a running route goes where it
+-- lengthens the way least, the order already there kept, not at the end. A staged route gets each of
+-- the quest's stages still ahead (pickup, objective, turn-in, in that order) put into its steps; a
+-- route in your own order (or one re-ordered after a stage change) gets the quest into that order at
+-- its current stop; a plain route plans itself again anyway. Measured on your map in yards (straight
+-- lines, like the rest of the planning); what cannot be measured goes last, as before.
+--   QL.CheapestSlot(seq, start, pts) -> k, yards (pure): insert before seq[k] (#seq + 1 = at the end);
+--   yards = how much longer the way gets (nil when nothing could be measured);
+--   seq = { pts or false, ... } in order, start = {x, y}, pts = the new stop's points; each stop of
+--   seq stands at its point nearest the one before.
+function QL.CheapestSlot(seq, start, pts, from)
+	from = from or 1
+	if not (start and pts and #pts > 0) then return #seq + 1 end
+	-- where each placed stop stands, walking the order from you
+	local at, cur = {}, start
+	for i, s in ipairs(seq) do
+		if s and #s > 0 then at[i] = nearestOf(s, cur); cur = at[i] end
+	end
+	local best, bestK
+	for k = from, #seq + 1 do
+		local a = start
+		for i = k - 1, 1, -1 do if at[i] then a = at[i]; break end end
+		local b
+		for i = k, #seq do if at[i] then b = at[i]; break end end
+		local base = b and math.sqrt(d2(a, b)) or 0
+		for _, p in ipairs(pts) do
+			local delta = math.sqrt(d2(a, p)) + (b and math.sqrt(d2(p, b)) or 0) - base
+			if not best or delta < best - 1e-6 then best, bestK = delta, k end
+		end
+	end
+	return bestK or (#seq + 1), best
+end
+
+-- the points of a target on your map in yards (none = false), and you there
+local function here()
+	local map, px, py = QL.PlayerPosition()
+	local w, h
+	if map then w, h = mapSize(map) end
+	if not (map and px and w) then return nil end
+	return { px * w, py * h }, function(t)
+		if not t then return false end
+		local pts = stopPoints(t, map, w, h)
+		return #pts > 0 and pts or false
+	end
+end
+
+-- the staged route's steps still ahead (each quest's own current stage and later), in order, with
+-- their places (pointsOf, from here()) -> list, where (the index in route.steps of each)
+local function pendingSteps(ctx, pointsOf)
+	local rank = QL.PLAN_RANK or {}
+	local list, where = {}, {}
+	local stageOf = {}
+	for n, st in ipairs(route.steps or {}) do
+		if stageOf[st.id] == nil then stageOf[st.id] = QL.QuestStage(st.id, ctx) or false end
+		local cur = stageOf[st.id]
+		if cur and (rank[st.stage] or 0) >= (rank[cur] or 0) then
+			list[#list + 1] = pointsOf(QL.QuestStageTarget(st.id, st.stage))
+			where[#list] = n
+		end
+	end
+	return list, where
+end
+
+-- a staged route: the quest's stages ahead into route.steps, each where it costs least, after the
+-- stage before it. -> true when any was put in
+local function insertStages(id, ctx, start, pointsOf)
+	if not (QL.QuestStage and QL.PLAN_RANK and QL.QuestStageTarget) then return false end
+	local now = QL.QuestStage(id, ctx)
+	if not now then return false end
+	local rank = QL.PLAN_RANK
+	local function pending() return pendingSteps(ctx, pointsOf) end
+	local from, added = 1, false
+	for _, stage in ipairs(QL.PLAN_STAGES) do
+		if rank[stage] >= rank[now] then
+			local t = QL.QuestStageTarget(id, stage)
+			-- an objective without spots is skipped, as the plan does
+			if t or stage ~= "objective" then
+				local seq, where = pending()
+				local pts = pointsOf(t)
+				local k = pts and QL.CheapestSlot(seq, start, pts, from) or (#seq + 1)
+				local pos = where[k] or (#route.steps + 1)
+				table.insert(route.steps, pos, { id = id, stage = stage })
+				from = k + 1
+				added = true
+			end
+		end
+	end
+	return added
+end
+
+-- your own order (or a re-ordered staged route): the quest into it at its current stop
+local function insertInOrder(id, ctx, start, pointsOf)
+	local order = route.manualOrder
+	local sameTable = order == route.ids
+	local list, seq = {}, {}
+	local inRoute = {}
+	for _, q in ipairs(route.ids) do inRoute[q] = true end
+	for _, q in ipairs(order) do
+		if q ~= id and inRoute[q] then list[#list + 1] = q; seq[#seq + 1] = pointsOf(QL.QuestTarget(q, ctx)) end
+	end
+	local pts = pointsOf(QL.QuestTarget(id, ctx))
+	local k = pts and QL.CheapestSlot(seq, start, pts) or (#list + 1)
+	table.insert(list, k, id)
+	-- the rest of the route's ids (not in the order yet) keep their place after it
+	local seen = {}
+	for _, q in ipairs(list) do seen[q] = true end
+	for _, q in ipairs(route.ids) do if not seen[q] then list[#list + 1] = q; seen[q] = true end end
+	route.manualOrder = list
+	if sameTable then route.ids = list end
+end
+
+-- put a quest that is already in route.ids where it costs least (see above)
+function placeNew(id, ctx)
+	local start, pointsOf = here()
+	if not start then return end
+	if route.steps then pcall(insertStages, id, ctx, start, pointsOf) end
+	if route.manualOrder and (not route.steps or route.reordered) then pcall(insertInOrder, id, ctx, start, pointsOf) end
+end
+
 function QL.AddRouteQuest(id, expected)
 	if not route or (expected and expected ~= route) then return false end
 	for _, questId in ipairs(route.ids) do if questId == id then return false end end
@@ -818,8 +1051,127 @@ function QL.AddRouteQuest(id, expected)
 	route.ids[#route.ids + 1] = id
 	if route.manualOrder and route.manualOrder ~= route.ids then route.manualOrder[#route.manualOrder + 1] = id end
 	route.startCount = route.startCount + 1
+	placeNew(id, QL.Context())
 	replan(true)
+	local stop = QL.RouteStop(id)
+	if stop then QL.Print(L("Added to the route as stop %d of %d: %s"):format(stop, #route.plan, tostring(QL.QuestTitle(id))), "success") end
+	warnMobs({ id })
 	return true
+end
+
+-- Does a quest of your log fit the running route? (the Steps window's list of quests the route does
+-- not take, the user's call 2026-12-05: someone new to QuestLineage starts with a full log.)
+--   QL.RouteFit(id, ctx) -> nil without a route, else { verdict = "good"|"warn"|"bad",
+--     reasons = { {kind, key = "level"|"mobs"|"way"|"dungeon", text, short} }, extra = yards the way
+--     grows if it is added (straight lines: an estimate), otherZone = name }
+--   verdict = the worst reason. Level: above planLevelAbove = bad, more than 1 above = warn. Creatures:
+--   QL.MobTooHigh = bad. Way: the quest's current target put where it costs least among the steps
+--   still ahead (QL.CheapestSlot): up to 200 yd good, 800 warn, more bad; on another map warn; no
+--   known place warn. A dungeon quest: warn. Cached per quest until the log or the route changes or
+--   you move about 50 yd.
+local FIT_RANK = { good = 1, warn = 2, bad = 3 }
+local fitCache = { cell = nil }
+local function dropFits() fitCache = { cell = nil } end
+QL.On("STATE_CHANGED", dropFits)
+QL.On("ROUTE_CHANGED", dropFits)
+QL.On("SETTING_CHANGED", dropFits)
+
+function QL.RouteFitRank(verdict) return FIT_RANK[verdict] or 0 end
+
+function QL.RouteFit(id, ctx)
+	if not route or type(id) ~= "number" then return nil end
+	ctx = ctx or QL.Context()
+	local start, pointsOf = here()
+	local cell = start and (math.floor(start[1] / 50) .. ":" .. math.floor(start[2] / 50)) or "?"
+	if fitCache.cell ~= cell then fitCache = { cell = cell } end
+	if fitCache[id] then return fitCache[id] end
+	local fit = { reasons = {} }
+	local function add(kind, key, text, short)
+		fit.reasons[#fit.reasons + 1] = { kind = kind, key = key, text = text, short = short or text }
+	end
+	-- level
+	local lv, level = QL.QuestLevel and QL.QuestLevel(id), tonumber(ctx.level)
+	local above = tonumber(QL.DB().planLevelAbove) or 3
+	if lv and level then
+		if lv > level + above then
+			add("bad", "level", L("Level: Lv %d, %d above you (your route setting +%d)"):format(lv, lv - level, above), L("Lv %d: %d above you"):format(lv, lv - level))
+		elseif lv > level + 1 then
+			add("warn", "level", L("Level: Lv %d, %d above you"):format(lv, lv - level), L("Lv %d: %d above you"):format(lv, lv - level))
+		elseif lv == level then
+			add("good", "level", L("Level: Lv %d, the same as you"):format(lv))
+		else
+			add("good", "level", L("Level: Lv %d"):format(lv))
+		end
+	end
+	-- creatures
+	if QL.MobTooHigh then
+		local ok, high, m = pcall(QL.MobTooHigh, id, ctx)
+		if ok and m and QL.MobText then
+			if high then
+				local setting = tonumber(QL.DB().mobLevelAbove) or 3
+				add("bad", "mobs", L("Creatures: %s (your setting +%d)"):format(QL.MobText(m), setting), L("Creatures %s"):format(QL.MobText(m)))
+			else
+				add("good", "mobs", L("Creatures: %s"):format(QL.MobText(m)))
+			end
+		end
+	end
+	-- the way: where it would go among the steps still ahead, and how much longer the way gets
+	local t = QL.QuestTarget and QL.QuestTarget(id, ctx)
+	local pts = start and t and pointsOf(t)
+	if pts then
+		-- the steps still ahead, once per cell (a full log asks this for every quest)
+		local seq = fitCache.seq
+		if not seq then
+			if route.steps then
+				seq = pendingSteps(ctx, pointsOf)
+			else
+				seq = {}
+				for _, q in ipairs(route.plan or route.ids) do seq[#seq + 1] = pointsOf(QL.QuestTarget(q, ctx)) end
+			end
+			fitCache.seq = seq
+		end
+		local _, extra = QL.CheapestSlot(seq, start, pts)
+		fit.extra = extra and math.max(0, extra) or nil
+		local yd = fit.extra and QL.FormatDistance(fit.extra) or "?"
+		if not fit.extra then
+			add("warn", "way", L("Way: could not be measured"), L("Way not measured"))
+		elseif fit.extra <= 200 then
+			add("good", "way", L("Way: about +%s if added (straight line)"):format(yd), L("On your way"))
+		elseif fit.extra <= 800 then
+			add("warn", "way", L("Way: about +%s if added (straight line)"):format(yd), L("Off your way"))
+		else
+			add("bad", "way", L("Way: about +%s if added (straight line)"):format(yd), L("Far off your way"))
+		end
+	elseif t and t.points and #t.points > 0 then
+		local p = t.points[1]
+		fit.otherZone = p.map and QL.MapName and QL.MapName(p.map) or nil
+		add("warn", "way", L("Way: in another zone: %s"):format(fit.otherZone or "?"), L("In another zone: %s"):format(fit.otherZone or "?"))
+	else
+		add("warn", "way", L("Way: its place is not known"), L("Place not known"))
+	end
+	-- a dungeon
+	local dungeon = QL.QuestDungeon and QL.QuestDungeon(id)
+	if dungeon and dungeon.name then add("warn", "dungeon", L("Dungeon quest: %s"):format(dungeon.name), L("Dungeon: %s"):format(dungeon.name)) end
+	local worst = "good"
+	for _, r in ipairs(fit.reasons) do if FIT_RANK[r.kind] > FIT_RANK[worst] then worst = r.kind end end
+	fit.verdict = worst
+	fitCache[id] = fit
+	return fit
+end
+
+-- one line for a list row: the worst reason (or "On your way"), and how much way it adds
+function QL.RouteFitBrief(fit)
+	if not fit then return nil end
+	local pick
+	for _, r in ipairs(fit.reasons) do
+		if r.kind == fit.verdict and (fit.verdict ~= "good" or r.key == "way") then pick = r; break end
+	end
+	pick = pick or fit.reasons[1]
+	local text = pick and pick.short or ""
+	if fit.extra then
+		text = text .. (text ~= "" and "  ·  " or "") .. "~+" .. QL.FormatDistance(fit.extra)
+	end
+	return text
 end
 
 -- The staged route's steps { {id, stage, stop} } as a copy, nil for a route without steps (plain ticks):
@@ -940,7 +1292,8 @@ QL.Event("PLAYER_LOGIN", function()
 	local saved = type(db.routes) == "table" and db.routes[charKey()]
 	if saved and type(saved.ids) == "table" and #saved.ids > 0 then
 		QL.WhenIndexed(function()
-			route = { ids = saved.ids, startCount = saved.startCount or #saved.ids, manualOrder = type(saved.manualOrder) == "table" and saved.manualOrder or nil, steps = type(saved.steps) == "table" and saved.steps or nil, completed = type(saved.completed) == 'table' and saved.completed or {}, gone = {}, off = saved.off == true or nil, offId = tonumber(saved.offId), name = saved.name, reordered = saved.reordered == true or nil }
+			route = { ids = saved.ids, startCount = saved.startCount or #saved.ids, manualOrder = type(saved.manualOrder) == "table" and saved.manualOrder or nil, steps = type(saved.steps) == "table" and saved.steps or nil, completed = type(saved.completed) == 'table' and saved.completed or {}, gone = {}, off = saved.off == true or nil, offId = tonumber(saved.offId), name = saved.name, reordered = saved.reordered == true or nil,
+				startedAt = tonumber(saved.startedAt), startLevel = tonumber(saved.startLevel) }
 			local ok, err = pcall(replan, true)
 			if not ok then QL.Debug("route restore: " .. tostring(err)) end
 		end)
@@ -949,7 +1302,7 @@ end)
 
 -- the turn-in waiting setting changed: the running route orders itself again from here
 QL.On("SETTING_CHANGED", function(key)
-	if key ~= "routeTurninWait" or not route then return end
+	if (key ~= "routeTurninWait" and key ~= "routeLevelWait") or not route then return end
 	local ok, err = pcall(replan, true, true)
 	if not ok then QL.Debug("route: " .. tostring(err)) end
 end)

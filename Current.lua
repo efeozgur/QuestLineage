@@ -229,7 +229,7 @@ end
 function QL.OpenPlan()
 	QL.DB().page = "adventure"
 	if QL.ToggleWindow and not (QuestLineageFrame and QuestLineageFrame.IsShown and QuestLineageFrame:IsShown()) then
-		QL.ToggleWindow()
+		QL.ToggleWindow(true)
 	elseif QL.RenderWindow then
 		QL.RenderWindow(false)
 	end

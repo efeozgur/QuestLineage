@@ -98,6 +98,21 @@ function QL.TurninWait()
 end
 
 -- What going `d` yards to this stage costs when choosing the next stop (pure apart from the setting).
+-- A quest well above your level waits too (setting routeLevelWait, on; the user's call 2026-12-05):
+-- its pickup and objective stages count farther the more levels it is above you (+2 = x1.5, +3 = x2,
+-- +4 and up = x2.5) while easier work is left, so that work comes first and you have gained levels by
+-- the time you get there; at most +1 it is a plain stop. Never a turn-in (that work is done) and never
+-- a quest of unknown level. -> the factor (1 = no waiting)
+function QL.LevelWait(id, stage, ctx)
+	if stage == "turnin" or QL.DB().routeLevelWait == false then return 1 end
+	local lv = QL.QuestLevel and QL.QuestLevel(id)
+	local me = ctx and ctx.level
+	if type(lv) ~= "number" or type(me) ~= "number" then return 1 end
+	local over = lv - me
+	if over < 2 then return 1 end
+	return math.min(2.5, 1 + 0.5 * (over - 1))
+end
+
 function QL.RouteStopCost(id, stage, d, ctx)
 	if type(d) ~= "number" or stage ~= "turnin" then return d end
 	local w = QL.TurninWait()
@@ -301,6 +316,7 @@ function QL.BuildGuidePlan(ctx, opts)
 
 	-- candidates: logged quests, then (when asked) what your zone offers now
 	local seen, candidates = {}, {}
+	local tooHard = {} -- creatures far above you (setting mobLevelAbove): left out, offered apart
 	local function consider(id, logged)
 		if seen[id] or exclude[id] then return end
 		seen[id] = true
@@ -324,6 +340,15 @@ function QL.BuildGuidePlan(ctx, opts)
 			if not logged then break end
 		end
 		if d and d <= radius then
+			-- (only quests not taken yet: one in your log stays in the plan, with a warning; the user's
+			-- call, 2026-12-05)
+			if not logged and not include[id] and QL.MobTooHigh then
+				local high, mob = QL.MobTooHigh(id, ctx)
+				if high then
+					tooHard[#tooHard + 1] = { id = id, d = d, logged = logged, why = "mobs", mob = mob }
+					return
+				end
+			end
 			candidates[#candidates + 1] = { id = id, d = d * (logged and 1 or AVAILABLE_COST), real = d, logged = logged, ahead = ahead }
 		end
 	end
@@ -361,6 +386,7 @@ function QL.BuildGuidePlan(ctx, opts)
 			end
 		end
 	end
+	for _, s in ipairs(tooHard) do spare[#spare + 1] = s end
 	table.sort(spare, function(a, b) if a.d ~= b.d then return a.d < b.d end return a.id < b.id end)
 	plan.spare = {}
 	for i = 1, math.min(8, #spare) do plan.spare[i] = spare[i] end
@@ -371,6 +397,11 @@ function QL.BuildGuidePlan(ctx, opts)
 	for i = 1, #chosen do
 		local c = chosen[i]
 		plan.info[c.id] = reasonsFor(c.id, ctx, classSet)
+		-- a quest in your log whose creatures are far above you: planned all the same, said so
+		if c.logged and QL.MobTooHigh then
+			local ok, high, mob = pcall(QL.MobTooHigh, c.id, ctx)
+			if ok and high then plan.info[c.id].mobHigh = mob end
+		end
 		local prev, blocked
 		for _, s in ipairs(c.ahead) do
 			local t = QL.QuestStageTarget(c.id, s)
@@ -400,8 +431,21 @@ function QL.BuildGuidePlan(ctx, opts)
 	-- (a turn-in's way counts longer while other work is near: QL.RouteStopCost; the stop keeps its real
 	-- distance)
 	local chainCache = {}
+	local levelCache = {}
+	local function levelW(p)
+		if levelCache[p.id] == nil then levelCache[p.id] = QL.LevelWait(p.id, p.stage, ctx) end
+		return levelCache[p.id]
+	end
 	local function cost(p, d)
-		if p.stage ~= "turnin" then return d end
+		if p.stage ~= "turnin" then
+			-- a quest well above you waits while a stage of an easier quest (not a turn-in) is left
+			local w = levelW(p)
+			if w <= 1 then return d end
+			for _, q in ipairs(pending) do
+				if not q.taken and q.id ~= p.id and q.stage ~= "turnin" and levelW(q) <= 1 then return d * w end
+			end
+			return d
+		end
 		-- a turn-in waits only while other work (a stage that is not a turn-in) is left in the plan
 		local work = false
 		for _, q in ipairs(pending) do if not q.taken and q.stage ~= "turnin" then work = true; break end end
@@ -448,8 +492,13 @@ function QL.BuildGuidePlan(ctx, opts)
 		local function weightOf(stop)
 			local w
 			for _, st in ipairs(stop.steps) do
-				if st.stage ~= "turnin" then return 1 end
-				local c = cost({ id = st.id, stage = "turnin" }, 1)
+				local c
+				if st.stage ~= "turnin" then
+					c = levelW({ id = st.id, stage = st.stage })
+					if c <= 1 then return 1 end
+				else
+					c = cost({ id = st.id, stage = "turnin" }, 1)
+				end
 				w = w and math.min(w, c) or c
 			end
 			return w or 1

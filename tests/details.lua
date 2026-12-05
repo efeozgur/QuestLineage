@@ -168,4 +168,42 @@ do
 	Eq(none.xp, 0, "an empty list gives nothing")
 end
 
+-- the creatures a quest sends you to: the hardest task, an item's easiest dropper, elites +3
+do
+	local NPC = {
+		[901] = { name = "Weak Wolf", minLevel = 9, maxLevel = 10 },
+		[902] = { name = "Big Ogre", minLevel = 19, maxLevel = 20, rank = 1 },
+		[903] = { name = "Easy Boar", minLevel = 8, maxLevel = 9 },
+		[904] = { name = "Hard Boar", minLevel = 17, maxLevel = 18 },
+	}
+	local realN, realTasks, realDrop = QL.N, QL.QuestTasks, QL.ItemDroppers
+	QL.N = function(id, field) if NPC[id] then return NPC[id][field] end return realN(id, field) end
+	local TASKS = {
+		[9001] = { { kind = "npc", id = 901 } },
+		[9002] = { { kind = "npc", id = 901 }, { kind = "npc", id = 902 } },
+		[9003] = { { kind = "item", id = 77 } },
+		[9004] = { { kind = "object", id = 5 } },
+	}
+	QL.QuestTasks = function(id) return TASKS[id] or {} end
+	QL.ItemDroppers = function(item) return item == 77 and { 904, 903 } or {} end
+	local c = { level = 10, log = {}, complete = {} }
+	Eq(QL.QuestMobLevel(9001, c).level, 10, "a level 10 wolf")
+	local m = QL.QuestMobLevel(9002, c)
+	Eq(m.npc, 902, "the hardest task leads: the ogre")
+	Eq(m.level, 23, "an elite counts 3 higher")
+	Eq(m.elite, true, "and is marked elite")
+	Eq(QL.MobText(m), "Lv 20 elite", "shown at its own level")
+	Eq(QL.QuestMobLevel(9003, c).npc, 903, "an item: its easiest dropper")
+	Eq(QL.QuestMobLevel(9004, c), nil, "objects do not count")
+	c.complete[9002] = true
+	Eq(QL.QuestMobLevel(9002, c), nil, "ready to hand in: nothing left to fight")
+	c.complete[9002] = nil
+	Eq((QL.MobTooHigh(9002, c)), true, "elite 20 at level 10: too high")
+	Eq((QL.MobTooHigh(9001, c)), false, "level 10 at level 10: fine")
+	QL.DB().mobLevelAbove = 10
+	Eq((QL.MobTooHigh(9002, c)), false, "10 = off")
+	QL.DB().mobLevelAbove = nil
+	QL.N, QL.QuestTasks, QL.ItemDroppers = realN, realTasks, realDrop
+end
+
 print("details: ok")

@@ -1362,9 +1362,13 @@ function QL.FindCreatures(text)
 	end)
 end
 
-function QL.ToggleWindow()
+-- Opening it shows Home (the user's call, 2026-12-05); keepPage = the caller set the page first
+-- (QL.OpenPlan, the flight card's tips).
+function QL.ToggleWindow(keepPage)
 	if not ensureWindow() then return end
-	if win:IsShown() then win:Hide() else win:Show() end
+	if win:IsShown() then win:Hide(); return end
+	if not keepPage then QL.DB().page = "home" end
+	win:Show()
 end
 
 -- Repaint after quest-log, zone and setting changes, at most every half second.

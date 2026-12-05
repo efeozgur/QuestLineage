@@ -39,9 +39,29 @@ local DISPLAY = {
 	icons = { world = "icons", minimap = "icons" },
 	none = {},
 }
+-- on a taxi (the user's call, 2026-12-05): no route line on either map, only the stop's badge (the
+-- flight path is the way, a line from the bird to the quest is noise); back when you land
+local function onTaxi()
+	local f = rawget(_G, "UnitOnTaxi")
+	if type(f) ~= "function" then return false end
+	local ok, v = pcall(f, "player")
+	return ok and v and true or false
+end
+QL.OnTaxi = onTaxi
+
 function QL.RouteDisplay(where)
 	local mode = DISPLAY[QL.DB().routeShow or "both"] or DISPLAY.both
-	return mode[where]
+	local shown = mode[where]
+	if shown == "line" and onTaxi() then return "icons" end
+	return shown
+end
+
+-- the world map redraws when a flight starts or ends (the minimap redraws on its own)
+for _, ev in ipairs({ "PLAYER_CONTROL_LOST", "PLAYER_CONTROL_GAINED" }) do
+	QL.Event(ev, function()
+		if QL.ClearRouteLeg then pcall(QL.ClearRouteLeg) end
+		if QL.RefreshMapRoute then pcall(QL.RefreshMapRoute) end
+	end)
 end
 
 -- The line's look (settings routeLineStyle, routeLineColorMode + routeLineColor, routeLineWidth) -------

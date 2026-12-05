@@ -181,9 +181,19 @@ local function runUpdates()
 end
 
 -- Opening before the index exists, then the pages ---------------------------------------------------
+QL.DB().page = "quests" -- a page saved last session
 QL.ToggleWindow()
 local f = QuestLineageFrame
 Check(f and f.shown, "window shown")
+Eq(QL.DB().page, "home", "the window opens on Home")
+QL.ToggleWindow(); QL.DB().page = "quests"; QL.ToggleWindow(true)
+Eq(QL.DB().page, "quests", "keepPage: a caller that picked the page keeps it")
+QL.ToggleWindow(); QL.ToggleWindow()
+Eq(QL.DB().page, "home", "closed and opened again: Home")
+QL.ToggleWindow(); QL.OpenPlan()
+Eq(QL.DB().page, "adventure", "Open plan still opens the Plan page")
+Check(f.shown, "and shows the window")
+QL.ToggleWindow(); QL.ToggleWindow()
 -- the author's mark: a badge on the rail, the tag in the brand colour
 Check(f.brand and f.brand.icon, "the rail carries the OzgurX badge")
 Eq(f.brand.text.text, "by |cff8b7cf6OzgurX|r", "badge text")
@@ -823,7 +833,19 @@ Eq(QL.DB().optionsPage, "npc", "the At the NPC page chosen")
 Eq(QuestLineageOption6:GetParent().shown, true, "its page shows (the quest card setting)")
 Eq(QuestLineageOption1:GetParent().shown, false, "the General page is hidden")
 Eq(QuestLineageOptionsPage4.active, true, "its menu entry is lit")
-Eq(QuestLineageOption6.note.text, "QuestLineage's own window for quests: the NPC's quest list, offers with Accept and Decline, hand-ins with rewards.", "every setting says what it does")
+Eq(QuestLineageOption6.note.text, "Offers, hand-ins and the NPC's quest list", "every setting says what it does, in one short line")
+Eq(QuestLineageOption6.note.qlBrief, true, "one short line (no wrapping)")
+-- the long note is the tooltip of the (i) beside the name
+do
+	local info = QuestLineageOption6.info
+	Check(info and info.shown ~= false, "an (i) beside the quest card setting")
+	info.scripts.OnEnter(info)
+	local tipText = {}
+	local tip = QL.Tip()
+	for n = 1, tip:NumLines() do tipText[#tipText + 1] = tip.lines[n].text or "" end
+	Check(table.concat(tipText, " "):find("own window for quests", 1, true), "its tooltip has the whole note: " .. table.concat(tipText, " | "))
+	info.scripts.OnLeave(info)
+end
 -- a description that wraps to more lines than planned pushes the next setting down (no overlap)
 do
 	local y8 = QuestLineageOption7.point[5]
@@ -864,10 +886,32 @@ Eq(QuestLineageOption9.enabled, false, "and the strip setting dims")
 QL.Set("nameplates", false)
 Eq(QuestLineagePlateCount.enabled, false, "plate options dim when off")
 QL.Set("nameplates", true)
+-- a slider row: a short name, its value apart on the right, a short line under it
+do
+	local s = QuestLineageOption48 -- planRadius
+	QL.RefreshOptions()
+	Eq(s.label.text, "Search radius", "a short name")
+	Check(s.value and s.value.text:find("yd", 1, true), "the value on the right: " .. tostring(s.value and s.value.text))
+	Eq(s.note.text, "Straight line, on your continent", "a short line under it")
+	Eq(s.low.text, "", "no end numbers")
+	-- the Route page's planning is split in two groups
+	local groups = {}
+	for _, r in ipairs(QL.OptionRows) do if r.page == "route" then groups[r.group] = true end end
+	Check(groups["Which quests"] and groups["Order of the stops"] and not groups["Planning"], "Planning split into two groups")
+	-- every plain row has a short line of at most 60 characters, and its Turkish
+	for _, r in ipairs(QL.OptionRows) do
+		if r.note and not r.grid and not r.build then
+			local b = QL.OptionBrief(r)
+			Check(b and #b <= 60, "a short line for " .. tostring(r.key) .. ": " .. tostring(b))
+			if r.brief then Check(QL.LT(r.brief, "tr") ~= r.brief, "its Turkish: " .. r.brief) end
+			if r.slider and r.slider.name then Check(QL.LT(r.slider.name, "tr") ~= r.slider.name, "the slider name in Turkish: " .. r.slider.name) end
+		end
+	end
+end
 -- Turkish labels
 QL.Set("lang", "tr")
 Eq(QuestLineageOptionsPage3.label.text, "Görev penceresi", "menu in Turkish")
-Eq(QuestLineageOption6.note.text, "QuestLineage'ın görev penceresi: NPC'nin görev listesi, Kabul et / Reddet ile görev alma, ödüllerle görev teslimi.", "descriptions in Turkish")
+Eq(QuestLineageOption6.note.text, "Teklifler, teslimler ve NPC'nin görev listesi", "descriptions in Turkish")
 QL.Set("lang", "en")
 QuestLineageOptionsPage1.scripts.OnClick(QuestLineageOptionsPage1)
 -- leaving the page hides the preview when no quest is set
@@ -2313,7 +2357,35 @@ do
 	Eq(#shown.targets, 2, "two creatures to target")
 	Eq(shown.targets[1].name, "Bob", "the creature to talk to")
 	Eq(shown.targets[2].name, "Boar", "the only dropper of the ribs")
-	Eq(QuestLineageTargetButton1:GetAttribute("macrotext"), "/targetexact Bob", "a click targets Bob")
+	-- a click targets the nearest Bob and marks him with a star, all inside the button's secure macro
+	-- (SetRaidTarget from the addon's own code was blocked by the game: protected on Forever)
+	local mtext = QuestLineageTargetButton1:GetAttribute("macrotext")
+	Check(mtext:find("/targetexact Bob", 1, true), "a click targets Bob: " .. tostring(mtext))
+	Check(mtext:find("/tm [exists,nodead] 1", 1, true), "and puts the star over him in the macro")
+	Check(mtext:find("/cleartarget", 1, true) and mtext:find("/tm [exists,nodead] 0", 1, true), "never on an old target, never taking a star off")
+	-- after the click only reads happen: which creature got the star, for the big one over its head
+	do
+		local set = 0
+		local savedSet, savedG, savedI, savedN = SetRaidTarget, UnitGUID, GetRaidTargetIndex, UnitName
+		SetRaidTarget = function() set = set + 1 end
+		local realName = UnitName
+		UnitName = function(u) if u == "target" then return "Bob" end return realName(u) end
+		UnitGUID = function(u) if u == "target" then return "Creature-0-0-0-0-100-1" end end
+		local wears = 1
+		GetRaidTargetIndex = function() return wears end
+		QuestLineageTargetButton1.scripts.PostClick(QuestLineageTargetButton1, "LeftButton")
+		Eq(set, 0, "the addon never marks by itself (protected)")
+		Check(QL.bigMark and QL.bigMark.shown, "the big star over Bob's head")
+		Eq(QL.bigMark and QL.bigMark.unit, "target", "on Bob's nameplate")
+		wears = nil
+		QL.UpdateBigMark()
+		Eq(QL.bigMark.shown, false, "the star taken off: the big one goes")
+		SetRaidTarget, UnitGUID, GetRaidTargetIndex, UnitName = savedSet, savedG, savedI, savedN
+	end
+	Eq(QL.TargetMacro("Bob", false), "/targetexact Bob", "the setting off: only the target")
+	QL.Set("questActionsMark", false)
+	Eq(QuestLineageTargetButton1:GetAttribute("macrotext"), "/targetexact Bob", "turning it off rewrites the macro")
+	QL.Set("questActionsMark", true)
 	Eq(QuestLineageQuestActions.shown, true, "panel shown")
 	QL.Command("actions")
 	Eq(QuestLineageTargetButton1.model and QuestLineageTargetButton1.model.npcId, 100, "Bob's face in the first row")
@@ -2538,6 +2610,35 @@ do
 		Check((QL.windowRenders or 0) > renders, "the page drawn again without the half-second wait")
 		ap.grey.scripts.OnClick(ap.grey)
 	end
+	-- where the plan leaves you: the level bar card in the header
+	do
+		local fc = ap.forecast
+		Check(fc ~= nil, "a forecast card on the Plan page")
+		if fc.shown then
+			Check(fc.kicker.text == "AFTER THIS PLAN", "headed AFTER THIS PLAN: " .. tostring(fc.kicker.text))
+			Check(fc.xp.text:find("XP", 1, true), "with the XP: " .. tostring(fc.xp.text))
+			Check(fc.bar.gain ~= nil, "and the level bar filled")
+		end
+		-- never over My routes: anchored to its left side
+		local pt = fc.point
+		Check(pt and pt[2] == ap.routes and pt[1] == "TOPRIGHT" and pt[3] == "TOPLEFT", "the card sits left of My routes")
+		-- never over the tags: its left edge stays right of them, or it gives way
+		for _, case in ipairs({ { 1100, 500 }, { 1300, 420 }, { 900, 520 }, { 760, 600 } }) do
+			local heroW, tagsRight = case[1], case[2]
+			local w = QL.AdventureForecastBox(heroW, tagsRight)
+			if w then
+				local right = heroW - 24 - 140 - 12
+				Check(right - w >= tagsRight + 16, ("hero %d, tags to %d: the card (%d wide) clears them"):format(heroW, tagsRight, w))
+				Check(right <= heroW - 24 - 140 - 12, "and ends before My routes")
+			end
+		end
+		Eq(QL.AdventureForecastBox(760, 600), nil, "no room: no card (the tags keep the XP)")
+		QL.Set("routeForecast", false)
+		QL.RenderWindow(false)
+		Eq(ap.forecast.shown, false, "the setting off: no card")
+		QL.Set("routeForecast", true)
+		QL.RenderWindow(false)
+	end
 	-- the stops
 	Check(ap.rows[1].title.text:find('Do:', 1, true) and ap.rows[1].title.text:find('The Gathering', 1, true), 'stop 1 names the step: ' .. ap.rows[1].title.text)
 	Check(ap.rows[3].title.text:find('Turn in:', 1, true), 'stop 3 is the shared turn-in: ' .. ap.rows[3].title.text)
@@ -2653,11 +2754,33 @@ do
 	QL.DB().gatherRadius = 3000
 	QL.GatherForget()
 	QL.DrawGatherMinimap()
-	Check((QL.gatherMinimapShown or 0) >= 0, "the minimap marks were laid out")
+	Check((QL.gatherMinimapShown or 0) > 0, "a miner: copper spots on the minimap")
 	if WorldMapFrame and WorldMapFrame.Show then
 		WorldMapFrame:Show()
 		pcall(QL.RefreshGatherMap)
+		Check((QL.gatherWorld.shown or 0) > 0, "a miner: copper spots on the world map")
 	end
+	-- by profession: no Mining = no ore (unless "even without the profession")
+	QL.ProfessionRanks = function() return { Herbalism = 40 } end
+	QL.GatherForget(); QL.DrawGatherMinimap()
+	Eq(QL.gatherMinimapShown, 0, "no Mining: no ore marks")
+	QL.DB().gatherWithout = true
+	QL.GatherForget(); QL.DrawGatherMinimap()
+	Check(QL.gatherMinimapShown > 0, "even without the profession: the ore shows")
+	QL.DB().gatherWithout = false
+	-- the Mining switch off hides ore for a miner
+	QL.ProfessionRanks = function() return { Mining = 70 } end
+	QL.DB().gatherMining = false
+	QL.GatherForget(); QL.DrawGatherMinimap()
+	Eq(QL.gatherMinimapShown, 0, "Mining switched off: no ore marks")
+	QL.DB().gatherMining = true
+	-- skill far above copper (grey) and grey switched off: hidden
+	QL.ProfessionRanks = function() return { Mining = 300 } end
+	QL.DB().gatherGrey = false
+	QL.GatherForget(); QL.DrawGatherMinimap()
+	Eq(QL.gatherMinimapShown, 0, "grey copper hidden when grey ones are off")
+	QL.DB().gatherGrey = true
+	QL.ProfessionRanks = function() return { Mining = 70 } end
 	QL.DB().gatherSize = 200
 	QL.GatherForget()
 	QL.DrawGatherMinimap()
@@ -4370,6 +4493,24 @@ end)()
 	Eq(#QL.errors, 0, "Go and Show on map without errors: " .. table.concat(QL.errors, " | "))
 end)()
 
+-- on a taxi: no route line on either map, the stop's badge only; back on landing
+;(function()
+	local saved = rawget(_G, "UnitOnTaxi")
+	local db = QL.DB()
+	local was = db.routeShow
+	db.routeShow = "both"
+	UnitOnTaxi = function() return true end
+	Eq(QL.RouteDisplay("world"), "icons", "flying: the world map shows the stop, no line")
+	Eq(QL.RouteDisplay("minimap"), "icons", "and the minimap too")
+	UnitOnTaxi = function() return false end
+	Eq(QL.RouteDisplay("world"), "line", "landed: the line is back")
+	db.routeShow = "none"
+	UnitOnTaxi = function() return true end
+	Eq(QL.RouteDisplay("world"), nil, "nothing stays nothing")
+	UnitOnTaxi = saved
+	db.routeShow = was
+end)()
+
 -- the Steps window: a running route as one step at a time; the old quest window steps aside
 ;(function()
 	QL.StopRoute()
@@ -4378,7 +4519,8 @@ end)()
 	QL.RefreshSteps()
 	local w = rawget(_G, "QuestLineageSteps")
 	Check(w and w:IsShown(), "the Steps window shows")
-	Eq(w.title.text, QL.RouteName(), "its title is the route's name")
+	Eq(w.title.text, QL.StepsTabTitle(QL.RouteName()), "its title is the route's zone (the name without its number)")
+	Check(not w.title.text:find("Route", 1, true), "no 'Route 9 ·' on the tab: " .. tostring(w.title.text))
 	Check((w.person.text or "") ~= "", "it names the person or quest of the stop: " .. tostring(w.person.text))
 	-- the tab to the main window on the window's side
 	local mt = rawget(_G, "QuestLineageStepsMainTab")
@@ -4442,6 +4584,41 @@ end)()
 	Check(w.nexts[1] and w.nexts[1]:IsShown() and w.nexts[1].point ~= nil, "the next stop is a placed row")
 	Check(w.nexts[1].text.text:find("Next:", 1, true), "it names the next stop: " .. tostring(w.nexts[1].text.text))
 	Check(w.pace.text == nil or w.pace.text == "" or w.pace.text:find("estimate", 1, true), "the pace says it is an estimate: " .. tostring(w.pace.text))
+	-- the quests of your log the route does not take: "+ Add" on each, "Add all" on the header
+	do
+		-- a log with quests 2 and 5 (the route) and 3 (not in it)
+		local realCtx = QL.Context
+		local octx = QL0.TestContext({ log = { [2] = true, [3] = true, [5] = true } })
+		QL.Context = function() return octx end
+		local outside = {}
+		for id in pairs(QL.Context().log or {}) do
+			if not QL.RouteStop(id) and not (QL.Context().complete and QL.Context().complete[id]) then outside[#outside + 1] = id end
+		end
+		Check(#outside > 0, "the test needs a logged quest outside the route")
+		QL.DB().stepsOutsideOpen = true
+		QL.RefreshSteps()
+		Check(w.outRow:IsShown(), "the row of quests outside the route")
+		Check(w.outAll:IsShown(), "Add all on it while a route runs")
+		local first = w.outs[1]
+		Check(first and first:IsShown() and first.add and first.add:IsShown(), "+ Add on the first quest's row")
+		Eq(first.add.label.text, "+ Add", "its words")
+		local id = first.add.questId
+		first.add.scripts.OnClick(first.add)
+		Check(QL.RouteStop(id) ~= nil, "a click puts quest " .. tostring(id) .. " into the route")
+		for _, row in ipairs(w.nexts) do Check(not (row.add and row.add:IsShown()), "no + Add on other rows") end
+		if w.outAll:IsShown() then
+			local ids = w.outAll.ids
+			w.outAll.scripts.OnClick(w.outAll)
+			for _, q in ipairs(ids) do Check(QL.RouteStop(q) ~= nil, "Add all puts quest " .. q .. " in too") end
+		end
+		QL.RefreshSteps()
+		Check(not w.outRow:IsShown(), "nothing left outside: the row goes")
+		QL.DB().stepsOutsideOpen = nil
+		QL.Context = realCtx
+		QL.StopRoute()
+		QL.StartRoute({ 5, 2 }, true)
+		QL.RefreshSteps()
+	end
 	QL.StepsBrowse(1)
 	Check(w:IsShown(), "browsing keeps it")
 	QL.StepsBrowse(nil)
@@ -4467,6 +4644,196 @@ end)()
 	QL.RefreshSteps()
 	Check(w:IsShown(), "no route: the new interface keeps its window (the idle one)")
 	Check(not w.skip:IsShown() and w.start:IsShown(), "idle: no Skip, a way to start a guide instead")
+end)()
+
+-- quests of your log the route does not take: does each fit the route? (PoleFoto/onizleme-uygunluk.png;
+-- someone new to QuestLineage starts with a full log, so this list is where they decide)
+;(function()
+	local w = rawget(_G, "QuestLineageSteps")
+	local realCtx, realFit = QL.Context, QL.RouteFit
+	local octx = QL0.TestContext({ log = { [2] = true, [3] = true, [4] = true, [5] = true } })
+	QL.Context = function() return octx end
+	QL.StopRoute()
+	QL.DismissFinishedRoute()
+	QL.StartRoute({ 5, 2 }, true)
+	-- the fit of each, as the route would judge it (the judging itself: tests/routeinsert.lua)
+	local FIT = {
+		[3] = { verdict = "bad", extra = 900, reasons = { { kind = "bad", key = "mobs", text = "Creatures: Lv 16 elite (your setting +3)", short = "Creatures Lv 16 elite" },
+			{ kind = "warn", key = "way", text = "Way: about +900 yd if added (straight line)", short = "Far off your way" } } },
+		[4] = { verdict = "good", extra = 40, reasons = { { kind = "good", key = "level", text = "Level: Lv 1, the same as you", short = "x" },
+			{ kind = "good", key = "way", text = "Way: about +40 yd if added (straight line)", short = "On your way" } } },
+	}
+	QL.RouteFit = function(id) return FIT[id] end
+	QL.DB().stepsOutsideOpen = true
+	QL.RefreshSteps()
+	local rows = {}
+	for _, r in ipairs(w.outs) do if r:IsShown() then rows[#rows + 1] = r end end
+	Check(#rows >= 2, "both quests outside the route are listed")
+	Eq(rows[1].questId, 4, "the one that fits comes first")
+	Eq(rows[#rows].questId, 3, "the one that does not, last")
+	-- each row: a ring in its colour, the reason under the name
+	local g, r = QL.Theme.STATUS.done, QL.Theme.STATUS.closed
+	Eq(rows[1].mark.vertex and rows[1].mark.vertex[1], g[1], "green ring for the fit")
+	Eq(rows[#rows].mark.vertex and rows[#rows].mark.vertex[1], r[1], "red ring for the misfit")
+	Check(rows[1].text.text:find("On your way", 1, true), "its reason: " .. tostring(rows[1].text.text))
+	Check(rows[#rows].text.text:find("Creatures Lv 16 elite", 1, true), "the worst reason: " .. tostring(rows[#rows].text.text))
+	Check(rows[1].add and rows[1].add:IsShown(), "+ Add on the row")
+	-- hovering: the quest and ROUTE FIT
+	rows[#rows].scripts.OnEnter(rows[#rows])
+	local tip = QL.Tip()
+	Check(tip:IsShown(), "a tooltip over the row")
+	local all = {}
+	for i = 1, tip:NumLines() do all[#all + 1] = tip.lines[i].text or "" end
+	local text = table.concat(all, " | ")
+	Check(text:find(QL.QuestTitle(3), 1, true), "it names the quest: " .. text)
+	Check(text:find("ROUTE FIT", 1, true), "and how it fits: " .. text)
+	Check(text:find("Lv 16 elite", 1, true), "with the reasons: " .. text)
+	Check(text:find("Does not fit your route", 1, true), "and the verdict: " .. text)
+	rows[#rows].scripts.OnLeave(rows[#rows])
+	-- Add the ones that fit: only the green one
+	Check(w.outFit:IsShown(), "Add the ones that fit")
+	Eq(w.outFit.label.text, "Add the ones that fit (1)", "counting the green ones")
+	Eq(#w.outFit.ids, 1, "one quest")
+	Eq(w.outFit.ids[1], 4, "the green one")
+	w.outFit.scripts.OnClick(w.outFit)
+	Check(QL.RouteStop(4) ~= nil, "it joined the route")
+	Eq(QL.RouteStop(3), nil, "the red one did not")
+	-- a row of the pool used again elsewhere carries no tooltip
+	QL.DB().stepsOutsideOpen = false
+	QL.RefreshSteps()
+	Check(not w.outFit:IsShown(), "folded: no Add the ones that fit")
+	QL.DB().stepsOutsideOpen = nil
+	QL.StopRoute()
+	-- the finished card lists the log with the same rows: they carry no route-fit tooltip
+	QL.NoteFinishedRoute({ name = "Route 9 · Durotar", completed = { 2 } }, octx)
+	QL.RefreshSteps()
+	local reused = 0
+	for _, row in ipairs(w.outs) do
+		if row:IsShown() then reused = reused + 1; Eq(row.tip, nil, "a reused row has no old tooltip") end
+	end
+	Check(reused > 0, "the card used the rows again")
+	QL.DismissFinishedRoute()
+	QL.RouteFit, QL.Context = realFit, realCtx
+	QL.RefreshSteps()
+end)()
+
+-- the Steps window, clearer (PoleFoto/onizleme-adimlar.png): what to do at the stop and how far, a
+-- quest to hand in elsewhere with who and where, the bar labelled, the tab without "Route 9 ·", and
+-- a card once the route is finished
+;(function()
+	local w = rawget(_G, "QuestLineageSteps")
+	local realCtx = QL.Context
+	-- quests 2 and 5 in the route, 3 finished and not in it
+	local octx = QL0.TestContext({ log = { [2] = true, [3] = true, [5] = true }, complete = { [3] = true } })
+	QL.Context = function() return octx end
+	QL.StopRoute()
+	QL.DismissFinishedRoute()
+	QL.StartRoute({ 5, 2 }, true)
+	QL.RefreshSteps()
+	-- the tab: the zone, the full name on its tooltip
+	Eq(QL.StepsTabTitle("Route 29 · Thousand Needles"), "Thousand Needles", "the number goes from the tab")
+	Eq(QL.StepsTabTitle("Rota 3 · Durotar"), "Durotar", "in Turkish too")
+	Eq(QL.StepsTabTitle("My own route"), "My own route", "a name without a number stays")
+	-- the head's action line
+	Eq(QL.StepsActionText({ verb = "turnin", verbCount = 3, dist = 45 }), "Turn in  ·  3 quests  ·  ~" .. QL.FormatDistance(45), "turn in, three quests, the distance")
+	Eq(QL.StepsActionText({ verb = "pickup", verbCount = 1 }), "Pick up", "one quest, no place: the verb alone")
+	Eq(QL.StepsActionText({}), nil, "nothing left: no line")
+	local m = QL.StepModel()
+	local stop = m.stops[m.current]
+	Check(stop.verb ~= nil, "the current stop knows what to do there")
+	Eq(w.action:IsShown(), true, "the action line shows")
+	Eq(w.action.text, QL.StepsActionText(stop), "with the stop's words")
+	-- a click on the head points the arrow at the stop's quest
+	local firstOpen
+	for _, s in ipairs(stop.steps) do if not s.done then firstOpen = s.id; break end end
+	w.head.scripts.OnClick(w.head)
+	Eq(QL.ArrowQuest(), firstOpen, "the head's click turns the arrow to the stop")
+	-- the footer: the bar says it counts the route's stops
+	Check(w.barLabel:IsShown(), "the bar's label")
+	Check((w.barLabel.text or ""):find(("%d/%d"):format(m.progress.stopsDone, m.progress.stops), 1, true), "stops done of all: " .. tostring(w.barLabel.text))
+	-- the quest to hand in elsewhere: its row, a click turns the arrow there, + Add under the XP
+	local row
+	for _, r in ipairs(w.todos) do if r:IsShown() and r.questId == 3 then row = r end end
+	Check(row ~= nil, "a row for quest 3, to hand in elsewhere")
+	Check(row.text.text:find("Hand in elsewhere", 1, true) ~= nil, "its words: " .. tostring(row.text.text))
+	local it
+	for _, e in ipairs(m.elsewhere) do if e.id == 3 then it = e end end
+	if it and (it.who or it.zone) then
+		Check(row.text.text:find(it.who or it.zone, 1, true) ~= nil, "who or where on its second line: " .. tostring(row.text.text))
+	end
+	Check(row.add and row.add:IsShown(), "+ Add on it while a route runs")
+	local ap = row.add.point or {}
+	Check((ap[#ap] or 0) < 0, "under the first line (not over the XP)")
+	row.action()
+	Eq(QL.ArrowQuest(), 3, "a click turns the arrow to where it is handed in")
+	row.add.scripts.OnClick(row.add)
+	Check(QL.RouteStop(3) ~= nil, "+ Add puts it into the route")
+	-- the footer: the label above the bar, the bar the full width under it
+	local function lastY(f) local p = f.point or {}; return p[#p] or 0 end
+	Check(lastY(w.barLabel) > lastY(w.bar), "the bar's label above the bar")
+	Eq(w.action.point and w.action.point[2], w.zone, "the action line sits under the zone")
+	-- a narrow window: the level band gives way, the zone is not cut
+	QL.DB().stepsWidth = 320
+	QL.RefreshSteps()
+	local natural = QL.Theme.TextWidth(w.title)
+	Check((w.title:GetWidth() or 0) >= math.min(natural, 200), "the zone keeps its room on a narrow tab: " .. tostring(w.title:GetWidth()) .. " of " .. natural)
+	QL.DB().stepsWidth = nil
+	QL.RefreshSteps()
+	-- the route finished: the card, its tiles and buttons
+	QL.NoteFinishedRoute({ name = "Route 9 · Durotar", completed = { 2, 5 }, startedAt = 1000, startLevel = 9.5 }, octx)
+	QL.StopRoute() -- (stopping drops the card: put it back, as a finished route leaves it)
+	QL.NoteFinishedRoute({ name = "Route 9 · Durotar", completed = { 2, 5 }, startedAt = 1000, startLevel = 9.5 }, octx)
+	local card = QL.FinishedRoute()
+	Check(card and card.count == 2, "the card counts the route's quests")
+	card.endedAt = 1000 + 84 * 60
+	card.endLevel = 11.4
+	QL.RefreshSteps()
+	local fin = w.fin
+	Check(fin.title:IsShown(), "the finished card shows")
+	Eq(fin.title.text, "Route complete", "its title")
+	Eq(fin.sub.text, "Durotar", "the route's zone under it")
+	Eq(fin.tiles[1].value.text, "2", "two quests")
+	Eq(fin.tiles[3].value.text, "1 h 24 min", "the time it took")
+	Eq(fin.level.text, "Lv 9 → Lv 11 (40%)", "the levels it took you through")
+	Check(not w.person:IsShown() and not w.bar:IsShown(), "no stop and no route bar under the card")
+	Check(fin.plan:IsShown() and fin.close:IsShown(), "New plan and Close")
+	Check(fin.newRoute:IsShown(), "a new route of what is left")
+	local ids = fin.newRoute.ids
+	Check(#ids > 0, "with the quests left in your log")
+	-- the parts are stacked: nothing overlaps
+	local function top(f) local p = f.point or {}; return p[#p] or 0 end
+	Check(top(fin.tiles[1]) > top(fin.level), "the tiles above the level line")
+	Check(top(fin.level) > top(fin.newRoute), "the level line above the buttons")
+	Check(top(fin.newRoute) > top(fin.plan), "the new route above New plan / Close")
+	Eq(top(fin.plan), top(fin.close), "New plan and Close side by side")
+	-- a new route drops the card
+	fin.newRoute.scripts.OnClick(fin.newRoute)
+	Check(QL.RouteActive(), "the new route runs")
+	Eq(QL.FinishedRoute(), nil, "and the card is gone")
+	QL.RefreshSteps()
+	Check(not fin.title:IsShown(), "the stops come back")
+	QL.StopRoute()
+	-- Close drops it too
+	QL.NoteFinishedRoute({ name = "Route 9 · Durotar", completed = { 2 } }, octx)
+	QL.RefreshSteps()
+	Check(fin.close:IsShown(), "the card again")
+	Eq(fin.tiles[3].value.text, "–", "no start time kept: no duration")
+	Check(not fin.level:IsShown(), "no start level kept: no level line")
+	fin.close.scripts.OnClick(fin.close)
+	Eq(QL.FinishedRoute(), nil, "Close drops the card")
+	Check(not fin.title:IsShown(), "and the window is the idle one again")
+	-- a route that ends by itself leaves the card
+	QL.StartRoute({ 5 }, true)
+	octx.done = octx.done or {}
+	local realStatus = QL.NodeStatus
+	QL.NodeStatus = function(id, c) if id == 5 then return "done" end return realStatus(id, c) end
+	QL.Fire("STATE_CHANGED")
+	QL.NodeStatus = realStatus
+	Check(not QL.RouteActive(), "the route ended")
+	Check(QL.FinishedRoute() ~= nil, "it left its card")
+	QL.DismissFinishedRoute()
+	QL.Context = realCtx
+	QL.RefreshSteps()
 end)()
 
 -- the window: a flat rail, a Home page
@@ -4754,6 +5121,35 @@ end)()
 	w.questsTab.scripts.OnClick(w.questsTab)
 	Check(w.questsView:IsShown(), "the quest list shows")
 	Eq(#w.questsView.tabs, 5, "five tabs")
+	-- a narrow page: the sort buttons go under the tabs instead of over them
+	do
+		local qv = w.questsView
+		-- the labels are measured, never given a width (a width of 0 left them invisible in game)
+		local touched = {}
+		for _, b in ipairs(qv.tabs) do b.label.SetWidth = function(_, v) touched[#touched + 1] = v end end
+		for _, b in ipairs(qv.sorts) do b.label.SetWidth = function(_, v) touched[#touched + 1] = v end end
+		QL.LayoutQuestsBar(qv)
+		Eq(#touched, 0, "no label got a width")
+		for _, b in ipairs(qv.tabs) do b.label.SetWidth = nil end
+		for _, b in ipairs(qv.sorts) do b.label.SetWidth = nil end
+		Check((qv.tabs[1].label.text or "") ~= "", "the tabs keep their words: " .. tostring(qv.tabs[1].label.text))
+		-- T.TextWidth leaves a text that never had a width without one
+		local fs = QL.Theme.Text(UIParent, 12)
+		fs.GetUnboundedStringWidth = nil
+		fs.GetWidth = function() return 0 end
+		local set = {}
+		fs.SetWidth = function(_, v) set[#set + 1] = v end
+		QL.Theme.TextWidth(fs)
+		Eq(#set, 0, "TextWidth gives no width to a text that had none")
+		local realW = qv.GetWidth
+		qv.GetWidth = function() return 900 end
+		QL.LayoutQuestsBar(qv)
+		Eq(qv.sortsBelow, true, "no room beside the tabs: the sorts on their own row")
+		qv.GetWidth = function() return 2400 end
+		QL.LayoutQuestsBar(qv)
+		Eq(qv.sortsBelow, false, "room enough: beside the tabs")
+		qv.GetWidth = realW
+	end
 	Eq(w.questsView.title.text, "Quests", "its title")
 	w.questsView.tabs[3].scripts.OnClick(w.questsView.tabs[3])
 	Eq(QL.DB().questsTab, "available", "a tab click keeps the tab")

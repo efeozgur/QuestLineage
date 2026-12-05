@@ -4,7 +4,15 @@
 --                  items with a "Use:" spell), only those in your bags; click or bind a key
 --   targets        the creatures its unfinished objectives still need, and for an item the creatures
 --                  that drop it (those in your zone first, at most 2 per item), with the counter; a
---                  click targets it (/targetexact)
+--                  click targets the nearest one in range (/targetexact) and puts a star over its head
+--                  (setting questActionsMark, on). The mark is set by the button's own secure macro
+--                  (QL.TargetMacro: /cleartarget, /targetexact, /tm 0 then /tm 1 on a living target):
+--                  SetRaidTarget is protected on WoW Forever, so calling it from the addon's own code
+--                  (a PostClick) was blocked by the game ("only available to the Blizzard UI").
+--                  The game draws that star small beside the nameplate's name; QuestLineage adds a big
+--                  one (QL.BigMark, 40 px) right over the creature's head, above its nameplate: the
+--                  PostClick only reads which creature got targeted (UnitGUID, nothing protected), and
+--                  the big star shows while that creature's plate is on screen and it still wears it.
 -- They are secure buttons: the game lets them change only outside combat, so a change asked for in
 -- combat waits for PLAYER_REGEN_ENABLED. Counters and cooldowns still update in combat.
 --
@@ -18,6 +26,97 @@ local _, QL = ...
 QL = QL or {}
 
 local MAX_ITEMS, MAX_TARGETS = 3, 4
+local MARK = 1 -- the star (the user's pick; was the skull, 8)
+local NL = string.char(10) -- a macro's line break
+
+-- The big star over the marked creature's head (see the header). Our own frame on UIParent anchored
+-- to the creature's nameplate (never parented to it, never on a forbidden plate). Shown while that
+-- plate is on screen and the creature still wears the star; RAID_TARGET_UPDATE and the plate events
+-- keep it right. Every client read in pcall: on this client some unit values can be secret.
+local BIG = 40
+local markedGuid
+local bigMark
+
+local function safe(fn, ...)
+	if type(fn) ~= "function" then return nil end
+	local ok, v = pcall(fn, ...)
+	if not ok then return nil end
+	if issecretvalue and issecretvalue(v) then return nil end
+	return v
+end
+
+local function plateOf(unit)
+	if not (C_NamePlate and C_NamePlate.GetNamePlateForUnit) then return nil end
+	local plate = safe(C_NamePlate.GetNamePlateForUnit, unit)
+	if type(plate) ~= "table" then return nil end
+	if plate.IsForbidden and safe(plate.IsForbidden, plate) then return nil end
+	return plate
+end
+
+-- the unit token of the marked creature's nameplate, if it has one on screen
+local function markedUnit()
+	if not markedGuid then return nil end
+	if safe(rawget(_G, "UnitGUID"), "target") == markedGuid and plateOf("target") then return "target" end
+	if not (C_NamePlate and C_NamePlate.GetNamePlates) then return nil end
+	for _, plate in ipairs(safe(C_NamePlate.GetNamePlates) or {}) do
+		local uf = plate.UnitFrame
+		local unit = plate.namePlateUnitToken or (type(uf) == "table" and uf.unit) or nil
+		if unit and safe(rawget(_G, "UnitGUID"), unit) == markedGuid then return unit end
+	end
+	return nil
+end
+
+function QL.UpdateBigMark()
+	if not CreateFrame then return end
+	local unit = QL.DB().questActionsMark ~= false and markedUnit()
+	local plate = unit and plateOf(unit)
+	local wears = unit and safe(rawget(_G, "GetRaidTargetIndex"), unit) == MARK
+	if not (plate and wears) then
+		if bigMark then bigMark:Hide() end
+		if unit and not wears then markedGuid = nil end -- the star was taken off (or it died)
+		return
+	end
+	if not bigMark then
+		bigMark = CreateFrame("Frame", "QuestLineageBigMark", UIParent)
+		bigMark:SetSize(BIG, BIG)
+		if bigMark.SetFrameStrata then bigMark:SetFrameStrata("LOW") end
+		if bigMark.EnableMouse then bigMark:EnableMouse(false) end
+		bigMark.icon = bigMark:CreateTexture(nil, "ARTWORK")
+		bigMark.icon:SetAllPoints()
+		bigMark.icon:SetTexture("Interface\\TargetingFrame\\UI-RaidTargetingIcon_" .. MARK)
+		QL.bigMark = bigMark
+	end
+	bigMark:ClearAllPoints()
+	bigMark:SetPoint("BOTTOM", plate, "TOP", 0, 16) -- over the head, above the name and our badge
+	bigMark.unit = unit
+	bigMark:Show()
+end
+
+-- after a target row's click: which creature the macro targeted (read only)
+function QL.NoteMarkedTarget(name)
+	if QL.DB().questActionsMark == false or type(name) ~= "string" then return end
+	if safe(rawget(_G, "UnitName"), "target") ~= name then return end
+	if safe(rawget(_G, "UnitIsDead"), "target") then return end
+	markedGuid = safe(rawget(_G, "UnitGUID"), "target")
+	-- the mark lands a moment after the macro: look again shortly
+	QL.UpdateBigMark()
+	if C_Timer and C_Timer.After then C_Timer.After(0.2, function() pcall(QL.UpdateBigMark) end) end
+end
+
+for _, ev in ipairs({ "RAID_TARGET_UPDATE", "NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED", "PLAYER_TARGET_CHANGED" }) do
+	QL.Event(ev, function() if markedGuid then pcall(QL.UpdateBigMark) end end)
+end
+
+-- The target row's macro (pure): target the nearest creature of that name in range, and with the
+-- setting on, mark it with a star. /cleartarget first, so a creature that is not near leaves no old
+-- target to be marked by mistake; /tm 0 then /tm 1, so a creature already wearing the star keeps it
+-- (a second /tm 8 alone takes it off); [exists,nodead]: never a corpse.
+function QL.TargetMacro(name, mark)
+	if type(name) ~= "string" or name == "" then return nil end
+	if mark == nil then mark = QL.DB().questActionsMark ~= false end
+	if not mark then return "/targetexact " .. name end
+	return ("/cleartarget" .. NL .. "/targetexact %s" .. NL .. "/tm [exists,nodead] 0" .. NL .. "/tm [exists,nodead] %d"):format(name, MARK)
+end
 local frame, pending -- the panel; a refresh asked for in combat
 
 local function L(s) return QL.L and QL.L(s) or s end
@@ -320,6 +419,8 @@ local function build()
 	for i = 1, MAX_TARGETS do
 		local b = secureButton("QuestLineageTargetButton" .. i, W - PAD * 2, ROW_H)
 		b:SetAttribute("type", "macro")
+		-- after the macro: note which creature it targeted, for the big star (reads only)
+		b:HookScript("PostClick", function(self) pcall(QL.NoteMarkedTarget, self.label) end)
 		rowParts(b, C.accent)
 		-- the creature's face (a frozen 3D portrait), the quest mark when the client has no model
 		b.pic = CreateFrame("Frame", nil, b)
@@ -364,7 +465,8 @@ local function build()
 				tip:AddLine(L("Drops:"), 0.6, 0.62, 0.68)
 				tip:AddLine(pic .. self.itemName, q[1], q[2], q[3])
 			end
-			tip:AddLine(L("Click: target it (when it is near) · Shift+drag: move"), 0.24, 0.84, 0.78)
+			tip:AddLine(L(QL.DB().questActionsMark == false and "Click: target it (when it is near) · Shift+drag: move"
+				or "Click: target the nearest one and mark it with a star · Shift+drag: move"), 0.24, 0.84, 0.78)
 			tip:Show()
 		end)
 		b:SetScript("OnLeave", function(self) hoverOff(self); QL.Tip():Hide() end)
@@ -505,7 +607,7 @@ local function layout()
 			b.itemName = t.item and (QL.I(t.item, "name") or (QL.ItemFacts and QL.ItemFacts(t.item) or {}).name) or nil
 			b.what = targetWhat(t)
 			b.where = t.npc and creatureWhere(t.npc) or nil
-			b:SetAttribute("macrotext", "/targetexact " .. t.name)
+			b:SetAttribute("macrotext", QL.TargetMacro(t.name))
 			b.name:SetText(t.name)
 			b.sub:SetText(b.what .. (b.where and ("  ·  " .. b.where) or ""))
 			b.npc = t.npc
@@ -617,7 +719,8 @@ QL.On("ARROW_CHANGED", refreshSoon)
 QL.On("ROUTE_CHANGED", refreshSoon)
 QL.On("SETTING_CHANGED", function(key)
 	if key == "lang" then bindingNames() end
-	if key == "questActions" or key == "questActionsCollapsed" or key == "lang" or key == "theme" then QL.RefreshQuestActions() end
+	if key == "questActions" or key == "questActionsCollapsed" or key == "questActionsMark" or key == "lang" or key == "theme" then QL.RefreshQuestActions() end
+	if key == "questActionsMark" then pcall(QL.UpdateBigMark) end
 end)
 QL.Event("BAG_UPDATE_DELAYED", refreshSoon)
 QL.Event("BAG_UPDATE_COOLDOWN", updateCounts)

@@ -841,6 +841,82 @@ function QL.QuestTasks(id)
 	return out
 end
 
+-- How strong the creatures a quest sends you to are (the user's call, 2026-12-05): a quest of level 10
+-- may ask for a level 20 creature in the same zone. From QuestieDB's creature data (minLevel, maxLevel,
+-- rank: Classic's data, so an estimate on Forever). A creature's effective level = its maxLevel (else
+-- minLevel), +3 when elite (rank 1 elite, 2 rare elite, 3 boss); an item counts its easiest dropper; a
+-- quest = its hardest creature task still to do (done objectives of a logged quest skipped; nothing for
+-- a quest ready to hand in; objects and reputation never). Creatures without a level are not counted.
+--   QL.QuestMobLevel(id, ctx) -> { level, elite, name, npc } | nil
+--   QL.MobTooHigh(id, ctx) -> true, info when level > yours + setting mobLevelAbove (3; 10 = off)
+QL.ELITE_EXTRA = 3
+local mobCache = {}
+local function mobLevel(npc)
+	if mobCache[npc] == nil then
+		local hi = tonumber(QL.N(npc, "maxLevel")) or tonumber(QL.N(npc, "minLevel"))
+		if not hi or hi <= 0 then
+			mobCache[npc] = false
+		else
+			local rank = tonumber(QL.N(npc, "rank")) or 0
+			local elite = rank == 1 or rank == 2 or rank == 3
+			local name = QL.N(npc, "name")
+			mobCache[npc] = { level = hi + (elite and QL.ELITE_EXTRA or 0), shown = hi, elite = elite, npc = npc,
+				name = type(name) == "string" and name or nil }
+		end
+	end
+	return mobCache[npc] or nil
+end
+if QL.On then QL.On("INDEX_READY", function() mobCache = {} end) end
+
+function QL.QuestMobLevel(id, ctx)
+	ctx = ctx or (QL.Context and QL.Context()) or {}
+	if ctx.complete and ctx.complete[id] then return nil end
+	-- the tasks still open: a logged quest's undone objective rows, else every task of the quest
+	local tasks = {}
+	if ctx.log and ctx.log[id] and QL.ObjectiveRows then
+		local ok, rows = pcall(QL.ObjectiveRows, id, ctx)
+		if ok and type(rows) == "table" and #rows > 0 then
+			for _, row in ipairs(rows) do if not row.done and row.task then tasks[#tasks + 1] = row.task end end
+		else
+			tasks = QL.QuestTasks(id)
+		end
+	else
+		tasks = QL.QuestTasks(id)
+	end
+	local worst
+	for _, task in ipairs(tasks) do
+		local pick
+		if task.kind == "npc" and task.id then
+			pick = mobLevel(task.id)
+		elseif task.kind == "item" and task.id and QL.ItemDroppers then
+			-- the easiest creature that drops it
+			for _, npc in ipairs(QL.ItemDroppers(task.id)) do
+				local m = mobLevel(npc)
+				if m and (not pick or m.level < pick.level) then pick = m end
+			end
+		end
+		if pick and (not worst or pick.level > worst.level) then worst = pick end
+	end
+	return worst
+end
+
+function QL.MobTooHigh(id, ctx)
+	ctx = ctx or (QL.Context and QL.Context()) or {}
+	local above = tonumber(QL.DB().mobLevelAbove) or 3
+	if above >= 10 then return false end
+	local level = tonumber(ctx.level)
+	if not level then return false end
+	local m = QL.QuestMobLevel(id, ctx)
+	if m and m.level > level + above then return true, m end
+	return false, m
+end
+
+-- "Lv 20 elite" for a QL.QuestMobLevel answer
+function QL.MobText(m)
+	if not m then return "" end
+	return QL.L("Lv %d"):format(m.shown or m.level) .. (m.elite and (" " .. QL.L("elite")) or "")
+end
+
 -- What an objective asks for, for its icon (Media/obj_<kind>.tga): "slay" | "loot" | "use" |
 -- "talk" | nil. task = a QL.QuestTasks entry (or an ObjectiveRows row's task); text and need from
 -- the live objective when there is one. A creature is to slay unless its text says to talk to it

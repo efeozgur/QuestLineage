@@ -132,6 +132,8 @@ QL.defaults = {
 	planLevelAbove = 3,  -- route planning: quests at most this many levels above yours (plan and regions)
 	planFilter = false, -- My adventure: quests not taken yet only when they are class quests ("class") or part of a chain ("chain"); false = all
 	turninWaitArrow = true, -- the arrow alone (no route) also leaves a turn-in for nearer work
+	mobLevelAbove = 3, -- the plan leaves out quests whose creatures are this many levels above you (10 = off)
+	routeLevelWait = true, -- a quest 2+ levels above you comes after easier work when ordering a route
 	routeTurninWait = 200, -- a turn-in's way counts this many per cent when ordering a route (100 = by distance alone)
 	levelWarning = true, -- the quest offer window warns when the quest is above planLevelAbove
 	planGrey = false,    -- route planning: also suggest grey (low-level) quests not taken yet
@@ -150,6 +152,7 @@ QL.defaults = {
 	hideGameAreas = false, -- hide the game's own (blue) quest area on the minimap
 	questActions = true, -- the quest tools panel: the current quest's item buttons and creatures to target
 	questActionsCollapsed = false, -- that panel folded down to its header
+	questActionsMark = true, -- a target row's click puts a star over the creature it targets
 	bagMarksLater = true, -- a soft blue bag mark on items a quest you will take asks for (Items.lua)
 	itemSaleWarning = true, -- a card when you sell an item a quest of yours (or a coming one) needs (Items.lua)
 	questieIcons = true,   -- the zone map in the window also draws the icons Questie has on that map (Details.lua QuestieIcons)

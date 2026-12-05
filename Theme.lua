@@ -134,12 +134,19 @@ function T.TextWidth(fs)
 	end
 	if type(w) ~= "number" or w <= 0 then
 		if fs.GetStringWidth then
-			-- without the unbounded call: let it go wide, measure, put the width back
+			-- without the unbounded call: a text that was given a width is let go wide, measured and
+			-- given its width back; one that never had a width is measured as it is (setting 0 on it
+			-- and not putting anything back left it drawn at width 0: invisible on this client)
 			local old = fs.GetWidth and fs:GetWidth()
-			if fs.SetWidth then pcall(fs.SetWidth, fs, 0) end
-			local ok, v = pcall(fs.GetStringWidth, fs)
+			local ok, v
+			if type(old) == "number" and old > 0 and fs.SetWidth then
+				pcall(fs.SetWidth, fs, 0)
+				ok, v = pcall(fs.GetStringWidth, fs)
+				pcall(fs.SetWidth, fs, old)
+			else
+				ok, v = pcall(fs.GetStringWidth, fs)
+			end
 			if ok then w = v end
-			if fs.SetWidth and type(old) == "number" and old > 0 then pcall(fs.SetWidth, fs, old) end
 		end
 	end
 	return (type(w) == "number" and w > 0) and w or 0

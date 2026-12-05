@@ -15,6 +15,7 @@ local _, QL = ...
 QL = QL or {}
 
 local function L(s) return QL.L and QL.L(s) or s end
+local addToRoute -- quests into the running route (defined with the row helpers; the build uses it)
 
 local VERB = { pickup = "Pick up", objective = "Do", turnin = "Turn in" }
 local THEN_MAX, TODO_MAX = 3, 4
@@ -125,14 +126,33 @@ local function placeOf(stop)
 			person = t.who
 		end
 	end
-	local point
+	local point, dist
 	if t and t.points and #t.points > 0 then
 		local loc = QL.Locate and QL.Locate(t)
 		point = loc and loc.point or t.points[1]
+		if loc and type(loc.dist) == "number" and not loc.otherMap then dist = loc.dist end
 	end
 	local zone = point and point.map and QL.MapName and QL.MapName(point.map) or nil
 	if person == "" then person = nil end
-	return person, zone, point, point ~= nil
+	return person, zone, point, point ~= nil, dist
+end
+
+-- the head's second line: what to do at the stop, how many, how far ("Turn in · 3 quests · ~45 yd");
+-- nil when nothing is left there
+function QL.StepsActionText(stop)
+	if not stop or not stop.verb then return nil end
+	local parts = { L(VERB[stop.verb] or "Do") }
+	if (stop.verbCount or 0) > 1 then parts[#parts + 1] = L("%d quests"):format(stop.verbCount) end
+	if type(stop.dist) == "number" and QL.FormatDistance then parts[#parts + 1] = "~" .. QL.FormatDistance(stop.dist) end
+	return table.concat(parts, "  ·  ")
+end
+
+-- the route's name without its "Route 29 · " (the zone is what tells routes apart on the tab; the
+-- full name stays on the tab's tooltip and in My routes)
+function QL.StepsTabTitle(name)
+	if type(name) ~= "string" then return name end
+	local rest = name:match("^.-%d+%s*·%s*(.+)$")
+	return rest or name
 end
 
 -- Quests you have not taken, whose giver stands within reach of you: offered with the work close by.
@@ -216,13 +236,31 @@ function QL.StepModel(ctx)
 			totalSteps = totalSteps + 1
 			if s.done then doneSteps = doneSteps + 1 else stop.done = false end
 		end
-		stop.person, stop.zone, stop.point, stop.known = placeOf(stop)
+		stop.person, stop.zone, stop.point, stop.known, stop.dist = placeOf(stop)
+		-- what to do here: the first open step's kind, and how many open steps of that kind
+		for _, s in ipairs(stop.steps) do
+			if not s.done then
+				if not stop.verb then stop.verb, stop.verbCount = s.stage, 0 end
+				if s.stage == stop.verb then stop.verbCount = stop.verbCount + 1 end
+			end
+		end
 	end
 	-- the current stop = the first with work left; none left = the last one (0 when there are none)
 	local current = #stops
 	for i, stop in ipairs(stops) do if not stop.done then current = i; break end end
 	local model = { stops = stops, current = current, index = current, total = #stops, stop = stops[current], idle = idle, empty = #stops == 0 }
 	model.title = idle and L("No guide running") or (QL.RouteName and QL.RouteName() or L("Route"))
+	model.tabTitle = idle and model.title or QL.StepsTabTitle(model.title)
+	-- a route just finished: its card (Route.lua QL.NoteFinishedRoute) until closed or another starts
+	if idle and QL.FinishedRoute then
+		local card = QL.FinishedRoute()
+		if type(card) == "table" then
+			model.finished = card
+			model.title = card.name or L("Route")
+			model.tabTitle = QL.StepsTabTitle(model.title)
+		end
+	end
+	local listLog = not idle or model.finished ~= nil
 	-- the level band of the quests in it
 	local lo, hi
 	local ids, seen = {}, {}
@@ -237,6 +275,7 @@ function QL.StepModel(ctx)
 		end
 	end
 	if lo then model.band = lo == hi and tostring(lo) or (lo .. "-" .. hi) end
+	if model.finished then model.band = nil end -- the band would be the open quest's, not the route's
 	-- what comes after the current stop (thenAll = every one, thenList = the first few), and the steps
 	-- with no known place
 	model.thenAll, model.thenList, model.more = {}, {}, 0
@@ -262,7 +301,10 @@ function QL.StepModel(ctx)
 		local p = cur and QL.QuestCompletion and QL.QuestCompletion(cur, ctx)
 		model.progress = p and { done = p.done, total = p.total, fraction = p.fraction } or nil
 	else
-		model.progress = { done = doneSteps, total = totalSteps, fraction = totalSteps > 0 and (doneSteps / totalSteps) or 0 }
+		local stopsDone = 0
+		for _, stop in ipairs(stops) do if stop.done then stopsDone = stopsDone + 1 end end
+		model.progress = { done = doneSteps, total = totalSteps, fraction = totalSteps > 0 and (doneSteps / totalSteps) or 0,
+			stopsDone = stopsDone, stops = #stops }
 	end
 	-- where the route leaves your level by its last stop (an estimate from the quests' XP, said so;
 	-- unknown XP is said too)
@@ -275,8 +317,8 @@ function QL.StepModel(ctx)
 			else
 				local lv = ("%.1f"):format((tonumber(g.level) or 0) + (tonumber(g.frac) or 0))
 				if QL.UseTurkish and QL.UseTurkish() then lv = (lv:gsub("%.", ",")) end
-				local fmt = (f.unknown or 0) > 0 and L("By stop %d: ~Lv %s (estimate, some XP unknown)") or L("By stop %d: ~Lv %s (estimate)")
-				model.pace = fmt:format(#stops, lv)
+				model.pace = L("When done: ~Lv %s"):format(lv)
+				model.paceNote = (f.unknown or 0) > 0 and L("(estimate, some XP unknown)") or L("(estimate)")
 			end
 		end
 	end
@@ -300,7 +342,7 @@ function QL.StepModel(ctx)
 	-- the quests in your log the route does not take: those ready to hand in go under Still to do
 	-- (with their XP), the rest are counted on a row that unfolds
 	model.outside, model.elsewhere = {}, {}
-	if not idle then
+	if listLog then
 		local inRoute = {}
 		for _, stop in ipairs(stops) do for _, s in ipairs(stop.steps) do inRoute[s.id] = true end end
 		for id in pairs(ctx.log or {}) do
@@ -311,6 +353,17 @@ function QL.StepModel(ctx)
 					local ok, xp = false, nil
 					if QL.QuestXPAt and lvl then ok, xp = pcall(QL.QuestXPAt, id, lvl) end
 					item.xp = ok and type(xp) == "number" and xp > 0 and xp or nil
+					-- who takes it and where (the arrow turns there on a click)
+					local okT, t = false, nil
+					if QL.QuestStageTarget then okT, t = pcall(QL.QuestStageTarget, id, "turnin") end
+					if okT and type(t) == "table" then
+						item.who = t.who ~= "" and t.who or nil
+						if t.points and #t.points > 0 then
+							local loc = QL.Locate and QL.Locate(t)
+							item.point = loc and loc.point or t.points[1]
+							item.zone = item.point.map and QL.MapName and QL.MapName(item.point.map) or nil
+						end
+					end
 					model.elsewhere[#model.elsewhere + 1] = item
 				else
 					model.outside[#model.outside + 1] = item
@@ -324,6 +377,22 @@ function QL.StepModel(ctx)
 		end
 		table.sort(model.outside, byLevel)
 		table.sort(model.elsewhere, byLevel)
+		-- while a route runs: does each fit it? (QL.RouteFit) The best fits first, then those to look
+		-- at, then the rest; within each, the least way added first
+		if not idle and QL.RouteFit then
+			for _, item in ipairs(model.outside) do
+				local ok, fit = pcall(QL.RouteFit, item.id, ctx)
+				item.fit = ok and fit or nil
+			end
+			local function rankOf(it) return it.fit and QL.RouteFitRank(it.fit.verdict) or 9 end
+			table.sort(model.outside, function(a, b)
+				local ra, rb = rankOf(a), rankOf(b)
+				if ra ~= rb then return ra < rb end
+				local ea, eb = a.fit and a.fit.extra or math.huge, b.fit and b.fit.extra or math.huge
+				if ea ~= eb then return ea < eb end
+				return byLevel(a, b)
+			end)
+		end
 	end
 	-- Close by: work of your other logged quests within reach of where you stand, then quests you can
 	-- take here: do it while you are here, so the walk is not made twice (the hand-in can wait).
@@ -546,7 +615,10 @@ local function build()
 	tab.under:SetHeight(2)
 	tint(tab.under, C.accent)
 	tab:SetScript("OnClick", function() if QL.ShowRoutesWindow then QL.ShowRoutesWindow() end end)
-	addTip(tab, function() return lastModel and not lastModel.idle and L("My routes") or nil end)
+	addTip(tab, function()
+		if not lastModel or (lastModel.idle and not lastModel.finished) then return nil end
+		return (lastModel.title or "") .. "  ·  " .. L("My routes")
+	end)
 	frame.tab = tab
 	frame.title = textRow(tab, 12, C.text, true)
 	frame.title:SetPoint("LEFT", 10, 1)
@@ -599,11 +671,19 @@ local function build()
 	head.icon = head:CreateTexture(nil, "ARTWORK")
 	head.icon:SetSize(18, 18)
 	head.icon:SetPoint("TOPLEFT", 14, -9)
+	-- a click points the arrow at the stop (the pin button shows it on the map); the current stop while
+	-- off route = back to the route
 	head:SetScript("OnClick", function()
 		local stop = shownStop()
-		if stop and stop.point and QL.ShowSpotOnWorldMap then QL.ShowSpotOnWorldMap(stop.point) end
+		if not stop then return end
+		local isCurrent = lastModel and lastModel.stops[lastModel.current] == stop
+		if isCurrent and QL.RouteOff and QL.RouteOff() and QL.ResumeRoute then QL.ResumeRoute(); QL.RefreshSteps(); return end
+		local step
+		for _, s in ipairs(stop.steps) do if not s.done then step = s; break end end
+		if step and QL.SetArrowTarget then QL.SetArrowTarget(step.id) end
+		QL.RefreshSteps()
 	end)
-	addTip(head, function() local s = shownStop(); return s and s.point and L("Show this stop on the map") or nil end)
+	addTip(head, function() local s = shownStop(); return s and s.verb and L("Click: point the arrow here") or nil end)
 	frame.head = head
 	local link = T.STATUS.active
 	frame.person = textRow(head, 15, { link[1], link[2], link[3], 1 }, true)
@@ -611,6 +691,9 @@ local function build()
 	frame.person:SetPoint("TOPLEFT", 40, -7)
 	frame.zone = textRow(head, 11, C.muted)
 	frame.zone:SetJustifyH("LEFT")
+	-- what to do at the stop and how far: "Turn in · 3 quests · ~45 yd"
+	frame.action = textRow(head, 12, C.accent, true)
+	frame.action:SetJustifyH("LEFT")
 
 	frame.steps, frame.lines, frame.thens, frame.todos, frame.nears, frame.outs = {}, {}, {}, {}, {}, {}
 	-- the finished work of the stop, folded on one row
@@ -624,6 +707,29 @@ local function build()
 	frame.outRow = foldRow(frame, "step_cross", C.muted, function()
 		QL.Set("stepsOutsideOpen", not QL.DB().stepsOutsideOpen); QL.RefreshSteps()
 	end)
+	-- open, while a route runs: all of them into the route at once
+	frame.outAll = CreateFrame("Button", nil, frame.outRow)
+	frame.outAll:SetSize(90, 18)
+	frame.outAll:SetPoint("RIGHT", frame.outRow, "RIGHT", -22, 0)
+	frame.outAll.label = textRow(frame.outAll, 11, C.accent, true)
+	frame.outAll.label:SetPoint("RIGHT", 0, 0)
+	frame.outAll.label:SetJustifyH("RIGHT")
+	frame.outAll:SetScript("OnEnter", function(self) self.label:SetTextColor(C.text[1], C.text[2], C.text[3], 1) end)
+	frame.outAll:SetScript("OnLeave", function(self) self.label:SetTextColor(C.accent[1], C.accent[2], C.accent[3], 1) end)
+	frame.outAll:SetScript("OnClick", function(self) if self.ids then addToRoute(self.ids) end end)
+	frame.outAll:Hide()
+	-- under it, open: only those that fit the route (QL.RouteFit good)
+	frame.outFit = CreateFrame("Button", nil, frame)
+	frame.outFit:SetSize(200, 18)
+	local green = T.STATUS.done
+	frame.outFit.label = textRow(frame.outFit, 11, { green[1], green[2], green[3], 1 }, true)
+	frame.outFit.label:SetPoint("LEFT", 0, 0)
+	frame.outFit.label:SetJustifyH("LEFT")
+	frame.outFit:SetScript("OnEnter", function(self) self.label:SetTextColor(C.text[1], C.text[2], C.text[3], 1) end)
+	frame.outFit:SetScript("OnLeave", function(self) local g = T.STATUS.done; self.label:SetTextColor(g[1], g[2], g[3], 1) end)
+	frame.outFit:SetScript("OnClick", function(self) if self.ids then addToRoute(self.ids) end end)
+	addTip(frame.outFit, L("Only the quests that fit your route (green): on your way, at your level"))
+	frame.outFit:Hide()
 	-- off the route (the arrow was turned elsewhere by hand): one click goes back
 	-- with no route: the way to start one
 	frame.start = toolButton(frame, L("Start a guide"), 130, function() if QL.OpenPlan then QL.OpenPlan() end end, L("Open My adventure to plan a guide and start it"), true)
@@ -646,6 +752,54 @@ local function build()
 	frame.bar = T.Bar(frame, 5)
 	frame.percent = textRow(frame, 12, C.text, true)
 	frame.percent:SetJustifyH("RIGHT")
+	-- what the bar counts: "Route · 8/8 stops"
+	frame.barLabel = textRow(frame, 11, C.muted)
+	frame.barLabel:SetJustifyH("LEFT")
+	-- the route finished: a card (Route.lua QL.NoteFinishedRoute) with what it gave and what comes next
+	local fin = {}
+	fin.disc = frame:CreateTexture(nil, "ARTWORK")
+	fin.disc:SetTexture(MEDIA .. "disc")
+	fin.disc:SetSize(36, 36)
+	tint(fin.disc, T.STATUS.done, 0.18)
+	fin.ring = frame:CreateTexture(nil, "ARTWORK", nil, 1)
+	fin.ring:SetTexture(MEDIA .. "ring")
+	fin.ring:SetSize(36, 36)
+	fin.ring:SetPoint("CENTER", fin.disc, "CENTER")
+	tint(fin.ring, T.STATUS.done)
+	fin.tick = frame:CreateTexture(nil, "OVERLAY")
+	fin.tick:SetTexture(MEDIA .. "step_check")
+	fin.tick:SetSize(18, 18)
+	fin.tick:SetPoint("CENTER", fin.disc, "CENTER")
+	tint(fin.tick, T.STATUS.done)
+	fin.title = textRow(frame, 16, C.text, true)
+	fin.title:SetJustifyH("LEFT")
+	fin.sub = textRow(frame, 11, C.muted)
+	fin.sub:SetJustifyH("LEFT")
+	fin.tiles = {}
+	for i = 1, 3 do
+		local tile = CreateFrame("Frame", nil, frame)
+		tile:SetHeight(52)
+		tile.face = T.RoundCard(tile, { C.accent[1], C.accent[2], C.accent[3], 0.05 }, C.line, 8)
+		tile.value = textRow(tile, 15, i == 2 and C.accent or C.text, true)
+		tile.value:SetPoint("TOP", 0, -10)
+		tile.key = textRow(tile, 10, C.muted)
+		tile.key:SetPoint("TOP", tile.value, "BOTTOM", 0, -4)
+		fin.tiles[i] = tile
+	end
+	fin.level = textRow(frame, 12, C.text)
+	fin.level:SetJustifyH("LEFT")
+	fin.bar = T.Bar(frame, 6)
+	fin.sep = hline(frame)
+	fin.head = textRow(frame, 10, C.dim, true)
+	fin.newRoute = toolButton(frame, "", 200, function(self)
+		if self.ids and #self.ids > 0 and QL.StartRoute then QL.StartRoute(self.ids) end
+	end, L("A route of these quests, nearest first from here"), true)
+	fin.plan = toolButton(frame, L("New plan"), 140, function() if QL.OpenPlan then QL.OpenPlan() end end, L("Open My adventure to plan a guide"))
+	fin.close = toolButton(frame, L("Close"), 140, function()
+		if QL.DismissFinishedRoute then QL.DismissFinishedRoute() end
+		QL.RefreshSteps()
+	end, nil)
+	frame.fin = fin
 	-- the side tabs: small tabs peeking out of the window's side, on the side towards the middle of the
 	-- screen (the window on the left half: its right side; on the right half: its left), one under the
 	-- other; they slide out a little under the mouse (no tooltip: it would cover the tab). The first, with
@@ -787,9 +941,61 @@ local function linePool(pool, i, size, color)
 		row:SetScript("OnClick", function(self)
 			if self.action then self.action() elseif self.questId then QL.Open(self.questId) end
 		end)
+		-- a row may carry a tooltip (row.tip = function(tip) ... end; putRow clears it)
+		row:SetScript("OnEnter", function(self)
+			if not self.tip then return end
+			local tip = QL.Tip()
+			tip:SetOwner(self, "ANCHOR_RIGHT")
+			local ok, err = pcall(self.tip, tip)
+			if not ok then QL.Debug("steps tip: " .. tostring(err)) end
+			tip:Show()
+		end)
+		row:SetScript("OnLeave", function(self) if self.tip then QL.Tip():Hide() end end)
 		pool[i] = row
 	end
 	return row
+end
+
+-- quests of your log into the running route, each where it lengthens the way least (QL.AddRouteQuest /
+-- QL.MergeIntoRoute); a dungeon quest is asked about first, as everywhere else quests join a route
+function addToRoute(ids)
+	if not (QL.RouteActive and QL.RouteActive()) or #ids == 0 then return end
+	local function go(list)
+		if not list or #list == 0 then return end
+		if #list == 1 and QL.AddRouteQuest then
+			QL.AddRouteQuest(list[1], QL.RouteToken and QL.RouteToken())
+		elseif QL.MergeIntoRoute then
+			QL.MergeIntoRoute(list)
+		end
+		QL.RefreshSteps()
+	end
+	if QL.AskDungeonQuests then QL.AskDungeonQuests(ids, go) else go(ids) end
+end
+
+-- a small "+ Add" on the right of a row of the quests the route does not take (made once per row)
+local function addButton(row)
+	if row.add then return row.add end
+	local C = QL.Theme.HUD
+	local b = CreateFrame("Button", nil, row)
+	b:SetSize(50, 16)
+	b:SetPoint("TOPRIGHT", 0, 0)
+	b.label = textRow(b, 11, C.accent, true)
+	b.label:SetPoint("RIGHT", 0, 0)
+	b.label:SetJustifyH("RIGHT")
+	b:SetScript("OnEnter", function(self)
+		self.label:SetTextColor(C.text[1], C.text[2], C.text[3], 1)
+		local tip = QL.Tip(); tip:SetOwner(self, "ANCHOR_BOTTOM")
+		tip:AddLine(L("Add to the route: it goes where the way grows least"), 1, 1, 1)
+		tip:Show()
+	end)
+	b:SetScript("OnLeave", function(self)
+		self.label:SetTextColor(C.accent[1], C.accent[2], C.accent[3], 1)
+		QL.Tip():Hide()
+	end)
+	b:SetScript("OnClick", function(self) if self.questId then addToRoute({ self.questId }) end end)
+	b:Hide()
+	row.add = b
+	return b
 end
 
 local function hidePool(pool, from)
@@ -802,13 +1008,15 @@ local function putRow(row, y, text, color, alpha, markFile, markColor, questId, 
 	indent = indent or 0
 	row.questId = questId
 	row.action = nil
+	row.tip = nil
+	if row.add then row.add:Hide() end
 	row:ClearAllPoints()
 	row:SetPoint("TOPLEFT", 14 + indent, y)
 	row:SetWidth(ROW_W - indent)
 	row.text:SetText(text)
 	row.text:SetTextColor(color[1], color[2], color[3], alpha or 1)
 	-- a counted objective keeps room for its number on the right and gets a bar under the text
-	local room = count and (count.text and 84 or 52) or 0
+	local room = count and (count.text and 84 or 52) or (row.wantAdd and 56 or 0)
 	local h = fit(row.text, ROW_W - indent - 16 - room, 14)
 	if count then
 		local cc = count.done and QL.Theme.STATUS.done or (count.color or QL.Theme.HUD.text)
@@ -833,6 +1041,90 @@ local function putRow(row, y, text, color, alpha, markFile, markColor, questId, 
 	row.mark:SetVertexColor(markColor[1], markColor[2], markColor[3], 1)
 	row:Show()
 	return y - (h + 6)
+end
+
+-- the colour of a fit: green fits, orange look first, red does not
+local function fitColor(verdict)
+	local S = QL.Theme.STATUS
+	if verdict == "good" then return S.done end
+	if verdict == "warn" then return S.toolow end
+	if verdict == "bad" then return S.closed end
+	return QL.Theme.HUD.dim
+end
+local FIT_MARK = { good = "✓", warn = "!", bad = "✗" }
+local FIT_VERDICT = { good = "Fits your route", warn = "Look before you add it", bad = "Does not fit your route" }
+
+-- the tooltip of a quest outside the route: the quest itself (QL.FillQuestTooltip), then ROUTE FIT
+-- with each reason in its colour and the verdict
+function QL.StepsFitTooltip(tip, id, fit)
+	local ctx = QL.Context()
+	if QL.FillQuestTooltip then QL.FillQuestTooltip(tip, id, ctx) else tip:AddLine(QL.QuestTitle(id), 1, 1, 1) end
+	if not fit then return end
+	local C = QL.Theme.HUD
+	tip:AddLine(" ")
+	tip:AddLine(L("ROUTE FIT"), C.dim[1], C.dim[2], C.dim[3])
+	for _, r in ipairs(fit.reasons) do
+		local c = fitColor(r.kind)
+		tip:AddLine((FIT_MARK[r.kind] or "·") .. "  " .. r.text, c[1], c[2], c[3], true)
+	end
+	local c = fitColor(fit.verdict)
+	tip:AddLine(L(FIT_VERDICT[fit.verdict] or ""), c[1], c[2], c[3])
+end
+
+-- a quest of your log the route does not take: a ring in the colour of its fit, "[lv] name", under it
+-- one line why (QL.RouteFitBrief) in that colour; "+ Add" on the right while a route runs; the
+-- tooltip says the quest and how it fits
+function QL.StepsOutsideRow(row, y, item, routing)
+	local C = QL.Theme.HUD
+	local fit = item.fit
+	local fc = fitColor(fit and fit.verdict)
+	local label = (item.level and ("[" .. item.level .. "] ") or "") .. item.text
+	local brief = QL.RouteFitBrief and QL.RouteFitBrief(fit)
+	if brief and brief ~= "" then
+		local lc = (fit.verdict == "good") and C.muted or fc
+		label = label .. "\n" .. hex(lc) .. brief .. "|r"
+	end
+	row.wantAdd = routing
+	local nextY = putRow(row, y, label, C.text, 1, "ring", fit and fc or C.dim, item.id, 22)
+	row.wantAdd = nil
+	local id = item.id
+	row.tip = function(tip) QL.StepsFitTooltip(tip, id, fit) end
+	if routing then
+		local add = addButton(row)
+		add.questId = id
+		add.label:SetText(L("+ Add"))
+		add:ClearAllPoints()
+		add:SetPoint("TOPRIGHT", 0, 0)
+		add:Show()
+	end
+	return nextY
+end
+
+-- a finished quest the route does not hand in: its name and XP, under it who takes it and where; a
+-- click turns the arrow there (the route waits); "+ Add" under the XP while a route runs
+function QL.StepsElsewhereRow(row, y, item, routing)
+	local C, T = QL.Theme.HUD, QL.Theme
+	local text = L("Hand in elsewhere: %s"):format(item.text)
+	local where = {}
+	if item.who then where[#where + 1] = item.who end
+	if item.zone then where[#where + 1] = item.zone end
+	if #where > 0 then text = text .. "\n" .. hex(C.muted) .. table.concat(where, "  ·  ") .. "|r" end
+	local xp = { text = item.xp and QL.XPText(item.xp) or "", color = C.muted }
+	local nextY = putRow(row, y, text, C.text, 1, "mark_query", T.STATUS.ready, item.id, nil, xp)
+	local id = item.id
+	row.action = function() if QL.SetArrowTarget then QL.SetArrowTarget(id) end; QL.RefreshSteps() end
+	if routing then
+		local add = addButton(row)
+		add.questId = id
+		add.label:SetText(L("+ Add"))
+		add:ClearAllPoints()
+		add:SetPoint("TOPRIGHT", row, "TOPRIGHT", 0, -18)
+		add:Show()
+		-- the button sits on the second line: a row with one line grows to hold it
+		local h = y - nextY
+		if h < 40 then row:SetHeight(34); nextY = y - 40 end
+	end
+	return nextY
 end
 
 -- a step of the stop: its sign (! to pick up, ? to hand in, a ring for work, a tick when done), the
@@ -905,8 +1197,9 @@ local BODY = { "prev", "counter", "next", "more", "search", "map", "skip", "head
 local function showBody(shown)
 	for _, key in ipairs(BODY) do frame[key]:SetShown(shown) end
 	if not shown then
-		frame.back:Hide(); frame.start:Hide(); frame.nearHead:Hide(); frame.doneRow:Hide(); frame.outRow:Hide()
+		frame.back:Hide(); frame.start:Hide(); frame.nearHead:Hide(); frame.doneRow:Hide(); frame.outRow:Hide(); frame.outFit:Hide()
 		frame.thenHead:Hide(); frame.expand:Hide(); frame.todoHead:Hide(); frame.pace:Hide(); frame.paceIcon:Hide(); frame.sep2:Hide()
+		frame.barLabel:Hide(); frame.action:Hide()
 		for _, pool in ipairs({ frame.steps, frame.lines, frame.thens, frame.todos, frame.nears, frame.outs, frame.notes, frame.nexts }) do hidePool(pool, 1) end
 	end
 end
@@ -916,6 +1209,128 @@ local function placeLine(t, y)
 	t:SetPoint("TOPLEFT", 12, y)
 	t:SetPoint("TOPRIGHT", -12, y)
 	t:Show()
+end
+
+-- the finished route's parts, shown or hidden together
+local function showFinished(shown)
+	local fin = frame.fin
+	for _, key in ipairs({ "disc", "ring", "tick", "title", "sub", "level", "bar", "sep", "head", "newRoute", "plan", "close" }) do
+		fin[key]:SetShown(shown)
+	end
+	for _, tile in ipairs(fin.tiles) do tile:SetShown(shown) end
+end
+
+-- "1 h 24 min" / "12 min"; nil when a time is not known (a route started before this was kept)
+function QL.StepsDuration(from, to)
+	if type(from) ~= "number" or type(to) ~= "number" or to < from then return nil end
+	local mins = math.floor((to - from) / 60 + 0.5)
+	if mins >= 60 then return L("%d h %d min"):format(math.floor(mins / 60), mins % 60) end
+	return L("%d min"):format(mins)
+end
+
+-- The route is finished: a tick and its name, tiles (quests, XP of them as an estimate, time), the
+-- level it took you to, then what comes next: quests to hand in elsewhere, the rest of your log, and
+-- buttons (a new route of those, a new plan, close). -> the bottom y
+local function drawFinished(model, y)
+	local T, C = QL.Theme, QL.Theme.HUD
+	local fin, card = frame.fin, model.finished
+	showFinished(true)
+	y = y - 6
+	fin.disc:ClearAllPoints()
+	fin.disc:SetPoint("TOPLEFT", 16, y)
+	fin.title:ClearAllPoints()
+	fin.title:SetPoint("TOPLEFT", 64, y - 1)
+	fin.title:SetPoint("RIGHT", -14, 0)
+	fin.title:SetText(L("Route complete"))
+	fin.sub:ClearAllPoints()
+	fin.sub:SetPoint("TOPLEFT", fin.title, "BOTTOMLEFT", 0, -4)
+	fin.sub:SetPoint("RIGHT", -14, 0)
+	fin.sub:SetText(model.tabTitle or card.name or "")
+	y = y - 50
+	-- tiles
+	local gap = 8
+	local tw = (ROW_W - 2 * gap) / 3
+	local values = {
+		{ tostring(card.count or 0), L("quests") },
+		{ card.xp and ("~" .. QL.FormatNumber(card.xp)) or "?", L("XP (estimate)") },
+		{ QL.StepsDuration(card.startedAt, card.endedAt) or "–", L("time") },
+	}
+	for i, tile in ipairs(fin.tiles) do
+		tile:ClearAllPoints()
+		tile:SetPoint("TOPLEFT", 14 + (i - 1) * (tw + gap), y)
+		tile:SetWidth(tw)
+		tile.value:SetText(values[i][1])
+		tile.key:SetText(values[i][2])
+	end
+	y = y - 62
+	-- the level it took you to (kept only for routes started since this was added)
+	local a, b = tonumber(card.startLevel), tonumber(card.endLevel)
+	local showLevel = a ~= nil and b ~= nil
+	fin.level:SetShown(showLevel)
+	fin.bar:SetShown(showLevel)
+	if showLevel then
+		local frac = b - math.floor(b)
+		fin.level:ClearAllPoints()
+		fin.level:SetPoint("TOPLEFT", 14, y)
+		fin.level:SetText(L("Lv %d → Lv %d (%d%%)"):format(math.floor(a), math.floor(b), math.floor(frac * 100)))
+		y = y - 18
+		fin.bar:ClearAllPoints()
+		fin.bar:SetPoint("TOPLEFT", 14, y)
+		fin.bar:SetPoint("TOPRIGHT", -14, y)
+		fin.bar:SetValue(frac, C.accent)
+		y = y - 16
+	end
+	placeLine(fin.sep, y)
+	y = y - 12
+	-- next: quests to hand in elsewhere, the rest of your log
+	local elsewhere, outs = model.elsewhere or {}, model.outside or {}
+	local d, o = 0, 0
+	fin.head:SetShown(#elsewhere + #outs > 0)
+	if #elsewhere + #outs > 0 then
+		fin.head:ClearAllPoints()
+		fin.head:SetPoint("TOPLEFT", 14, y)
+		fin.head:SetText(L("NEXT UP"))
+		y = y - 18
+	end
+	for _, item in ipairs(elsewhere) do
+		d = d + 1
+		y = QL.StepsElsewhereRow(linePool(frame.todos, d, 12, C.text), y, item, false)
+	end
+	if #outs > 0 then
+		d = d + 1
+		y = putRow(linePool(frame.todos, d, 12, C.text), y,
+			#outs == 1 and L("1 more quest in your log") or L("%d more quests in your log"):format(#outs), C.text, 1, "step_cross", C.muted, nil)
+		for _, item in ipairs(outs) do
+			o = o + 1
+			local label = (item.level and ("[" .. item.level .. "] ") or "") .. item.text
+			y = putRow(linePool(frame.outs, o, 11, C.muted), y, label, C.muted, 1, "ring", C.dim, item.id, 22)
+		end
+	end
+	hidePool(frame.todos, d + 1)
+	hidePool(frame.outs, o + 1)
+	-- buttons
+	local ids = {}
+	for _, item in ipairs(elsewhere) do ids[#ids + 1] = item.id end
+	for _, item in ipairs(outs) do ids[#ids + 1] = item.id end
+	y = y - 6
+	fin.newRoute:SetShown(#ids > 0)
+	if #ids > 0 then
+		fin.newRoute.ids = ids
+		fin.newRoute:SetLabel(L("New route with these (%d)"):format(#ids))
+		fin.newRoute:ClearAllPoints()
+		fin.newRoute:SetPoint("TOPLEFT", 14, y)
+		fin.newRoute:SetPoint("TOPRIGHT", -14, y)
+		fin.newRoute:SetHeight(30)
+		y = y - 38
+	end
+	local half = (ROW_W - 8) / 2
+	fin.plan:ClearAllPoints()
+	fin.plan:SetPoint("TOPLEFT", 14, y)
+	fin.plan:SetSize(half, 28)
+	fin.close:ClearAllPoints()
+	fin.close:SetPoint("TOPRIGHT", -14, y)
+	fin.close:SetSize(half, 28)
+	return y - 28
 end
 
 -- draw the model; `index` is the stop shown (the current one unless browsing)
@@ -950,14 +1365,27 @@ function QL.RefreshSteps()
 	local tabW = W - 10 - 6 - 24 - 4 - 24 - 10
 	local bandW = QL.Theme.TextWidth(frame.band)
 	local closeW = model.idle and 0 or 20
-	frame.title:SetText(model.title)
+	frame.title:SetText(model.tabTitle or model.title)
 	-- its full width (not the width it was given last time: that only ever shrank it)
 	local natural = QL.Theme.TextWidth(frame.title)
+	-- the level band gives way first: the zone is what tells routes apart
+	if bandW > 0 and natural + bandW + 6 > tabW - 10 - closeW - 6 then frame.band:SetText(""); bandW = 0 end
 	local room = math.max(60, tabW - 10 - closeW - (bandW > 0 and bandW + 6 or 0) - 6)
 	frame.title:SetWidth(natural > 0 and math.min(natural + 2, room) or room)
 	frame.band:ClearAllPoints()
 	frame.band:SetPoint("LEFT", frame.title, "RIGHT", 6, 0)
 	showBody(not minimized)
+	showFinished(false)
+	-- the route just finished: its card instead of the stops
+	if model.finished and not minimized then
+		showBody(false)
+		frame.grip:Show()
+		frame.bar:Hide(); frame.percent:Hide(); frame.start:Hide()
+		local fy = drawFinished(model, -44)
+		frame:SetHeight(-fy + 14)
+		frame:Show()
+		return
+	end
 	local navY = -44
 	if minimized then
 		-- only the tab and how far the route is
@@ -1018,6 +1446,17 @@ function QL.RefreshSteps()
 	frame.zone:SetTextColor(unpack((stop and stop.zone) and C.muted or C.dim))
 	local zh = fit(frame.zone, ROW_W - 30, 14)
 	local headH = 7 + ph + 2 + zh + 8
+	-- what to do here and how far: "Turn in · 3 quests · ~45 yd" (straight line from you)
+	local actionText = QL.StepsActionText(stop)
+	frame.action:SetShown(actionText ~= nil)
+	if actionText then
+		local ac = stop.verb == "objective" and C.accent or T.STATUS.ready
+		frame.action:SetTextColor(ac[1], ac[2], ac[3], 1)
+		frame.action:ClearAllPoints()
+		frame.action:SetPoint("TOPLEFT", frame.zone, "BOTTOMLEFT", 0, -4)
+		frame.action:SetText(actionText)
+		headH = headH + fit(frame.action, ROW_W - 30, 14) + 4
+	end
 	head:SetHeight(headH)
 	head:Show()
 	y = y - headH - 10
@@ -1068,6 +1507,7 @@ function QL.RefreshSteps()
 	-- the quests of your log the route does not take (a click on one opens it)
 	local outs = model.outside or {}
 	local o = 0
+	frame.outFit:Hide()
 	frame.outRow:SetShown(#outs > 0 and current)
 	if #outs > 0 and current then
 		local open = db.stepsOutsideOpen == true
@@ -1078,11 +1518,35 @@ function QL.RefreshSteps()
 		frame.outRow.text:SetTextColor(C.text[1], C.text[2], C.text[3], 1)
 		frame.outRow:SetOpen(open)
 		y = y - 26
+		local routing = QL.RouteActive and QL.RouteActive()
+		frame.outAll:SetShown(open and routing and true or false)
+		-- the count's words stop before "Add all"
+		frame.outRow.text:ClearAllPoints()
+		frame.outRow.text:SetPoint("LEFT", 22, 0)
+		frame.outRow.text:SetPoint("RIGHT", (open and routing) and -116 or -22, 0)
+		if open and routing then
+			frame.outAll.label:SetText(L("Add all"))
+			frame.outAll.ids = {}
+			for _, item in ipairs(outs) do frame.outAll.ids[#frame.outAll.ids + 1] = item.id end
+		end
+		-- "Add the ones that fit (n)": only the green ones, on a line of its own under the count
+		local fits = {}
+		for _, item in ipairs(outs) do if item.fit and item.fit.verdict == "good" then fits[#fits + 1] = item.id end end
+		local showFit = open and routing and #fits > 0 and true or false
+		frame.outFit:SetShown(showFit)
+		if showFit then
+			frame.outFit.ids = fits
+			frame.outFit.label:SetText(L("Add the ones that fit (%d)"):format(#fits))
+			frame.outFit:ClearAllPoints()
+			frame.outFit:SetPoint("TOPLEFT", frame, "TOPLEFT", 36, y + 2)
+			frame.outFit:SetWidth(math.max(120, ROW_W - 40))
+			y = y - 22
+		end
 		if open then
 			for _, item in ipairs(outs) do
 				o = o + 1
-				local label = (item.level and ("[" .. item.level .. "] ") or "") .. item.text
-				y = putRow(linePool(frame.outs, o, 11, C.muted), y, label, C.muted, 1, "ring", C.dim, item.id, 22)
+				local row = linePool(frame.outs, o, 11, C.muted)
+				y = QL.StepsOutsideRow(row, y, item, routing)
 			end
 		end
 	end
@@ -1164,8 +1628,7 @@ function QL.RefreshSteps()
 		y = y - 18
 		for _, item in ipairs(elsewhere) do
 			d = d + 1
-			local xp = item.xp and { text = QL.XPText(item.xp), color = C.muted } or nil
-			y = putRow(linePool(frame.todos, d, 12, C.text), y, L("Hand in elsewhere: %s"):format(item.text), C.text, 1, "mark_query", T.STATUS.ready, item.id, nil, xp)
+			y = QL.StepsElsewhereRow(linePool(frame.todos, d, 12, C.text), y, item, QL.RouteActive and QL.RouteActive())
 		end
 		for _, item in ipairs(model.todo) do
 			d = d + 1
@@ -1184,20 +1647,32 @@ function QL.RefreshSteps()
 		frame.paceIcon:SetPoint("TOPLEFT", 14, y - 1)
 		frame.pace:ClearAllPoints()
 		frame.pace:SetPoint("TOPLEFT", 36, y)
-		frame.pace:SetText(model.pace)
+		frame.pace:SetText(model.pace .. (model.paceNote and ("  " .. hex(C.dim) .. model.paceNote .. "|r") or ""))
 		y = y - (fit(frame.pace, ROW_W - 22, 14) + 8)
 	end
+	-- the bar says what it counts: the route's stops, or with no route the open quest's work
 	frame.bar:SetShown(model.progress ~= nil)
 	frame.percent:SetShown(model.progress ~= nil)
+	frame.barLabel:SetShown(model.progress ~= nil)
 	if model.progress then
-		frame.bar:ClearAllPoints()
-		frame.bar:SetPoint("TOPLEFT", 14, y - 5)
-		frame.bar:SetPoint("TOPRIGHT", -58, y - 5)
-		frame.bar:SetValue(model.progress.fraction, T.STATUS.ready)
+		local pr = model.progress
+		frame.barLabel:ClearAllPoints()
+		frame.barLabel:SetPoint("TOPLEFT", 14, y)
+		frame.barLabel:SetPoint("RIGHT", frame.percent, "LEFT", -8, 0)
+		if pr.stops then
+			frame.barLabel:SetText(L("Route  ·  %d/%d stops"):format(pr.stopsDone or 0, pr.stops))
+		else
+			frame.barLabel:SetText(L("This quest  ·  %d/%d"):format(pr.done or 0, pr.total or 0))
+		end
 		frame.percent:ClearAllPoints()
 		frame.percent:SetPoint("TOPRIGHT", -14, y)
-		frame.percent:SetText(("%d%%"):format(math.floor(model.progress.fraction * 100)))
-		y = y - 22
+		frame.percent:SetText(("%d%%"):format(math.floor(pr.fraction * 100)))
+		y = y - 18
+		frame.bar:ClearAllPoints()
+		frame.bar:SetPoint("TOPLEFT", 14, y)
+		frame.bar:SetPoint("TOPRIGHT", -14, y)
+		frame.bar:SetValue(pr.fraction, T.STATUS.ready)
+		y = y - 14
 	end
 	frame:SetHeight(-y + 10)
 	frame:Show()
@@ -1307,6 +1782,23 @@ function QL.StepsDebug(arg)
 	local m = QL.StepModel()
 	if m then
 		chat(("  stops: %d · current: %d · steps %d/%d done"):format(m.total, m.current, m.progress.done, m.progress.total))
+		-- a route quest with no step in the list: the window cannot show it, and the route cannot end
+		-- while it is there (it ends when every quest of route.ids is done)
+		local info = QL.RouteInfo and QL.RouteInfo()
+		local steps = QL.RouteSteps and QL.RouteSteps()
+		if info and steps then
+			local hasStep = {}
+			for _, s in ipairs(steps) do hasStep[s.id] = true end
+			local ctx, missing = QL.Context(), 0
+			for _, id in ipairs(info.order or {}) do
+				if not hasStep[id] then
+					missing = missing + 1
+					chat(("  in the route without a step: %d %s · status %s · stage %s"):format(id, tostring(QL.QuestTitle(id)),
+						tostring(QL.NodeStatus and QL.NodeStatus(id, ctx)), tostring(QL.QuestStage and QL.QuestStage(id, ctx))))
+				end
+			end
+			chat(("  route quests: %d · without a step: %d"):format(#(info.order or {}), missing))
+		end
 	else
 		chat("  no model: no route is running, or it has no steps left")
 	end

@@ -102,7 +102,7 @@ end
 local function openPage(page)
 	QL.DB().page = page
 	local w = rawget(_G, "QuestLineageFrame")
-	if w and w:IsShown() then QL.RenderWindow(false) else QL.ToggleWindow() end
+	if w and w:IsShown() then QL.RenderWindow(false) else QL.ToggleWindow(true) end
 end
 QL.FLIGHT_TIPS = {
 	{ icon = "svc_repair", text = "The \"Where?\" bar points the arrow at the nearest repair, inn, flight master or trainer. Shift-click the minimap button to show it.", go = function() QL.OpenOptions("where") end },
