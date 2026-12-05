@@ -129,7 +129,7 @@ QL.TOUR_STEPS = {
 		text = "A small panel for the current quest: its usable items as buttons, and the creatures it needs (with what they drop); a click targets one. Both can be bound to keys.",
 		target = function() return frameNamed("QuestLineageQuestActions") end },
 	{ id = "gear", section = "EXTRAS", title = "Your gear", needs = { "gear" },
-		text = "Every slot against your level, the quest rewards that beat what you wear, and the last auction house scan. At the auction house, a \"For you\" panel finds upgrades to buy.",
+		text = "Every slot against your level, the quest rewards that beat what you wear, and the last auction house scan. At the auction house it opens beside it, where one click scans for upgrades to buy.",
 		target = function() return frameNamed("QuestLineageGear") end },
 	{ id = "more", section = "EXTRAS", title = "And more",
 		text = "Ore veins and herbs around you on the maps (with Mining or Herbalism), a card at each level up naming your new class skills, quest badges on nameplates, quest items marked in your bags." },
@@ -324,18 +324,19 @@ SETUP.route = function()
 		if col == 1 then y = y + 26 end
 	end
 	y = y + 26 + 6
-	local styles = { { "glow", "Glowing" }, { "thin", "Thin solid" }, { "dashed", "Dashed" }, { "dotted", "Dotted" }, { "arrows", "Arrows" } }
+	local styles = { { "glow", "Glowing" }, { "thin", "Thin solid" }, { "dashed", "Dashed" }, { "dotted", "Dotted" }, { "arrows", "Arrows" },
+		{ "sparkles", "Sparkles" }, { "footsteps", "Footsteps" }, { "chevrons", "Chevrons" }, { "rails", "Rails" }, { "beads", "Diamond beads" } }
 	for i, s in ipairs(styles) do
 		local col = (i - 1) % 2
 		choice(L(s[2]), (db.routeLineStyle or "glow") == s[1], col * 153, y, 145, function() QL.Set("routeLineStyle", s[1]) end)
 		if col == 1 then y = y + 26 end
 	end
-	return y + 26
+	return y + (#styles % 2 == 1 and 26 or 0)
 end
 SETUP.parts = function()
 	local db = QL.DB()
 	local parts = {
-		{ "currentQuest", "The current quest window" }, { "quickBar", "The \"Where?\" bar" },
+		{ "quickBar", "The \"Where?\" bar" },
 		{ "questActions", "Quest items and targets" }, { "hideGameTracker", "Hide the game's quest tracker" },
 		{ "hideGameQuestFrame", "QuestLineage's window at quest givers (the game's hidden)" },
 	}

@@ -947,7 +947,7 @@ function QL.DrawDungeonRoute(map, view)
 				else
 					local t
 					if piece.kind == "dot" then nd = nd + 1; t = texOf(dr, "dot", nd)
-					else na = na + 1; t = texOf(dr, "arrow", na); if t.SetRotation then t:SetRotation(piece.angle or 0) end end
+					else na = na + 1; t = texOf(dr, "arrow", na); if QL.RoutePieceTexture then QL.RoutePieceTexture(t, piece) end end
 					t:SetSize(piece.size, piece.size)
 					t:SetVertexColor(c[1], c[2], c[3], piece.alpha * fade)
 					t:ClearAllPoints()

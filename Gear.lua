@@ -1,10 +1,13 @@
 -- QuestLineage: your gear against your level, and the quests whose rewards replace it.
 -- The game gives each equipped item's item level, required level, quality and slot; QuestieDB knows
 -- which items a quest rewards (index.rewards). Everything that says "old" or "upgrade" is an estimate:
--- it compares levels and quality, never the stats (strength, intellect ...), and says so.
+-- it compares item level and quality plus the item's stats weighed for your class (QL.STAT_WEIGHTS:
+-- our own rough levelling weights, not a theorycrafted list), and says so.
 --   QL.ItemFacts(item) -> { name, quality, ilvl, req, loc, cls, sub, icon } or nil (client first, then QuestieDB)
 --   QL.GearMadeFor(f) -> the level an item is made for (required level, else item level - 5)
---   QL.GearScore(f) -> item level adjusted by quality (comparisons only)
+--   QL.GearScore(f, stats, classFile) -> item level adjusted by quality, plus the class value of its
+--        stats (comparisons only); second return: whether the stats were known
+--   QL.StatValue(stats, classFile) -> the stats weighed for the class (QL.STAT_WEIGHTS), or nil   (pure)
 --   QL.GearAge(f, level, oldAt) -> "ok" | "aging" | "old" | "unknown", levels behind     (pure)
 --   QL.CanUseItem(f, classFile, level) -> usable, preferred armour type                  (pure)
 --   QL.GearUpgradesFor(items, equipped, classFile, level) -> { {item, slot, from, to, gain, later} }  (pure)
@@ -91,6 +94,43 @@ function QL.GearWorthFor(f, classFile, stats)
 end
 
 local QUALITY_BONUS = { [0] = -8, [1] = -4, [2] = 0, [3] = 4, [4] = 8, [5] = 12 }
+
+-- What one point of each stat is worth to a class while levelling (1 = its main stat). Our own rough
+-- weights (Classic rules: strength gives warriors, paladins, shamans and druids attack power, agility
+-- gives rogues and hunters theirs, intellect and spirit feed casters' mana); one spec per class, no
+-- theorycrafting: an estimate, said so where it shows. GetItemStats' keys without ITEM_MOD_ and _SHORT.
+-- A weighed point counts as one item level (STAT_POINT), so two items of one level differ by their stats.
+QL.STAT_WEIGHTS = {
+	WARRIOR = { STRENGTH = 1, AGILITY = 0.6, STAMINA = 0.5, SPIRIT = 0.05, ATTACK_POWER = 0.5 },
+	ROGUE = { AGILITY = 1, STRENGTH = 0.45, STAMINA = 0.4, ATTACK_POWER = 0.45 },
+	HUNTER = { AGILITY = 1, INTELLECT = 0.35, STAMINA = 0.4, SPIRIT = 0.1, STRENGTH = 0.05, ATTACK_POWER = 0.2, RANGED_ATTACK_POWER = 0.45 },
+	PALADIN = { STRENGTH = 1, INTELLECT = 0.5, STAMINA = 0.5, SPIRIT = 0.3, AGILITY = 0.3, ATTACK_POWER = 0.45,
+		SPELL_POWER = 0.5, SPELL_DAMAGE_DONE = 0.5, SPELL_HEALING_DONE = 0.4, MANA_REGENERATION = 1 },
+	SHAMAN = { INTELLECT = 0.8, STRENGTH = 0.7, STAMINA = 0.5, AGILITY = 0.4, SPIRIT = 0.3, ATTACK_POWER = 0.35,
+		SPELL_POWER = 0.7, SPELL_DAMAGE_DONE = 0.7, SPELL_HEALING_DONE = 0.5, MANA_REGENERATION = 1.5 },
+	DRUID = { INTELLECT = 0.7, STRENGTH = 0.6, AGILITY = 0.6, STAMINA = 0.5, SPIRIT = 0.5, ATTACK_POWER = 0.35,
+		SPELL_POWER = 0.7, SPELL_DAMAGE_DONE = 0.7, SPELL_HEALING_DONE = 0.5, MANA_REGENERATION = 1.5 },
+	PRIEST = { INTELLECT = 1, SPIRIT = 0.9, STAMINA = 0.5, SPELL_POWER = 0.9, SPELL_DAMAGE_DONE = 0.9, SPELL_HEALING_DONE = 0.7, MANA_REGENERATION = 2 },
+	MAGE = { INTELLECT = 1, SPIRIT = 0.6, STAMINA = 0.5, SPELL_POWER = 1, SPELL_DAMAGE_DONE = 1, MANA_REGENERATION = 1.5 },
+	WARLOCK = { INTELLECT = 0.8, STAMINA = 0.7, SPIRIT = 0.5, SPELL_POWER = 1, SPELL_DAMAGE_DONE = 1, MANA_REGENERATION = 1.2 },
+}
+local STAT_POINT = 1
+
+-- Pure: the stats weighed for the class; nil when the stats are not known (or the class is not).
+function QL.StatValue(stats, classFile)
+	local w = QL.STAT_WEIGHTS[classFile or ""]
+	if type(stats) ~= "table" or not w then return nil end
+	local sum = 0
+	for key, v in pairs(stats) do
+		local n = tonumber(v)
+		if n and n ~= 0 and type(key) == "string" then
+			local name = key:gsub("^ITEM_MOD_", ""):gsub("_SHORT$", "")
+			local weight = w[name]
+			if weight then sum = sum + n * weight end
+		end
+	end
+	return sum
+end
 QL.GEAR_QUALITY_COLORS = {
 	[0] = { 0.62, 0.62, 0.62 }, [1] = { 1, 1, 1 }, [2] = { 0.12, 1, 0 }, [3] = { 0, 0.44, 0.87 },
 	[4] = { 0.64, 0.21, 0.93 }, [5] = { 1, 0.5, 0 },
@@ -187,9 +227,12 @@ function QL.GearMadeFor(f)
 	return nil
 end
 
-function QL.GearScore(f)
+function QL.GearScore(f, stats, classFile)
 	if not f or not f.ilvl then return nil end
-	return f.ilvl + (QUALITY_BONUS[f.quality or 1] or 0)
+	local base = f.ilvl + (QUALITY_BONUS[f.quality or 1] or 0)
+	local value = QL.StatValue(stats or f.stats, classFile)
+	if not value then return base, false end
+	return base + value * STAT_POINT, true
 end
 
 -- How far behind your level an equipped item is. oldAt (10) = levels behind for "old"; half of it "aging".
@@ -244,8 +287,13 @@ function QL.GearUpgradesFor(items, equipped, classFile, level)
 		local item, f = entry.item, entry.facts
 		local slots = f and f.loc and QL.GEAR_EQUIP[f.loc]
 		local usable, preferred = QL.CanUseItem(f, classFile, level)
-		local new = QL.GearScore(f)
-		if usable and not QL.GearWorthFor(f, classFile, entry.stats) then usable = false end
+		-- stats = false: none known, and item is no item id to look them up by
+		local stats = entry.stats
+		if stats == nil and type(item) == "number" and QL.ItemStats then stats = QL.ItemStats(item) end
+		if stats == false then stats = nil end
+		local new, newKnown = QL.GearScore(f, stats, classFile)
+		local newBase = QL.GearScore(f)
+		if usable and not QL.GearWorthFor(f, classFile, stats) then usable = false end
 		if slots and usable and new and not seen[item] then
 			local cands = {}
 			for _, s in ipairs(slots) do
@@ -256,21 +304,31 @@ function QL.GearUpgradesFor(items, equipped, classFile, level)
 					cands[#cands + 1] = s
 				end
 			end
-			local slot, worst
+			-- a worn item's score, and the new one's to compare with it: by stats only when both are known
+			-- (a worn item whose stats the client did not give is compared by level and quality alone)
+			local function pair(s)
+				local w = equipped[s]
+				if not w then return -100, new end
+				local ws, wKnown = QL.GearScore(w, w.stats, classFile)
+				if wKnown and newKnown then return ws, new end
+				return QL.GearScore(w), newBase
+			end
+			local slot, worst, mine
 			for _, s in ipairs(cands) do
-				local sc = equipped[s] and QL.GearScore(equipped[s]) or -100
-				if not slot or sc < worst then slot, worst = s, sc end
+				local sc, nw = pair(s)
+				if not slot or sc - nw < worst - mine then slot, worst, mine = s, sc, nw end
 			end
 			-- lighter armour than the class should wear only counts when clearly better
 			local margin = preferred and 3 or 8
 			-- a one-hander that beats the main hand goes there, not into an empty off hand
 			if f.loc == "INVTYPE_WEAPON" and slot == 17 and cands[1] == 16 then
-				local main = equipped[16] and QL.GearScore(equipped[16]) or -100
-				if new >= main + margin then slot, worst = 16, main end
+				local main, nw = pair(16)
+				if nw >= main + margin then slot, worst, mine = 16, main, nw end
 			end
-			if slot and new >= worst + margin then
+			if slot and mine >= worst + margin then
 				seen[item] = true
-				out[#out + 1] = { item = item, slot = slot, from = equipped[slot], to = f, gain = new - worst,
+				out[#out + 1] = { item = item, slot = slot, from = equipped[slot], to = f, gain = mine - worst, score = new,
+					value = newKnown and QL.StatValue(stats, classFile) or nil,
 					later = (f.req and level and f.req > level) and f.req or nil, lighter = not preferred }
 			end
 		end
@@ -294,8 +352,34 @@ local function playerLevel(ctx)
 	return UnitLevel and tonumber(UnitLevel("player")) or nil
 end
 
+-- What is worn, as one string (each slot's link, else its item id): when it differs from the one the
+-- cache was made with, the cache is old (an item changed and the event was missed or came early).
+local function wornSignature()
+	local getLink, getId = rawget(_G, "GetInventoryItemLink"), rawget(_G, "GetInventoryItemID")
+	if type(getLink) ~= "function" and type(getId) ~= "function" then return "" end
+	local parts = {}
+	for _, s in ipairs(QL.GEAR_SLOTS) do
+		local v
+		if type(getLink) == "function" then local ok, lk = pcall(getLink, "player", s[1]); if ok and type(lk) == "string" then v = lk end end
+		if not v and type(getId) == "function" then local ok, id = pcall(getId, "player", s[1]); if ok and id then v = tostring(id) end end
+		parts[#parts + 1] = v or "-"
+	end
+	return table.concat(parts, "|")
+end
+QL.GearWornSignature = wornSignature
+local equippedSig, sigCheckedAt
+
 function QL.EquippedGear()
+	if equippedCache then
+		-- checked at most twice a second: a different signature drops every gear cache
+		local now = GetTime and GetTime() or 0
+		if sigCheckedAt ~= now and (not sigCheckedAt or now - sigCheckedAt >= 0.5 or now < sigCheckedAt) then
+			sigCheckedAt = now
+			if wornSignature() ~= equippedSig then QL.ClearGearCache() end
+		end
+	end
 	if equippedCache then return equippedCache end
+	equippedSig, sigCheckedAt = wornSignature(), GetTime and GetTime() or 0
 	local out = {}
 	local getId = rawget(_G, "GetInventoryItemID")
 	if type(getId) == "function" then
@@ -307,6 +391,16 @@ function QL.EquippedGear()
 					local copy = {}
 					for k, v in pairs(f) do copy[k] = v end
 					copy.item = item
+					-- its own stats (a random suffix "of the Monkey" lives in the link, not the id)
+					local getLink, getStats = rawget(_G, "GetInventoryItemLink"), rawget(_G, "GetItemStats")
+					if type(getLink) == "function" and type(getStats) == "function" then
+						local okL, link = pcall(getLink, "player", s[1])
+						if okL and type(link) == "string" then
+							local okS, st = pcall(getStats, link)
+							if okS and type(st) == "table" then copy.stats = st end
+						end
+					end
+					if not copy.stats and QL.ItemStats then copy.stats = QL.ItemStats(item) end
 					local getQ = rawget(_G, "GetInventoryItemQuality")
 					if type(getQ) == "function" then
 						local okQ, q = pcall(getQ, "player", s[1])
@@ -388,7 +482,6 @@ local function changed()
 	local function run()
 		refreshQueued = false
 		if QL.RefreshGearWindow then QL.RefreshGearWindow() end
-		if QL.RefreshCurrent then pcall(QL.RefreshCurrent) end
 		if QL.Fire then QL.Fire("GEAR_CHANGED") end
 	end
 	if C_Timer and C_Timer.After then C_Timer.After(0.5, run) else run() end
@@ -397,6 +490,7 @@ QL.GearChanged = changed
 
 if QL.Event then
 	QL.Event("PLAYER_EQUIPMENT_CHANGED", changed)
+	QL.Event("UNIT_INVENTORY_CHANGED", function(_, unit) if unit == "player" or unit == nil then changed() end end)
 	QL.Event("PLAYER_LEVEL_UP", changed)
 	QL.Event("GET_ITEM_INFO_RECEIVED", function(_, item)
 		item = tonumber(item)
@@ -414,6 +508,7 @@ end
 
 local win
 local W, H = 760, 680
+local SCAN_H = 66 -- the Auction house tab's scan bar
 local HEAD_Y, HEAD_H = 52, 96
 local BODY_Y = HEAD_Y + HEAD_H + 12
 local FOOT_H = 58
@@ -850,7 +945,7 @@ local function buildWindow()
 	if f.SetClampedToScreen then f:SetClampedToScreen(true) end
 	f:RegisterForDrag("LeftButton")
 	f:SetScript("OnDragStart", function(self) self:StartMoving() end)
-	f:SetScript("OnDragStop", function(self) self:StopMovingOrSizing(); self.docked = nil end)
+	f:SetScript("OnDragStop", function(self) self:StopMovingOrSizing(); self.docked, self.ahDocked = nil, nil end)
 	f.face = T.RoundCard(f, C.bg, C.line, 16)
 	local top = f:CreateTexture(nil, "ARTWORK")
 	top:SetTexture(T.WHITE)
@@ -974,6 +1069,35 @@ local function buildWindow()
 		end)
 		f.filters[i] = b
 	end
+	-- the Auction house tab's scan bar under the filters: the scan button (only at the auction house),
+	-- how far a running scan is, the budget and that QuestLineage never buys
+	local sb = CreateFrame("Frame", "QuestLineageGearScanBar", list)
+	sb:SetPoint("TOPLEFT", 0, -36); sb:SetPoint("TOPRIGHT", 0, -36)
+	sb:SetHeight(SCAN_H)
+	sb.button = T.ModernButton(sb, 170, 30, true)
+	sb.button:SetPoint("TOPLEFT", 0, -4)
+	sb.button:SetScript("OnClick", function()
+		local st = QL.AuctionScanState and QL.AuctionScanState()
+		if st and st.running then
+			if QL.FinishAuctionScan then QL.FinishAuctionScan(L("Scan stopped.")) end
+		elseif QL.StartAuctionScan then
+			QL.StartAuctionScan()
+		end
+		pcall(QL.RefreshGearWindow)
+	end)
+	sb.status = T.Text(sb, 11, C.text)
+	sb.status:SetPoint("TOPLEFT", sb.button, "TOPRIGHT", 12, -2)
+	sb.status:SetPoint("RIGHT", sb, "RIGHT", 0, 0)
+	sb.status:SetJustifyH("LEFT")
+	sb.bar = T.Bar(sb, 3)
+	sb.bar:SetPoint("TOPLEFT", sb.button, "BOTTOMRIGHT", 12, 12)
+	sb.bar:SetPoint("RIGHT", sb, "RIGHT", 0, 0)
+	sb.note = T.Text(sb, 10, C.dim)
+	sb.note:SetPoint("TOPLEFT", sb.button, "BOTTOMLEFT", 0, -6)
+	sb.note:SetPoint("RIGHT", sb, "RIGHT", 0, 0)
+	sb.note:SetJustifyH("LEFT")
+	if sb.note.SetWordWrap then sb.note:SetWordWrap(true) end
+	f.scanBar = sb
 	f.scroll = T.Scroll(list)
 	f.scroll:SetPoint("TOPLEFT", 0, -38)
 	f.scroll:SetPoint("BOTTOMRIGHT", 0, 0)
@@ -1022,11 +1146,20 @@ local function buildWindow()
 	-- closed by hand (Escape, the x, Settings): no longer docked, so a later /ql gear opens it on its own
 	f:HookScript("OnHide", function(self)
 		hideTooltips()
-		if self.docked and not self.closingWithCharacter then
-			self.docked = nil
+		if (self.docked or self.ahDocked) and not self.closingWithCharacter then
+			if self.ahDocked and self.ahPrevTab then QL.DB().gearTab = self.ahPrevTab end
+			self.docked, self.ahDocked, self.ahPrevTab = nil, nil, nil
 			self:ClearAllPoints()
 			self:SetPoint("CENTER", 0, 30)
 		end
+	end)
+	-- while it shows: what is worn is compared with what was drawn every second, so a changed item is
+	-- never left on the slots (the game's equipment event alone was missed in game)
+	f:HookScript("OnUpdate", function(self, elapsed)
+		self.sigTick = (self.sigTick or 0) + (elapsed or 0)
+		if self.sigTick < 1 then return end
+		self.sigTick = 0
+		if self.drawnSig and wornSignature() ~= self.drawnSig then changed() end
 	end)
 	if T.RewriteOnFirstShow then T.RewriteOnFirstShow(f) end
 	if UISpecialFrames then table.insert(UISpecialFrames, "QuestLineageGear") end
@@ -1073,10 +1206,15 @@ local function fillItemCard(c, facts, slot, item, link, tagText, tagCol, compare
 	if kind and kind ~= "" then bits[#bits + 1] = kind end
 	if facts.ilvl then bits[#bits + 1] = L("iL %d"):format(facts.ilvl) end
 	if made then bits[#bits + 1] = L("for Lv %d"):format(made) end
+	-- what its stats are worth to your class (QL.STAT_WEIGHTS: an estimate)
+	local own = statsOf(item, link)
+	local value = own and QL.StatValue(own, class)
+	if value and value > 0 then bits[#bits + 1] = L("class value %d"):format(math.floor(value + 0.5)) end
 	c.sub:SetText(table.concat(bits, "  ·  "))
+	c.classValue = value
 	if tagText then c.tag:SetText(tagText, tagCol); c.tag:Show() else c.tag:Hide() end
 	-- the stats, against the other card's when there is one
-	local mine = statsOf(item, link) or {}
+	local mine = own or {}
 	local other = compareTo or {}
 	local rows = QL.GearStatRows(compareTo and other or mine, mine, class)
 	local n = 0
@@ -1224,8 +1362,38 @@ local function drawSlots(gear, level, oldAt, plan, class)
 	QL.gearWindowPick = { slot = pick, options = #options, age = age }
 end
 
+-- The Auction house tab's scan bar: the button (at the auction house only), the progress, the budget.
+local function drawScanBar(show)
+	local T, C = QL.Theme, QL.Theme.C
+	local sb = win.scanBar
+	sb:SetShown(show)
+	win.scroll:ClearAllPoints()
+	win.scroll:SetPoint("TOPLEFT", 0, show and -(38 + SCAN_H) or -38)
+	win.scroll:SetPoint("BOTTOMRIGHT", 0, 0)
+	if not show then return end
+	local open = QL.AuctionHouseOpen and QL.AuctionHouseOpen()
+	local st = QL.AuctionScanState and QL.AuctionScanState() or { running = false }
+	sb.button:SetLabel(st.running and L("Stop scan") or L("Scan for upgrades"))
+	sb.button:SetEnabled(open and true or false)
+	sb.button:SetAlpha(open and 1 or 0.45)
+	if st.running then
+		sb.status:SetText(L("Scanning… page %d of %s · %d items read"):format(st.page, st.pages > 0 and tostring(st.pages) or "?", st.read))
+		sb.bar:SetValue(st.pages > 0 and math.min(1, st.page / st.pages) or 0)
+		sb.bar:Show()
+	else
+		sb.status:SetText(open and L("Weapons and armour around your level that beat what you wear.")
+			or (T.Hex(C.muted) .. L("Open the auction house to scan.") .. "|r"))
+		sb.bar:SetValue(0)
+		sb.bar:Hide()
+	end
+	sb.note:SetText(L("Budget: %d%% of your money"):format(tonumber(QL.DB().ahBudget) or 50) .. "  ·  "
+		.. L("QuestLineage never buys: a click finds the item, you buy it."))
+	win.scanShown = { running = st.running, open = open and true or false, label = sb.button.label:GetText() }
+end
+
 local function drawList(tab, gear, level, oldAt, filter, allUps, ahRows, ahData)
 	local T, C = QL.Theme, QL.Theme.C
+	drawScanBar(tab == "auction")
 	for _, r in ipairs(win.rows) do r:Hide() end
 	for _, h in ipairs(win.heads) do h:Hide() end
 	local y, ri, hi = 0, 0, 0
@@ -1303,7 +1471,7 @@ local function drawList(tab, gear, level, oldAt, filter, allUps, ahRows, ahData)
 		end
 	elseif tab == "auction" then
 		if not ahData then
-			nothing(L("Not scanned yet"), L("At the auction house, \"Scan for upgrades\" lists what beats your gear."))
+			nothing(L("Not scanned yet"), L("At the auction house, \"Scan for upgrades\" above lists what beats your gear."))
 		else
 			heading(L("LAST SCAN") .. "  ·  " .. L("scanned %s"):format(win.ahAgo or "?"))
 			local shown = 0
@@ -1323,7 +1491,7 @@ local function drawList(tab, gear, level, oldAt, filter, allUps, ahRows, ahData)
 			end
 			if shown == 0 then
 				if #ahRows == 0 then
-					nothing(L("No upgrades in the last scan"), L("Prices and auctions change: scan again at the auction house."))
+					nothing(L("No upgrades in the last scan"), L("Prices and auctions change: scan again with the button above."))
 				else
 					nothing(L("Nothing in this group"), L("Other slots have upgrades: pick All."))
 				end
@@ -1374,6 +1542,7 @@ function QL.RefreshGearWindow()
 	local level = playerLevel(ctx) or 0
 	local oldAt = tonumber(QL.DB().gearOld) or 10
 	local gear = QL.EquippedGear()
+	win.drawnSig = wornSignature()
 	local class = classFile()
 	local tab = QL.GearTab()
 	local filter = QL.GearFilter()
@@ -1472,6 +1641,7 @@ function QL.RefreshGearWindow()
 	win.slotPanel:SetShown(slots)
 	win.detail:SetShown(slots)
 	win.listPanel:SetShown(not slots)
+	if slots and win.scanBar then win.scanBar:Hide() end
 	if slots then drawSlots(gear, level, oldAt, plan, class) else drawList(tab, gear, level, oldAt, filter, allUps, ahRows, ahData) end
 	QL.gearWindowCounts = counts
 	QL.gearWindowTab = tab
@@ -1519,6 +1689,7 @@ end
 -- it on its own, so the character window leaves it alone. Back in the middle after a docked showing.
 -- gearDockX: pixels right of the character window's edge (below 0 it goes over the character window)
 local function placeDocked(cf)
+	-- cf: the window it goes beside (the character window, or the auction house's)
 	win:ClearAllPoints()
 	local dx = tonumber(QL.DB().gearDockX) or 4
 	-- no room on the right of the screen: in the middle instead (never over the bags off screen)
@@ -1545,7 +1716,7 @@ function QL.GearCharacterShown()
 	if QL.DB().gearWithCharacter == false then return end
 	local cf = rawget(_G, "CharacterFrame")
 	if not cf then return end
-	if win and win:IsShown() and not win.docked then return end -- opened by hand: left where it is
+	if win and win:IsShown() and not win.docked then return end -- opened by hand (or at the auction house): left where it is
 	if not QL.ShowGearWindow() then return end
 	win.docked = true
 	placeDocked(cf)
@@ -1558,6 +1729,37 @@ function QL.GearCharacterHidden()
 		win.closingWithCharacter = nil
 		undock()
 	end
+end
+
+-- At the auction house (Auction.lua's AUCTION_HOUSE_SHOW, setting ahPanel): the gear window on its
+-- Auction house tab, beside the auction house window (in the middle when the screen has no room), the
+-- character window left closed. Opened that way it closes with the auction house and its tab goes
+-- back to the one it had; a window already open is only switched to the tab and stays where it is.
+function QL.GearAuctionShown()
+	if QL.DB().ahPanel == false or not CreateFrame then return end
+	local wasOpen = win and win:IsShown()
+	local before = QL.GearTab()
+	QL.DB().gearTab = "auction"
+	if not QL.ShowGearWindow() then return end
+	if wasOpen then return end
+	win.ahDocked, win.ahPrevTab = true, before
+	local host = QL.AuctionHostFrame and QL.AuctionHostFrame()
+	if host then placeDocked(host) else win:ClearAllPoints(); win:SetPoint("CENTER", 0, 30) end
+end
+
+function QL.GearAuctionHidden()
+	if not (win and win.ahDocked) then
+		if win and win:IsShown() then pcall(QL.RefreshGearWindow) end -- the scan button goes pale
+		return
+	end
+	local prev = win.ahPrevTab
+	win.closingWithCharacter = true
+	win:Hide()
+	win.closingWithCharacter = nil
+	win.ahDocked, win.ahPrevTab = nil, nil
+	if prev then QL.DB().gearTab = prev end
+	win:ClearAllPoints()
+	win:SetPoint("CENTER", 0, 30)
 end
 
 local hookedCharacter -- the frame hooked (once per frame)

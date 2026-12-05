@@ -15,11 +15,16 @@
 --        still ahead
 --   G.Merge(pts, least) -> pts                              points nearer than `least` to the last one
 --        kept are passed over (the first and the last always stay; a change of `guess` is kept)
+--   G.STYLES, G.MARKS                                       the styles in their menu order; the mark
+--        picture (Media/<name>) each mark style draws
 --   G.Pieces(pts, style, scale, phase, s0, opts) -> pieces  a polyline in the style's look (opts.spacing,
 --        opts.outline: a dark edge under it; an edge piece has outline = true and color), the
 --        pattern carried across bends (s0: how far along the whole line this piece of it starts, so a
 --        line cut in two keeps one pattern); a segment whose end point has guess = true is an estimate:
---        dashed and faint in every style
+--        dashed and faint in every style. Pieces: { kind = "line", x1, y1, x2, y2, thick, alpha, glow } |
+--        { kind = "dot", x, y, size, alpha } | { kind = "arrow", x, y, size, angle, alpha } |
+--        { kind = "mark", tex, x, y, size, angle, alpha } (a picture: sparkle, footprint, chevron, diamond;
+--        angle = SetRotation of the upward picture). Coordinates with y up.
 --   G.Length(pts), G.At(pts, s) -> x, y, i                  length; the point `s` along a polyline
 
 local _, QL = ...
@@ -130,6 +135,11 @@ function G.Merge(pts, least)
 	return out
 end
 
+-- The styles, in the order the settings show them (new ones go at the end)
+G.STYLES = { "glow", "thin", "dashed", "dotted", "arrows", "solid", "sparkles", "footsteps", "chevrons", "rails", "beads" }
+-- the picture a mark style puts along the line (footsteps: a left and a right one by turns)
+G.MARKS = { sparkles = "route_sparkle", footsteps = "route_foot_l", chevrons = "route_chev", beads = "route_diamond" }
+
 -- The look of each style (sizes before `scale`)
 local LOOK = {
 	glow = { glow = 12, core = 3 },
@@ -138,7 +148,13 @@ local LOOK = {
 	dashed = { dash = 14, gap = 9, core = 3 },
 	dotted = { step = 13, dot = 6 },
 	arrows = { core = 1.5, coreAlpha = 0.5, step = 34, arrow = 11 },
+	sparkles = { step = 16, mark = 10, side = 5 },
+	footsteps = { step = 14, mark = 9, side = 3.5 },
+	chevrons = { core = 1.2, coreAlpha = 0.35, step = 18, mark = 10 },
+	rails = { core = 1.5, sep = 3 },
+	beads = { core = 1.5, coreAlpha = 0.5, step = 20, mark = 9 },
 }
+G.LOOK = LOOK
 local GUESS = { dash = 8, gap = 7 }
 
 -- One straight segment of the polyline, `s0` = the path length before it (pattern positions are
@@ -179,10 +195,52 @@ local function segmentPieces(out, x1, y1, x2, y2, s0, style, scale, phase, guess
 		end
 		return len
 	end
+	-- rails: two thin lines either side of the way
+	if look.sep then
+		local o = look.sep * scale
+		local nx, ny = -uy * o, ux * o
+		for _, k in ipairs({ -1, 1 }) do
+			out[#out + 1] = { kind = "line", x1 = x1 + nx * k, y1 = y1 + ny * k, x2 = x2 + nx * k, y2 = y2 + ny * k,
+				thick = max(1, look.core * scale), alpha = 0.95 }
+		end
+		return len
+	end
 	if look.glow then
 		out[#out + 1] = { kind = "line", x1 = x1, y1 = y1, x2 = x2, y2 = y2, thick = look.glow * scale, alpha = 0.16, glow = true }
 	end
-	out[#out + 1] = { kind = "line", x1 = x1, y1 = y1, x2 = x2, y2 = y2, thick = max(1, look.core * scale), alpha = look.coreAlpha or 0.95 }
+	if look.core then
+		out[#out + 1] = { kind = "line", x1 = x1, y1 = y1, x2 = x2, y2 = y2, thick = max(1, look.core * scale), alpha = look.coreAlpha or 0.95 }
+	end
+	local tex = G.MARKS[style]
+	if tex then
+		-- pictures along the way; k = which mark this is along the whole line (it moves with the pattern),
+		-- so a mark keeps its side, size and twinkle as it travels
+		local step = look.step * scale * spacing
+		local angle = atan2(dy, dx) - math.pi / 2
+		local t = (phase - s0) % step
+		while t <= len do
+			local x, y = at(t)
+			local k = floor((s0 + t - phase) / step + 0.5)
+			local pc = { kind = "mark", tex = tex, x = x, y = y, size = look.mark * scale, angle = angle, alpha = 1 }
+			if style == "sparkles" then
+				-- scattered either side, in different sizes, twinkling as the pattern moves
+				local side = ((k * 7) % 3 ~= 0 and 1 or -1) * look.side * scale * (0.4 + 0.6 * abs(math.sin(k * 1.3)))
+				pc.x, pc.y = x - uy * side, y + ux * side
+				pc.size = look.mark * scale * (0.55 + 0.45 * abs(math.sin(k * 2.3)))
+				pc.alpha = 0.45 + 0.55 * abs(math.sin(k * 1.7 + phase * 0.08))
+				pc.angle = 0
+			elseif style == "footsteps" then
+				-- left, right, left: a left foot left of the way
+				local left = k % 2 == 0
+				local side = (left and 1 or -1) * look.side * scale
+				pc.x, pc.y = x - uy * side, y + ux * side
+				pc.tex = left and "route_foot_l" or "route_foot_r"
+				pc.alpha = 0.95
+			end
+			out[#out + 1] = pc
+			t = t + step
+		end
+	end
 	if style == "arrows" then
 		local step = look.step * scale * spacing
 		local angle = atan2(dy, dx) - math.pi / 2
@@ -210,7 +268,7 @@ function G.Pieces(pts, style, scale, phase, s0, opts)
 		local a, b = pts[i - 1], pts[i]
 		local guess = b.guess == true
 		-- a round joint where a solid line bends sharply (the two pieces' ends meet in it)
-		if i > 2 and not guess and not (pts[i - 1].guess) and look.core and style ~= "dashed" then
+		if i > 2 and not guess and not (pts[i - 1].guess) and look.core and not look.sep and style ~= "dashed" then
 			local p = pts[i - 2]
 			local ax, ay, bx, by = a[1] - p[1], a[2] - p[2], b[1] - a[1], b[2] - a[2]
 			local la, lb = sqrt(ax * ax + ay * ay), sqrt(bx * bx + by * by)

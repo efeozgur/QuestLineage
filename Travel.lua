@@ -498,7 +498,6 @@ QL.On("INDEX_READY", clearCache)
 QL.On("SETTING_CHANGED", function(key) if key and key:sub(1, 6) == "travel" then clearCache() end end)
 local function refreshShown()
 	clearCache()
-	if QL.RefreshCurrent then pcall(QL.RefreshCurrent) end
 end
 QL.Event("ZONE_CHANGED_NEW_AREA", refreshShown)
 QL.On("TRIP_CHANGED", refreshShown)

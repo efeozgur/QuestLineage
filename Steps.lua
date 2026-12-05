@@ -526,7 +526,7 @@ local function build()
 	frame:EnableMouse(true)
 	frame:RegisterForDrag("LeftButton")
 	frame:SetScript("OnDragStart", function(self) if not QL.DB().currentLocked then self:StartMoving() end end)
-	frame:SetScript("OnDragStop", function(self) self:StopMovingOrSizing(); savePoint(); if self.mainTab then self.mainTab:Place(false) end end)
+	frame:SetScript("OnDragStop", function(self) self:StopMovingOrSizing(); savePoint(); self:PlaceSideTabs() end)
 	frame.face = T.RoundCard(frame, { QL.Theme.PanelA(0.97) }, C.line, 10)
 	local top = frame:CreateTexture(nil, "ARTWORK")
 	top:SetTexture(T.WHITE)
@@ -646,54 +646,70 @@ local function build()
 	frame.bar = T.Bar(frame, 5)
 	frame.percent = textRow(frame, 12, C.text, true)
 	frame.percent:SetJustifyH("RIGHT")
-	-- the way to the main window: a small tab peeking out of the window's side, on the side towards the
-	-- middle of the screen (the window on the left half: its right side; on the right half: its left),
-	-- with QuestLineage's mark; it slides out a little under the mouse (no tooltip: it would cover the
-	-- tab); a click opens or closes the main window
-	local mainTab = CreateFrame("Button", "QuestLineageStepsMainTab", frame)
-	mainTab:SetSize(34, 36)
-	mainTab:SetFrameLevel(math.max(0, frame:GetFrameLevel() - 1))
-	mainTab.face = T.RoundCard(mainTab, { QL.Theme.PanelA(0.97) }, C.line, 8)
-	mainTab.icon = mainTab:CreateTexture(nil, "ARTWORK")
-	mainTab.icon:SetTexture(MEDIA .. "icon")
-	mainTab.icon:SetSize(22, 22)
-	mainTab.glow = mainTab:CreateTexture(nil, "BORDER")
-	mainTab.glow:SetTexture(MEDIA .. "disc")
-	mainTab.glow:SetSize(30, 30)
-	mainTab.glow:SetPoint("CENTER", mainTab.icon, "CENTER")
-	tint(mainTab.glow, C.accent, 0)
-	function mainTab:Place(out)
-		local right = false
-		local left, width = frame.GetLeft and frame:GetLeft(), frame.GetWidth and frame:GetWidth()
-		local screen = UIParent and UIParent.GetWidth and UIParent:GetWidth()
-		if type(left) == "number" and type(width) == "number" and type(screen) == "number" and screen > 0 then
-			right = left + width / 2 < screen / 2
+	-- the side tabs: small tabs peeking out of the window's side, on the side towards the middle of the
+	-- screen (the window on the left half: its right side; on the right half: its left), one under the
+	-- other; they slide out a little under the mouse (no tooltip: it would cover the tab). The first, with
+	-- QuestLineage's mark, opens or closes the main window; the second, a gear, the settings.
+	local TAB_H, TAB_GAP = 36, 6
+	local function sideTab(name, icon, size, row, onClick, tinted)
+		local tab = CreateFrame("Button", name, frame)
+		tab:SetSize(34, TAB_H)
+		tab:SetFrameLevel(math.max(0, frame:GetFrameLevel() - 1))
+		tab.face = T.RoundCard(tab, { QL.Theme.PanelA(0.97) }, C.line, 8)
+		tab.icon = tab:CreateTexture(nil, "ARTWORK")
+		tab.icon:SetTexture(MEDIA .. icon)
+		tab.icon:SetSize(size, size)
+		if tinted then tint(tab.icon, C.muted) end
+		tab.glow = tab:CreateTexture(nil, "BORDER")
+		tab.glow:SetTexture(MEDIA .. "disc")
+		tab.glow:SetSize(30, 30)
+		tab.glow:SetPoint("CENTER", tab.icon, "CENTER")
+		tint(tab.glow, C.accent, 0)
+		function tab:Place(out)
+			local right = false
+			local left, width = frame.GetLeft and frame:GetLeft(), frame.GetWidth and frame:GetWidth()
+			local screen = UIParent and UIParent.GetWidth and UIParent:GetWidth()
+			if type(left) == "number" and type(width) == "number" and type(screen) == "number" and screen > 0 then
+				right = left + width / 2 < screen / 2
+			end
+			self.right = right
+			local slide = out and 6 or 0
+			local y = -12 - (row - 1) * (TAB_H + TAB_GAP)
+			self:ClearAllPoints()
+			self.icon:ClearAllPoints()
+			if right then
+				self:SetPoint("TOPLEFT", frame, "TOPRIGHT", -8 + slide, y)
+				self.icon:SetPoint("CENTER", 4, 0)
+			else
+				self:SetPoint("TOPRIGHT", frame, "TOPLEFT", 8 - slide, y)
+				self.icon:SetPoint("CENTER", -4, 0)
+			end
 		end
-		self.right = right
-		local slide = out and 6 or 0
-		self:ClearAllPoints()
-		self.icon:ClearAllPoints()
-		if right then
-			self:SetPoint("TOPLEFT", frame, "TOPRIGHT", -8 + slide, -12)
-			self.icon:SetPoint("CENTER", 4, 0)
-		else
-			self:SetPoint("TOPRIGHT", frame, "TOPLEFT", 8 - slide, -12)
-			self.icon:SetPoint("CENTER", -4, 0)
-		end
+		tab:SetScript("OnClick", onClick)
+		tab:SetScript("OnEnter", function(self)
+			self:Place(true)
+			tint(self.glow, C.accent, 0.22)
+			if tinted then tint(self.icon, C.accent) end
+		end)
+		tab:SetScript("OnLeave", function(self)
+			self:Place(false)
+			tint(self.glow, C.accent, 0)
+			if tinted then tint(self.icon, C.muted) end
+		end)
+		tab:Place(false)
+		return tab
 	end
-	mainTab:SetScript("OnClick", function()
+	frame.mainTab = sideTab("QuestLineageStepsMainTab", "icon", 22, 1, function()
 		if QL.ToggleWindow then QL.ToggleWindow() end
 	end)
-	mainTab:SetScript("OnEnter", function(self)
-		self:Place(true)
-		tint(self.glow, C.accent, 0.22)
-	end)
-	mainTab:SetScript("OnLeave", function(self)
-		self:Place(false)
-		tint(self.glow, C.accent, 0)
-	end)
-	mainTab:Place(false)
-	frame.mainTab = mainTab
+	frame.settingsTab = sideTab("QuestLineageStepsSettingsTab", "gear", 18, 2, function()
+		if QL.ToggleOptions then QL.ToggleOptions() end
+	end, true)
+	-- both tabs follow the window to its side
+	function frame:PlaceSideTabs()
+		if self.mainTab then self.mainTab:Place(false) end
+		if self.settingsTab then self.settingsTab:Place(false) end
+	end
 
 	-- the size grip at the bottom right: drag to set the width (the height follows the text)
 	local grip = CreateFrame("Button", nil, frame)
@@ -729,7 +745,7 @@ local function build()
 	end)
 	-- once laid out the window is re-anchored at its top left
 	frame:HookScript("OnShow", function()
-		if C_Timer and C_Timer.After then C_Timer.After(0, function() anchorTopLeft(); if frame.mainTab then frame.mainTab:Place(false) end end) else anchorTopLeft() end
+		if C_Timer and C_Timer.After then C_Timer.After(0, function() anchorTopLeft(); frame:PlaceSideTabs() end) else anchorTopLeft() end
 	end)
 	-- the first show writes every text again a moment later (a font not loaded yet draws nothing)
 	if T.RewriteOnFirstShow then T.RewriteOnFirstShow(frame) end
@@ -1195,7 +1211,8 @@ function QL.StepsBrowse(delta)
 	QL.RefreshSteps()
 end
 
--- the ... menu: the QuestLineage window, All my quests, stop the guide, My routes, Settings
+-- the ... menu: the QuestLineage window, All my quests, Nearby quests, Zone progress, stop the guide,
+-- My routes, Settings
 function QL.StepsMenu()
 	local T, C = QL.Theme, QL.Theme.HUD
 	if not frame then return end
@@ -1208,6 +1225,8 @@ function QL.StepsMenu()
 		local entries = {
 			{ L("QuestLineage window"), function() if QL.ToggleWindow then QL.ToggleWindow() end end },
 			{ L("All my quests"), function() if QL.ToggleMyQuests then QL.ToggleMyQuests() end end },
+			{ L("Nearby quests"), function() if QL.ToggleNearbyList then QL.ToggleNearbyList() end end },
+			{ L("Zone progress"), function() if QL.ToggleZoneProgress then QL.ToggleZoneProgress() end end },
 			{ L("Stop the guide"), function() if QL.StopRoute then QL.StopRoute() end end },
 			{ L("My routes"), function() if QL.ShowRoutesWindow then QL.ShowRoutesWindow() end end },
 			{ L("Settings"), function() if QL.OpenOptions then QL.OpenOptions() end end },
@@ -1233,8 +1252,6 @@ end
 local function onChange()
 	viewIndex = nil
 	if QL.RefreshSteps then QL.RefreshSteps() end
-	-- while the Steps window stands in, the quest window steps aside (and comes back with the route's end)
-	if QL.RefreshCurrent then pcall(QL.RefreshCurrent) end
 end
 QL.On("STATE_CHANGED", onChange)
 QL.On("ROUTE_CHANGED", onChange)

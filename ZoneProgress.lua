@@ -5,8 +5,7 @@
 -- Counts come from QL.ZoneProgress (Zone.lua), the same as the Zones tab's.
 -- It opens by itself on entering a zone the first time, and again only once you finished one of its
 -- quests since it last showed (per character: QuestLineageDB.zoneSeen[char][area] = done then);
--- opened by itself it fades after 12 s (held while the mouse is on it). By hand: the zone button on
--- the current quest window's QUESTS header, its zone tab, /ql zone. Setting zoneProgressAuto.
+-- opened by itself it fades after 12 s (held while the mouse is on it). By hand: /ql zone. Setting zoneProgressAuto.
 --   QL.ShowZoneProgress(area, auto)  QL.CheckZoneProgress(area)  QL.ZoneProgressSeen(area, done)
 -- Test hooks QL.zoneProgressWindow, QL.zoneProgressShown.
 

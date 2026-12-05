@@ -10,8 +10,11 @@
 -- and shown in the gear window with its age: prices change, so it is old news, said so.
 --   QL.StatFit(stats, classFile) -> "good" | "none" | "wrong"                               (pure)
 --   QL.AuctionUpgrades(entries, equipped, classFile, level, money, budget) -> rows           (pure)
---   QL.StartAuctionScan(), QL.AuctionStep() (the scan's driver), QL.AuctionDebug() (/ql ah test)
--- Settings (Quest tracking page, group "Auction house"): ahPanel (on), ahBudget (50 %).
+--   QL.StartAuctionScan(), QL.AuctionStep() (the scan's step), QL.AuctionScanState(), QL.AuctionDebug() (/ql ah test)
+-- At the auction house the gear window opens on its Auction house tab beside it (Gear.lua,
+-- QL.GearAuctionShown), with the scan button; a small hidden frame drives a running scan.
+-- Settings (Gear page, group "Auction house"): ahPanel (on: the gear window at the auction house),
+-- ahBudget (50 %). (The old "For you" panel beside the auction house was removed in 0.2.7.)
 
 local ADDON, QL = ...
 local L = QL.L
@@ -68,7 +71,8 @@ function QL.AuctionUpgrades(entries, equipped, classFile, level, money, budget)
 	for _, e in pairs(cheapest) do
 		local fit = QL.StatFit(e.stats, classFile)
 		if fit ~= "wrong" then
-			list[#list + 1] = { item = #list + 1, facts = e.facts }
+			-- (item is the row's index here: its stats come with the row, never looked up by that number)
+			list[#list + 1] = { item = #list + 1, facts = e.facts, stats = e.stats or false }
 			byIndex[#list] = { entry = e, fit = fit }
 		end
 	end
@@ -79,7 +83,7 @@ function QL.AuctionUpgrades(entries, equipped, classFile, level, money, budget)
 		local e = b.entry
 		out[#out + 1] = {
 			name = e.name, link = e.link, itemId = e.itemId, itemKey = e.itemKey, price = e.price, icon = e.facts.icon,
-			quality = e.facts.quality, slot = u.slot, from = u.from, to = u.to, gain = u.gain, later = u.later,
+			quality = e.facts.quality, slot = u.slot, from = u.from, to = u.to, gain = u.gain, later = u.later, score = u.score, value = u.value,
 			fit = b.fit, afford = money == nil or e.price <= money, inBudget = limit == nil or e.price <= limit,
 		}
 	end
@@ -163,6 +167,8 @@ local function auctionFrame()
 	end
 	return nil
 end
+
+QL.AuctionHostFrame = auctionFrame
 
 local function auctionOpen()
 	local f = auctionFrame()
@@ -309,6 +315,40 @@ local function readPage()
 	return count, total
 end
 
+-- The windows that show the scan are told when it moves (at most every 0.3 s; the end at once).
+local changedAt = 0
+function QL.AuctionChanged(now)
+	local t = GetTime and GetTime() or 0
+	if not now and t - changedAt < 0.3 then return end
+	changedAt = t
+	if QL.RefreshGearWindow then pcall(QL.RefreshGearWindow) end
+end
+
+-- The scan's driver: a hidden frame whose OnUpdate asks for the next page as soon as the game allows
+-- (every 0.2 s), shown only while a scan runs.
+local driver
+local function drive(on)
+	if on and not driver and CreateFrame then
+		driver = CreateFrame("Frame", "QuestLineageAuctionDriver", UIParent)
+		driver:SetScript("OnUpdate", function(self, elapsed)
+			self.tick = (self.tick or 0) + (elapsed or 0)
+			if self.tick < 0.2 then return end
+			self.tick = 0
+			if not scan then self:Hide(); return end
+			if not scan.waiting then QL.AuctionStep(false) end
+		end)
+	end
+	if driver then driver:SetShown(on and true or false) end
+	QL.auctionDriver = driver
+end
+
+-- How far a running scan is: { running, page, pages, read }
+function QL.AuctionScanState()
+	if not scan then return { running = false, page = 0, pages = 0, read = 0 } end
+	local pages = scan.total > 0 and math.min(MAX_PAGES, math.ceil(scan.total / PAGE_SIZE)) or 0
+	return { running = true, page = scan.page + (scan.waiting and 1 or 0), pages = pages, read = #scan.entries }
+end
+
 function QL.StartAuctionScan()
 	if not QL.AuctionSupported() then
 		QL.Print(L("This client's auction house cannot be searched by addons."), "warn")
@@ -324,11 +364,12 @@ function QL.StartAuctionScan()
 	QL.auctionScan = scan
 	if QL.ClearGearCache then QL.ClearGearCache() end
 	if scan.mode == "modern" then modernQuery() else sendQuery() end
-	if QL.RefreshAuctionPanel then QL.RefreshAuctionPanel() end
+	drive(true)
+	QL.AuctionChanged(true)
 	return true
 end
 
--- Called on AUCTION_ITEM_LIST_UPDATE and by the panel's frame loop.
+-- Called on AUCTION_ITEM_LIST_UPDATE (and the browse events) and by the driver.
 function QL.AuctionStep(fromEvent)
 	if not scan then return end
 	if scan.mode == "modern" then
@@ -344,7 +385,7 @@ function QL.AuctionStep(fromEvent)
 			local n, full = readModern()
 			scan.total = n
 			scan.page = scan.page + 1
-			if QL.RefreshAuctionPanel then QL.RefreshAuctionPanel() end
+			QL.AuctionChanged()
 			if full or n >= MAX_RESULTS or scan.page >= MAX_PAGES then
 				QL.FinishAuctionScan()
 				return
@@ -371,7 +412,7 @@ function QL.AuctionStep(fromEvent)
 		local count, total = readPage()
 		scan.total = total
 		scan.page = scan.page + 1
-		if QL.RefreshAuctionPanel then QL.RefreshAuctionPanel() end
+		QL.AuctionChanged()
 		if count == 0 or scan.page * PAGE_SIZE >= total or scan.page >= MAX_PAGES then
 			QL.FinishAuctionScan()
 			return
@@ -386,6 +427,7 @@ function QL.FinishAuctionScan(err)
 	if not scan then return end
 	local s = scan
 	scan, QL.auctionScan = nil, nil
+	drive(false)
 	if err then
 		QL.Print(err, "warn")
 	else
@@ -402,8 +444,8 @@ function QL.FinishAuctionScan(err)
 		end
 	end
 	saved = nil
-	if QL.RefreshAuctionPanel then QL.RefreshAuctionPanel() end
-	if QL.RefreshGearWindow then pcall(QL.RefreshGearWindow) end
+	if QL.ClearGearCache then QL.ClearGearCache() end
+	QL.AuctionChanged(true)
 end
 
 function QL.AuctionScanData()
@@ -434,7 +476,7 @@ function QL.QuestRivalFor(row, ctx)
 	if not QL.GearQuestUpgrades then return nil end
 	local best
 	for _, e in ipairs(QL.GearQuestUpgrades(ctx or QL.Context())) do
-		if e.u.slot == row.slot and (QL.GearScore(e.u.to) or 0) >= (QL.GearScore(row.to) or 0) then
+		if e.u.slot == row.slot and (e.u.score or QL.GearScore(e.u.to) or 0) >= (row.score or QL.GearScore(row.to) or 0) then
 			if not best or e.inLog then best = e end
 		end
 	end
@@ -487,245 +529,24 @@ function QL.AgoText(seconds)
 	return L("%d days ago"):format(math.floor(seconds / 86400 + 0.5))
 end
 
--- The panel beside the auction house -------------------------------------------------------------------
-
-local panel
-local W, ROW_H = 330, 44
-local QUESTION = "Interface\\Icons\\INV_Misc_QuestionMark"
-
-local function newRow(parent)
-	local T, C = QL.Theme, QL.Theme.C
-	local r = CreateFrame("Button", nil, parent)
-	r:SetHeight(ROW_H)
-	r.bg = T.Fill(r, C.row)
-	r.edge = r:CreateTexture(nil, "ARTWORK")
-	r.edge:SetTexture(T.WHITE)
-	r.edge:SetWidth(2)
-	r.edge:SetPoint("TOPLEFT"); r.edge:SetPoint("BOTTOMLEFT")
-	r.icon = r:CreateTexture(nil, "ARTWORK", nil, 2)
-	r.icon:SetSize(28, 28)
-	r.icon:SetPoint("TOPLEFT", r, "TOPLEFT", 8, -8)
-	r.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-	r.name = T.Text(r, 11, C.text, nil, true)
-	r.name:SetPoint("TOPLEFT", r, "TOPLEFT", 44, -5)
-	r.name:SetPoint("TOPRIGHT", r, "TOPRIGHT", -84, -5)
-	r.sub = T.Text(r, 10, C.muted)
-	r.sub:SetPoint("TOPLEFT", r, "TOPLEFT", 44, -19)
-	r.sub:SetPoint("TOPRIGHT", r, "TOPRIGHT", -8, -19)
-	r.note = T.Text(r, 9, C.dim)
-	r.note:SetPoint("TOPLEFT", r, "TOPLEFT", 44, -31)
-	r.note:SetPoint("TOPRIGHT", r, "TOPRIGHT", -8, -31)
-	r.price = T.Text(r, 10, C.text, nil, true)
-	r.price:SetPoint("TOPRIGHT", r, "TOPRIGHT", -8, -5)
-	r.price:SetJustifyH("RIGHT")
-	r:SetScript("OnEnter", function(self)
-		T.Color(self.bg, C.rowHover)
-		local gt = rawget(_G, "GameTooltip")
-		if self.link and gt and gt.SetOwner then
-			gt:SetOwner(self, "ANCHOR_RIGHT")
-			pcall(gt.SetHyperlink, gt, self.link)
-			gt:AddLine(" ")
-			gt:AddLine(L("Click: find it in the auction house"), 0.24, 0.84, 0.78)
-			gt:Show()
-		end
-	end)
-	r:SetScript("OnLeave", function(self)
-		T.Color(self.bg, C.row)
-		local gt = rawget(_G, "GameTooltip")
-		if gt and gt.Hide then gt:Hide() end
-	end)
-	r:SetScript("OnClick", function(self) QL.AuctionFind(self.itemName, self.itemKey) end)
-	return r
-end
-
-local function buildPanel()
-	local T = QL.Theme
-	local C = T.C
-	local f = CreateFrame("Frame", "QuestLineageAuction", UIParent)
-	if T.RewriteOnFirstShow then T.RewriteOnFirstShow(f) end
-	f:SetSize(W, 480)
-	f:SetFrameStrata("HIGH")
-	if f.SetClampedToScreen then f:SetClampedToScreen(true) end
-	f:EnableMouse(true)
-	-- moved by dragging anywhere on it; the spot is saved; right-click puts it back beside the auction house
-	f:SetMovable(true)
-	f:RegisterForDrag("LeftButton")
-	f:SetScript("OnDragStart", function(self) self:StartMoving() end)
-	f:SetScript("OnDragStop", function(self)
-		self:StopMovingOrSizing()
-		local left, top = self:GetLeft(), self:GetTop()
-		if left and top then
-			QL.DB().ahPanelPoint = { left, top }
-			self:ClearAllPoints()
-			self:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
-		end
-	end)
-	f:SetScript("OnMouseUp", function(self, button)
-		if button == "RightButton" then
-			QL.DB().ahPanelPoint = nil
-			if QL.ShowAuctionPanel then QL.ShowAuctionPanel() end
-		end
-	end)
-	T.Fill(f, C.bg)
-	T.Border(f, C.line)
-	f.stripe = f:CreateTexture(nil, "ARTWORK")
-	f.stripe:SetTexture(T.WHITE)
-	f.stripe:SetPoint("TOPLEFT", 1, -1); f.stripe:SetPoint("TOPRIGHT", -1, -1)
-	f.stripe:SetHeight(3)
-	T.Gradient(f.stripe, "HORIZONTAL", C.accent, C.accent2)
-	f.kicker = T.Text(f, 9, C.muted, nil, true)
-	f.kicker:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -12)
-	f.kicker:SetPoint("TOPRIGHT", f, "TOPRIGHT", -12, -12)
-	f.title = T.Text(f, 15, C.text, nil, true)
-	f.title:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -26)
-	f.title:SetPoint("TOPRIGHT", f, "TOPRIGHT", -12, -26)
-	f.sub = T.Text(f, 10, C.dim)
-	f.sub:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -48)
-	f.sub:SetPoint("TOPRIGHT", f, "TOPRIGHT", -12, -48)
-	f.scan = T.Button(f, W - 24, 26)
-	f.scan:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -66)
-	f.scan:SetActive(true)
-	f.scan:SetScript("OnClick", function()
-		if scan then QL.FinishAuctionScan(L("Scan stopped.")) else QL.StartAuctionScan() end
-	end)
-	f.bar = T.Bar and T.Bar(f, 3) or nil
-	if f.bar then
-		f.bar:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -96)
-		f.bar:SetPoint("TOPRIGHT", f, "TOPRIGHT", -12, -96)
-	end
-	f.scroll = T.Scroll(f)
-	f.scroll:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -104)
-	f.scroll:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -12, 62)
-	f.rows = {}
-	f.empty = T.Text(f.scroll.child, 11, C.muted)
-	f.empty:SetPoint("TOPLEFT", f.scroll.child, "TOPLEFT", 4, -6)
-	f.empty:SetWidth(W - 40)
-	if f.empty.SetWordWrap then f.empty:SetWordWrap(true) end
-	f.empty:SetJustifyH("LEFT")
-	f.note = T.Text(f, 9, C.dim)
-	f.note:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 12, 8)
-	f.note:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -12, 8)
-	if f.note.SetWordWrap then f.note:SetWordWrap(true) end
-	f.note:SetJustifyH("LEFT")
-	-- drives the scan: the next page as soon as the game allows a query
-	f:SetScript("OnUpdate", function(self, elapsed)
-		self.tick = (self.tick or 0) + (elapsed or 0)
-		if self.tick < 0.2 then return end
-		self.tick = 0
-		if scan and not scan.waiting then QL.AuctionStep(false) end
-	end)
-	return f
-end
-
-function QL.RefreshAuctionPanel()
-	if not panel or not panel:IsShown() then return end
-	local T = QL.Theme
-	local C = T.C
-	local have = playerMoney()
-	local budget = tonumber(QL.DB().ahBudget) or 50
-	panel.kicker:SetText(L("AUCTION HOUSE") .. "  ·  " .. L("FOR YOU"))
-	panel.title:SetText(L("Upgrades you can buy"))
-	panel.scan:SetLabel(scan and L("Stop scan") or L("Scan for upgrades"))
-	panel.note:SetText(L("Level and quality against what you wear, stats only checked for your class: an estimate. QuestLineage never buys; a click finds the item, you buy it.") .. "\n" .. L("Drag to move · right-click: back beside the auction house"))
-	for _, r in ipairs(panel.rows) do r:Hide() end
-	if scan then
-		local pages = scan.total > 0 and math.min(MAX_PAGES, math.ceil(scan.total / PAGE_SIZE)) or 0
-		panel.sub:SetText(L("Scanning… page %d of %s · %d items read"):format(scan.page + (scan.waiting and 1 or 0), pages > 0 and tostring(pages) or "?", #scan.entries))
-		if panel.bar then panel.bar:SetValue(pages > 0 and math.min(1, scan.page / pages) or 0) end
-	elseif panel.bar then
-		panel.bar:SetValue(0)
-	end
-	local rows, data = QL.AuctionResults()
-	if not scan then
-		if data then
-			panel.sub:SetText(L("Scanned %s · %d items read · budget %d%% of your money"):format(QL.AgoText((time and time() or 0) - (data.time or 0)), #(data.entries or {}), budget))
-		else
-			panel.sub:SetText(L("Not scanned yet. Budget: %d%% of your money"):format(budget))
-		end
-	end
-	if not rows or #rows == 0 then
-		panel.empty:SetText(data and L("No upgrades found for your level. Try again later: auctions change.")
-			or L("Scan the auction house for weapons and armour around your level that beat what you wear."))
-		panel.empty:Show()
-		panel.scroll:SetContentHeight(60)
-		return
-	end
-	panel.empty:Hide()
-	local ctx = QL.Context()
-	local y = 0
-	local width = W - 24 - 8
-	for i, row in ipairs(rows) do
-		if i > 25 then break end
-		local r = panel.rows[i]
-		if not r then r = newRow(panel.scroll.child); panel.rows[i] = r end
-		r:ClearAllPoints()
-		r:SetPoint("TOPLEFT", panel.scroll.child, "TOPLEFT", 0, -y)
-		r:SetWidth(width)
-		r.link, r.itemName, r.itemKey = row.link, row.name, row.itemKey
-		r.icon:SetTexture(row.icon or QUESTION)
-		local qc = QL.GEAR_QUALITY_COLORS[row.quality or 1] or C.text
-		r.name:SetText(T.Hex(qc) .. row.name .. "|r")
-		r.sub:SetText(QL.UpgradeText(row) .. ((row.fit == "good") and ("  ·  " .. L("stats for your class")) or ""))
-		local priceColor = (not row.afford) and C.danger or ((not row.inBudget) and C.dim or C.text)
-		r.price:SetText(T.Hex(priceColor) .. money(row.price) .. "|r")
-		local rival = QL.QuestRivalFor(row, ctx)
-		local note
-		if rival then
-			note = T.Hex(C.accent) .. L("A quest gives one: %s"):format(QL.QuestTitle(rival)) .. "|r"
-		elseif not row.afford then
-			note = T.Hex(C.danger) .. L("Not enough money") .. "|r"
-		elseif not row.inBudget then
-			note = L("Over your budget")
-		end
-		r.note:SetText(note or "")
-		local edge = rival and C.accent or (not row.afford and C.danger) or (not row.inBudget and C.dim) or (QL.Theme.STATUS and QL.Theme.STATUS.done or C.accent)
-		T.Color(r.edge, edge)
-		r:SetAlpha((row.afford and row.inBudget) and 1 or 0.7)
-		r:Show()
-		y = y + ROW_H + 2
-	end
-	panel.scroll:SetContentHeight(y + 4)
-	QL.auctionRowsShown = rows
-end
-
-local function showPanel()
-	if not CreateFrame or QL.DB().ahPanel == false then return end
-	if not panel then panel = buildPanel() end
-	-- beside the auction house window (loaded on demand, so found when shown)
-	local host = auctionFrame()
-	local saved = QL.DB().ahPanelPoint
-	panel:ClearAllPoints()
-	if host then pcall(panel.SetParent, panel, host) end
-	if type(saved) == "table" and tonumber(saved[1]) and tonumber(saved[2]) then
-		panel:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", saved[1], saved[2])
-	elseif host then
-		panel:SetPoint("TOPLEFT", host, "TOPRIGHT", 4, -12)
-	else
-		pcall(panel.SetParent, panel, UIParent)
-		panel:SetPoint("RIGHT", UIParent, "RIGHT", -20, 0)
-	end
-	panel:SetFrameStrata("HIGH")
-	panel:Show()
-	QL.auctionPanel = panel
-	pcall(QL.RefreshAuctionPanel)
-end
-
-local function hidePanel()
-	if scan then QL.FinishAuctionScan(L("Scan stopped.")) end
-	if panel then panel:Hide() end
-end
+-- Events ------------------------------------------------------------------------------------------------
 
 if QL.Event then
-	QL.Event("AUCTION_HOUSE_SHOW", function() if C_Timer and C_Timer.After then C_Timer.After(0, showPanel) else showPanel() end end)
-	QL.Event("AUCTION_HOUSE_CLOSED", hidePanel)
+	-- the gear window on its Auction house tab beside the auction house (setting ahPanel)
+	QL.Event("AUCTION_HOUSE_SHOW", function()
+		if QL.DB().ahPanel == false or not QL.GearAuctionShown then return end
+		if C_Timer and C_Timer.After then C_Timer.After(0, function() pcall(QL.GearAuctionShown) end) else pcall(QL.GearAuctionShown) end
+	end)
+	QL.Event("AUCTION_HOUSE_CLOSED", function()
+		if scan then QL.FinishAuctionScan(L("Scan stopped.")) end
+		if QL.GearAuctionHidden then pcall(QL.GearAuctionHidden) end
+	end)
 	QL.Event("AUCTION_ITEM_LIST_UPDATE", function() if scan and scan.mode == "legacy" and scan.waiting then QL.AuctionStep(true) end end)
 	local function browse() if scan and scan.mode == "modern" and scan.waiting then QL.AuctionStep(true) end end
 	QL.Event("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", browse)
 	QL.Event("AUCTION_HOUSE_BROWSE_RESULTS_ADDED", browse)
 	QL.Event("AUCTION_HOUSE_BROWSE_FAILURE", function() if scan and scan.mode == "modern" then QL.FinishAuctionScan(L("The auction house refused the search.")) end end)
-	QL.Event("PLAYER_MONEY", function() if panel and panel:IsShown() and not scan then pcall(QL.RefreshAuctionPanel) end end)
 end
-QL.ShowAuctionPanel = showPanel
 
 -- /ql ah test: what this client offers addons
 function QL.AuctionDebug()
@@ -739,7 +560,7 @@ function QL.AuctionDebug()
 	local host = auctionFrame()
 	QL.Chat("window: " .. tostring(host and host.GetName and host:GetName() or "none") .. " · open: " .. tostring(auctionOpen())
 		.. " · mode: " .. (legacyOK() and "legacy" or modern() and "C_AuctionHouse" or "none")
-		.. " · panel: " .. tostring(panel and panel:IsShown() or false))
+		.. " · gear window: " .. tostring(QL.gearWindow and QL.gearWindow:IsShown() or false))
 	local data = QL.AuctionScanData()
 	if data then
 		QL.Chat(("last scan: %s, %d pages, %d of %d listed items read"):format(QL.AgoText((time and time() or 0) - (data.time or 0)), data.pages or 0, #(data.entries or {}), data.total or 0))
@@ -751,5 +572,3 @@ function QL.AuctionDebug()
 	if scan then QL.Chat(("scanning (%s): step %d, waiting %s, %d read, no filter %s"):format(scan.mode, scan.page, tostring(scan.waiting), #scan.entries, tostring(scan.noFilter))) end
 end
 
--- the language changed: the open panel in it
-QL.On("SETTING_CHANGED", function(key) if key == "lang" and QL.RefreshAuctionPanel then pcall(QL.RefreshAuctionPanel) end end)

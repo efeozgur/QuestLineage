@@ -71,7 +71,6 @@ QL.defaults = {
 	spellsCheck = true, -- after the trainer: list new skills and upgrades, check the action bars (Spells.lua)
 	spellsRemind = true, -- at login: what you learned and never put on a bar
 	spellsAutoReplace = false, -- put an upgrade in the old rank's slot without asking
-	currentPlannerButton = true, -- a "Route planner" button beside the current quest window -- the zone progress window opens on a first visit, and once a quest there is done since -- a card when quests for your level (the route's planning rules) are near and not taken yet   -- a "Where?" click marks the place (and the others nearby) on the world map  -- the tip with the nearest places while hovering an icon
 	quickBarTipCount = 3, -- how many places the tip lists (1-5)
 	serviceArriveClose = true, -- a "Where?" place reached: say so and take the arrow away (or back to the route)
 	quickBarCycle = 10,   -- seconds in which a repeated click moves to the next nearest (3-30)
@@ -81,9 +80,7 @@ QL.defaults = {
 	toasts = true,        -- results and errors as notification cards (off: in the chat)
 	fontFace = "inter",   -- the text font: "inter" | "arial" | "friz" | "skurri" (Theme.FONT_FACES)
 	distanceUnit = "yd",  -- length unit for distances: "yd" | "m" | "km"
-	currentScale = 100,  -- the current quest window's size in percent (60-160)
 	cardScale = 100,      -- the quest card's size in percent (60-160)
-	currentZoneTab = true, -- the zone and its level band on a tab above the current quest window
 	gatherMap = true, -- nearby ore veins and herbs (database spots) on the world map
 	gatherMinimap = true, -- ... and on the minimap
 	gatherSize = 100, -- the marks' size in percent (50-250)
@@ -94,7 +91,7 @@ QL.defaults = {
 	gatherAbove = false, -- also those above the skill
 	gatherWithout = false, -- even without the profession
 	gearQuests = true, -- quests whose rewards beat your gear get a mark and a line (an estimate)
-	ahPanel = true, -- a "For you" panel beside the auction house: scan for gear upgrades
+	ahPanel = true, -- the gear window on its Auction house tab beside the auction house: scan for gear upgrades
 	ahBudget = 50, -- per cent of your money an auction may cost before it is marked over budget
 	whatsNewAuto = true,  -- the What's new window opens once after an update (WhatsNew.lua)
 	gearWithCharacter = true, -- the gear window opens beside the character window (C) and closes with it
@@ -126,18 +123,11 @@ QL.defaults = {
 	travelHints = true,  -- "Getting there": the way to a quest in another zone or on another continent
 	travelHearth = true, -- the hearthstone counts as a way when it is ready
 	travelArrow = true,  -- the arrow leads through the way's steps (flight master, dock) first
-	currentQuest = true,  -- the current quest window
-	currentMinimized = false, -- the whole window folded down to its title and progress line
-	currentCollapsed = false, -- its objectives folded
-	currentLogCollapsed = false, -- the "Quests" list under it folded
-	currentLogMax = 8,    -- approximate visible quest rows before scrolling (1-8)
-	currentLogFilter = "all", -- which: "all" | "zone" | "class" | "chain" | "route"
 	nearbyTarget = true,  -- a card when the creature you target counts for another quest
 	nearbyPlates = true,  -- ... when such a creature's nameplate comes into view
 	nearbyAreas = true,   -- ... when you walk into another quest's objective area
 	nearbyCurrent = true, -- ... and a reminder when you walk into the current quest's own area
 	nearbyCooldown = 9,   -- minutes before the same quest's card can come again (1-15)
-	logObjectives = true, -- other quests start folded; each row can be expanded
 	questsHideChains = true, -- the main window's Quests tab leaves chain quests to the Chains tab
 	adventureAvailable = true, -- My adventure also plans quests of your zone not taken yet
 	planLevelAbove = 3,  -- route planning: quests at most this many levels above yours (plan and regions)
@@ -148,7 +138,7 @@ QL.defaults = {
 	planGrey = false,    -- route planning: also suggest grey (low-level) quests not taken yet
 	planQuests = 5,      -- route planning: quests in one My adventure plan
 	planRadius = 1250,   -- route planning: look for quests within this many yards
-	currentLocked = false, -- the current quest window pinned in place (its lock button)
+	currentLocked = false, -- the steps window pinned in place (no drag moves it)
 	creatureSearch = true, -- creatures by name on the Search tab and /ql find (a name list in the index)
 	hideGameTracker = true, -- hide the game's own quest tracker (QuestLineage's window replaces it)
 	questAreas = false,   -- the current quest's objective areas as circles (off: the quest icons show the spawns)
@@ -161,17 +151,11 @@ QL.defaults = {
 	hideGameAreas = false, -- hide the game's own (blue) quest area on the minimap
 	questActions = true, -- the quest tools panel: the current quest's item buttons and creatures to target
 	questActionsCollapsed = false, -- that panel folded down to its header
-	currentLogZoneSort = "distance", -- order of the zone headings after yours: distance | name
 	bagMarksLater = true, -- a soft blue bag mark on items a quest you will take asks for (Items.lua)
 	itemSaleWarning = true, -- a card when you sell an item a quest of yours (or a coming one) needs (Items.lua)
 	questieIcons = true,   -- the zone map in the window also draws the icons Questie has on that map (Details.lua QuestieIcons)
 	followQuestie = true, -- with Questie ready, a quest not on its list of available quests is not offered either (Details.lua QuestieAvailable)
 	seasonalQuests = false, -- holiday quests (Midsummer ...) count as available: the database lists them all year
-	currentSection = true, -- the "Do now" part of the current quest window; off = the quest list alone
-	currentGuide = false, -- the "Do now" block under the objectives: also here, next, Postpone | Plan
-	currentLogZones = true, -- the quest list under zone headings (not on the Route filter), each head folds
-	currentLogStyle = "cards", -- the quest list's look: cards | simple (titles and objective lines, as the game's tracker)
-	currentAlpha = 100,    -- the current quest window's background opacity in percent (0-100)
 	questCard = true,     -- QuestLineage's quest card when an NPC offers a quest
 	questCardStory = true, -- its story section open
 	hideGameQuestFrame = true, -- the game's quest window kept out of sight while the card shows (QuestLineage's windows by default)
@@ -402,7 +386,11 @@ function QL.Command(msg)
 		if not QL.AuctionDebug then QL.Chat(L("The arrow is not loaded: quit the game fully and start it again (new files need a restart)."))
 		elseif rest == "test" then QL.AuctionDebug()
 		elseif rest == "scan" or rest == "tara" then QL.StartAuctionScan()
-		else QL.ShowAuctionPanel(); QL.AuctionDebug() end
+		else
+			QL.DB().gearTab = "auction"
+			if QL.ShowGearWindow then QL.ShowGearWindow() end
+			QL.AuctionDebug()
+		end
 	elseif cmd == "zone" or cmd == "bolge" or cmd == "bölge" then
 		if QL.ToggleZoneProgress then QL.ToggleZoneProgress() else QL.Chat(L("The arrow is not loaded: quit the game fully and start it again (new files need a restart).")) end
 	elseif cmd == "yenilikler" or cmd == "news" or cmd == "whatsnew" then
@@ -519,7 +507,13 @@ end
 -- Saved keys of removed features (the flight timer, removed in 0.1.1), dropped at login.
 local RETIRED = { "flightTimer", "flightPoint", "flightTimes", "flightRates", "mapRoute", "minimapRoute", "openOnAccept",
 	"newUI", "theme", "panelBorders", "arrowStyle", -- the classic interface and the themes went in 0.2.7
-	"gearStyle" } -- the gear window's Blizzard look, 0.2.7
+	"gearStyle", -- the gear window's Blizzard look, 0.2.7
+	-- the old current quest window (Current.lua), removed in 0.2.7: the steps window stands in
+	"currentPlannerButton", "currentScale", "currentZoneTab", "currentQuest", "currentMinimized", "currentCollapsed",
+	"currentLogCollapsed", "currentLogMax", "currentLogFilter", "logObjectives", "currentLogZoneSort", "currentSection",
+	"currentGuide", "currentLogZones", "currentLogStyle", "currentAlpha", "currentPoint", "currentLogLast", "logFolded",
+	"logZoneFolded", "routeDoneOpen", "compactLogV1",
+	"ahPanelPoint" } -- the old "For you" panel beside the auction house, 0.2.7
 
 -- The two old route switches (world map, minimap) become one choice, once.
 function QL.MigrateRouteShow(db)

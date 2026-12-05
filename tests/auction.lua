@@ -71,12 +71,29 @@ GetAuctionItemLink = function(_, i) return '|Hitem:' .. pages[current][i][5] .. 
 QL.GearQuestUpgrades = function() return {} end
 QL.ClearGearCache()
 
+-- a tiny frame for the scan's driver (it moves the scan on without any window open)
+local realCF, realUI = CreateFrame, UIParent
+UIParent = {}
+CreateFrame = function()
+	local f = { shown = true, scripts = {} }
+	function f:SetScript(k, fn) self.scripts[k] = fn end
+	function f:SetShown(v) self.shown = v and true or false end
+	function f:Hide() self.shown = false end
+	return f
+end
+assert(QL.AuctionScanState().running == false, 'no scan yet')
 assert(QL.StartAuctionScan(), 'the scan starts')
+assert(QL.auctionDriver and QL.auctionDriver.shown, 'its driver runs while it scans')
+local st = QL.AuctionScanState()
+assert(st.running and st.read == 0, 'the state says it runs')
 assert(queries[1].page == 0 and queries[1].usable == true and queries[1].lo == 14, 'page 0, usable only, from 6 levels below')
 QL.AuctionStep(true) -- page 0 answered
 assert(queries[2] and queries[2].page == 1, 'then page 1')
 QL.AuctionStep(true) -- page 1 answered: 100 >= 60, done
 assert(QL.auctionScan == nil, 'the scan finished')
+assert(QL.auctionDriver.shown == false, 'the driver stops with it')
+assert(QL.AuctionScanState().running == false, 'the state says it ended')
+CreateFrame, UIParent = realCF, realUI
 local data = QL.AuctionScanData()
 assert(data and #data.entries == 3, 'three auctions kept for this character')
 local res = QL.AuctionResults()

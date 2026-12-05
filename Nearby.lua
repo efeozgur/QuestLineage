@@ -319,7 +319,6 @@ function QL.OfferAcceptedRouteChain(id)
 		if existing then
 			if current ~= existing or not QL.AddRouteQuest(id, existing) then QL.Print(L('Route changed; review the quest before adding it.'), 'info') end
 		elseif not current then
-			QL.Set('currentQuest', true); QL.Set('currentLogFilter', 'route')
 			QL.StartRoute({id})
 		else
 			QL.Print(L('Route changed; review the quest before adding it.'), 'info')

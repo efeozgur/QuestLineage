@@ -111,4 +111,39 @@ QL.DB().gearFilter = 'bogus'
 assert(QL.GearFilter() == 'all', 'an unknown filter falls back to all')
 QL.DB().gearFilter = nil
 
+-- the stats a class needs: weighed (QL.STAT_WEIGHTS), so two items of one level differ by their stats
+do
+	assert(QL.StatValue({ ITEM_MOD_AGILITY_SHORT = 6 }, 'ROGUE') == 6, 'agility is the main stat of a rogue')
+	assert(QL.StatValue({ ITEM_MOD_SPIRIT_SHORT = 6 }, 'ROGUE') == 0, 'spirit is nothing to a rogue')
+	assert(QL.StatValue({ ITEM_MOD_INTELLECT = 4, ITEM_MOD_SPIRIT_SHORT = 5 }, 'MAGE') == 7, 'intellect 4 + spirit 5 x 0.6 for a mage')
+	assert(QL.StatValue(nil, 'MAGE') == nil and QL.StatValue({}, 'NOBODY') == nil, 'unknown stats or class: nil')
+	local cloak = function(st) return item({ ilvl = 20, req = 15, loc = 'INVTYPE_CLOAK', cls = 4, sub = 1 }) end
+	local worn = { [15] = item({ ilvl = 20, req = 15, loc = 'INVTYPE_CLOAK', cls = 4, sub = 1, stats = { ITEM_MOD_STAMINA_SHORT = 3 } }) }
+	-- the same level: the agility cloak beats the worn stamina one for a rogue, the spirit one does not
+	local agi = QL.GearUpgradesFor({ { item = 11, facts = cloak(), stats = { ITEM_MOD_AGILITY_SHORT = 6 } } }, worn, 'ROGUE', 20)
+	assert(#agi == 1 and agi[1].slot == 15, 'an agility cloak of the same level is an upgrade for a rogue')
+	assert(math.abs(agi[1].gain - (6 - 1.2)) < 1e-6, 'gain = 6 agility - 3 stamina x 0.4: ' .. tostring(agi[1].gain))
+	assert(agi[1].value == 6, 'its class value')
+	local spi = QL.GearUpgradesFor({ { item = 12, facts = cloak(), stats = { ITEM_MOD_SPIRIT_SHORT = 6 } } }, worn, 'ROGUE', 20)
+	assert(#spi == 0, 'a spirit cloak is no upgrade for a rogue')
+	local mspi = QL.GearUpgradesFor({ { item = 13, facts = cloak(), stats = { ITEM_MOD_SPIRIT_SHORT = 6, ITEM_MOD_INTELLECT_SHORT = 2 } } }, worn, 'MAGE', 20)
+	assert(#mspi == 1, 'but it is for a mage')
+	-- a higher level with useless stats loses to the right stats a little lower
+	local list = {
+		{ item = 14, facts = item({ ilvl = 24, req = 19, loc = 'INVTYPE_CLOAK', cls = 4, sub = 1 }), stats = { ITEM_MOD_STAMINA_SHORT = 2, ITEM_MOD_SPIRIT_SHORT = 7 } },
+		{ item = 15, facts = cloak(), stats = { ITEM_MOD_AGILITY_SHORT = 8 } },
+	}
+	local both = QL.GearUpgradesFor(list, {}, 'ROGUE', 20)
+	assert(both[1].item == 15, 'the agility cloak ranks first for a rogue')
+	-- the worn item's stats unknown: compared by level and quality alone (no stats bonus for the new one)
+	local blind = { [15] = item({ ilvl = 20, req = 15, loc = 'INVTYPE_CLOAK', cls = 4, sub = 1 }) }
+	assert(#QL.GearUpgradesFor({ { item = 16, facts = cloak(), stats = { ITEM_MOD_AGILITY_SHORT = 6 } } }, blind, 'ROGUE', 20) == 0,
+		'unknown worn stats: the same level is no upgrade')
+	-- stats = false: none known and never looked up by the entry's number (auction rows)
+	local realStats = QL.ItemStats
+	QL.ItemStats = function() error('looked up') end
+	QL.GearUpgradesFor({ { item = 1, facts = cloak(), stats = false } }, {}, 'ROGUE', 20)
+	QL.ItemStats = realStats
+end
+
 print('gear: ok')

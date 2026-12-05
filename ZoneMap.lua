@@ -821,7 +821,7 @@ function Map:DrawWay()
 					pool[kind] = t
 				end
 				t:Show()
-				if piece.kind == "arrow" and t.SetRotation then t:SetRotation(piece.angle or 0) end
+				if piece.kind ~= "dot" and QL.RoutePieceTexture then QL.RoutePieceTexture(t, piece) end
 				t:SetSize(piece.size, piece.size)
 				t:SetVertexColor(c[1], c[2], c[3], piece.alpha * fade)
 				t:ClearAllPoints()

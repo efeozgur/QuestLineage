@@ -103,17 +103,28 @@ local function track(y, set, measure)
 end
 
 -- a frame placed at (x, y) on the page (its TOPLEFT; other anchors it has stay); placing it again
--- moves its planned place
+-- moves its planned place. x may be a function (asked on every layout).
+local function xOf(x) if type(x) == "function" then return x() end return x end
 local function place(frame, x, y, measure)
 	local page = root
-	frame:SetPoint("TOPLEFT", page, "TOPLEFT", x, y)
+	frame:SetPoint("TOPLEFT", page, "TOPLEFT", xOf(x), y)
 	local list = flowOf(page)
 	local e = list.byFrame[frame]
 	if e then e.x, e.y = x, y; if measure then e.measure = measure end; return end
 	e = { x = x, y = y, measure = measure }
-	e.set = function(ny) frame:SetPoint("TOPLEFT", page, "TOPLEFT", e.x, ny) end
+	e.set = function(ny) frame:SetPoint("TOPLEFT", page, "TOPLEFT", xOf(e.x), ny) end
 	list[#list + 1] = e
 	list.byFrame[frame] = e
+end
+
+-- take a frame out of the flow (it is anchored to another part, which moves it)
+local function unplace(frame)
+	local list = root and flows[root]
+	local e = list and list.byFrame[frame]
+	if not e then return end
+	list.byFrame[frame] = nil
+	for k = #list, 1, -1 do if list[k] == e then table.remove(list, k) end end
+	frame:ClearAllPoints()
 end
 
 local function relayout(page)
@@ -137,10 +148,8 @@ local ROWS = {
 	{ key = "hideOther", page = "general", group = "Quest lists",
 		label = "Hide quests your race or class can never take", note = "Keeps chains and lists to what this character can do." },
 
-	{ key = "currentQuest", page = "tracking", group = "Current quest window",
-		label = "Current quest window", note = "The quest you are on with its objectives, and every other quest in your log under it." },
-	{ key = "hideGameTracker", page = "tracking", group = "Current quest window",
-		label = "Hide the game's own quest tracker", note = "Use QuestLineage's window instead of the game's list (applied after combat)." },
+	{ key = "hideGameTracker", page = "tracking", group = "Steps window",
+		label = "Hide the game's own quest tracker", note = "Use QuestLineage's steps window instead of the game's list (applied after combat)." },
 	{ key = "questCard", page = "npc", group = "At the NPC",
 		label = "Quest card at NPCs", note = "QuestLineage's own window for quests: the NPC's quest list, offers with Accept and Decline, hand-ins with rewards." },
 	{ key = "hideGameQuestFrame", parent = "questCard", page = "npc", group = "At the NPC",
@@ -175,10 +184,8 @@ local ROWS = {
 
 	{ key = "voiceAutoplay", parent = "questCard", page = "npc", group = "Turkish voice-over",
 		label = "Read the quest aloud as soon as the card opens", note = "Off: nothing plays until you click the speaker on the card. Needs WoWTR Voices." },
-	{ key = "acceptedCurrent", page = "tracking", group = "Current quest window",
+	{ key = "acceptedCurrent", page = "tracking", group = "Steps window",
 		label = "A quest I accept becomes the current quest", note = "The arrow turns to it (not while a route runs)." },
-	{ key = "currentLogMax", page = "tracking", group = "Current quest window", parent = "currentQuest",
-		slider = { min = 1, max = 8, text = "Visible quest rows: %d" }, note = "Sets the list height; scroll to see the remaining quests." },
 	{ key = "questsHideChains", page = "general", group = "Quest lists",
 		label = "Leave chain quests out of the Quests tab", note = "The Quests tab lists standalone quests; chains have their own tab." },
 	{ key = "nearbyTarget", page = "nearby", group = "Cards about other quests",
@@ -191,12 +198,8 @@ local ROWS = {
 		slider = { min = 1, max = 15, text = "The same quest's card again after %d min" }, note = "However it came up: target, nameplate or area." },
 	{ key = "questAreasOthers", page = "maps", group = "Quests", parent = "questAreas",
 		label = "Other quests' areas too", note = "Softer rings, one colour per quest; the current quest's stay bright on top." },
-	{ key = "currentScale", page = "appearance", group = "Window size", parent = "currentQuest",
-		slider = { min = 60, max = 160, step = 5, text = "Current quest window size: %d%%" }, note = "Makes the whole window, its text included, smaller or larger." },
 	{ key = "cardScale", page = "appearance", group = "Window size", parent = "questCard",
 		slider = { min = 60, max = 160, step = 5, text = "Quest card size: %d%%" }, note = "The window that opens at quest givers." },
-	{ key = "currentZoneTab", page = "tracking", group = "Current quest window", parent = "currentQuest",
-		label = "Zone and its level range above the window", note = "A small tab with the zone you are in and the levels of its quests, coloured by how they suit your level." },
 	{ key = "quickBar", page = "where", group = "The bar",
 		label = "\"Where?\" bar", note = "Icons that point the arrow at the nearest trainer, vendor or service." },
 	{ key = "nearbyCurrent", page = "nearby", group = "Cards about other quests", parent = "nearbyAreas",
@@ -209,8 +212,8 @@ local ROWS = {
 		label = "Offer the next quest when the current one is handed in", note = "A small card for five seconds; a click switches to that quest, otherwise nothing changes." },
 	{ key = "worldMapPins", questieOff = true, page = "maps", group = "Quests",
 		label = "Quest marks on the world map", note = "A zone or city's quests when you open its map (Orgrimmar: Orgrimmar's): a yellow ! to take, a yellow ? to hand in, what it asks in blue while in progress. On a continent map, the zone open on the Zones tab." },
-	{ key = "currentLocked", parent = "currentQuest", page = "tracking", group = "Current quest window",
-		label = "Lock the current quest window", note = "It stays where it stands; the lock in its corner does the same." },
+	{ key = "currentLocked", page = "tracking", group = "Steps window",
+		label = "Lock the steps window", note = "It stays where it stands: no drag moves it." },
 	{ key = "creatureSearch", page = "general", group = "Search",
 		label = "Creature search", note = "Creatures by name on the Search tab and /ql find, with their places on the map. Off saves the memory of the name list." },
 	{ key = "quickBarLocked", parent = "quickBar", page = "where", group = "The bar",
@@ -231,7 +234,7 @@ local ROWS = {
 		label = "The arrow leads through the way", note = "It points at the flight master or the dock first and says what to take there." },
 	{ key = "travelHearth", parent = "travelHints", page = "route", group = "Getting there",
 		label = "Count the hearthstone", note = "When it is ready and the inn it is bound to is nearer to the quest. Bind it again once so the spot is known." },
-	{ key = "questActions", page = "tracking", group = "Current quest window",
+	{ key = "questActions", page = "tracking", group = "Steps window",
 		label = "Quest tools panel", note = "A small panel for the current quest: click to use its item or to target a creature it still needs. Both can be bound to keys (Key Bindings > AddOns). Shift+drag moves it. Off by default." },
 	{ key = "itemTooltip", page = "npc", group = "Quest items",
 		label = "Name the quests that need an item in its tooltip", note = "Each logged quest that needs it, with your count, so it is not sold by mistake." },
@@ -289,11 +292,11 @@ local ROWS = {
 	{ key = "levelWarning", page = "route", group = "Planning",
 		label = "Warn when a quest offered is above that level", note = "While a quest's offer window is open: a warning when the quest is more levels above yours than the slider above allows. Nothing is refused, you can still take it." },
 	{ key = "gearQuests", page = "gear", group = "Quests",
-		label = "Mark quests whose reward beats your gear", note = "A green ▲ on the quest's row and a line in its tooltip and offer window, e.g. \"Main hand: Lv 6 → Lv 14\". It compares item level and quality, not stats: an estimate. /ql gear shows all of your gear." },
+		label = "Mark quests whose reward beats your gear", note = "A green ▲ on the quest's row and a line in its tooltip and offer window, e.g. \"Main hand: Lv 6 → Lv 14\". It compares item level, quality and the stats your class needs (agility for a rogue, intellect for a mage ...): an estimate. /ql gear shows all of your gear." },
 	{ key = "gearOld", page = "gear", group = "Gear window",
 		slider = { min = 4, max = 20, text = "Gear counts as old %d levels below yours" }, note = "In the gear window (/ql gear): half of it is \"getting old\"." },
 	{ key = "ahPanel", page = "gear", group = "Auction house",
-		label = "Show gear upgrades beside the auction house", note = "A \"For you\" panel: one click scans usable weapons and armour around your level and lists those that beat what you wear, with their price. It never buys: a click finds the item in the auction house." },
+		label = "Open the gear window at the auction house", note = "On its Auction house tab, beside the auction house window: one click scans usable weapons and armour around your level and lists those that beat what you wear, with their price. It closes with the auction house. It never buys: a click finds the item in the auction house." },
 	{ key = "ahBudget", page = "gear", group = "Auction house", parent = "ahPanel",
 		slider = { min = 10, max = 100, step = 10, text = "Budget: %d%% of your money" }, note = "Dearer upgrades are greyed and marked \"over budget\"; those you cannot pay are red." },
 	{ key = "nearbyOffers", page = "nearby", group = "New quests nearby",
@@ -302,26 +305,32 @@ local ROWS = {
 		label = "Mark the place on the world map", note = "After a click on an icon: the chosen one large with its icon, the others of that kind nearby small (click one to point the arrow there). The marks go when the arrow points elsewhere." },
 	{ key = "routeTurninWait", page = "route", group = "Planning",
 		slider = { min = 100, max = 500, step = 50, text = "Turn-ins wait while other work is within %d%% of their way" }, note = "100% = no waiting: the nearest stop first. Higher: objectives and pickups nearby come before going back to hand in (250%: work up to 2.5 times as far as the turn-in comes first). A turn-in that opens the next quest of a chain is never held back." },
-	{ key = "routeLineStyle", page = "route", group = "Route line",
+	-- the Route line group: the preview first, then the styles as picture tiles (tiles = true), then a
+	-- two-column grid of compact settings (grid = true, `short` names them; the note is their tooltip);
+	-- `sort` orders rows inside their group
+	{ key = "routeLineStyle", page = "route", group = "Route line", tiles = true, sort = -2,
 		label = "Line style", choice = {
-			{ value = "glow", label = "Glowing: a soft glow, lights flow to the next stop" },
-			{ value = "thin", label = "Thin solid line" },
-			{ value = "dashed", label = "Dashed: the dashes crawl towards the next stop" },
-			{ value = "dotted", label = "Dotted, like breadcrumbs: the dots march on" },
-			{ value = "arrows", label = "Arrows pointing the way" },
-			{ value = "solid", label = "Thick solid line" },
+			{ value = "glow", short = "Glowing", label = "Glowing: a soft glow, lights flow to the next stop" },
+			{ value = "thin", short = "Thin", label = "Thin solid line" },
+			{ value = "dashed", short = "Dashed", label = "Dashed: the dashes crawl towards the next stop" },
+			{ value = "dotted", short = "Dotted", label = "Dotted, like breadcrumbs: the dots march on" },
+			{ value = "arrows", short = "Arrows", label = "Arrows pointing the way" },
+			{ value = "solid", short = "Thick", label = "Thick solid line" },
+			{ value = "sparkles", short = "Sparkles", new = true, label = "Sparkles scattered along the way, twinkling as they drift on" },
+			{ value = "footsteps", short = "Footsteps", new = true, label = "Footsteps, left and right, walking towards the next point" },
+			{ value = "chevrons", short = "Chevrons", new = true, label = "Chevrons on a faint line, flowing towards the next point" },
+			{ value = "rails", short = "Rails", new = true, label = "Two thin lines side by side, like rails" },
+			{ value = "beads", short = "Diamond beads", new = true, label = "Diamond beads strung on a thin line" },
 		}, note = "On the world map and the minimap, wherever the line shows (see above): only the way from you to the next point, and its pattern moves." },
-	{ key = "routeLineColorMode", page = "route", group = "Route line",
+	{ key = "routeLineColorMode", page = "route", group = "Route line", grid = true, sort = 2, short = "Colour",
 		label = "Line colour", choice = {
-			{ value = "theme", label = "The theme's colours" },
-			{ value = "custom", label = "My own colour" },
+			{ value = "theme", short = "The theme's", label = "The theme's colours" },
+			{ value = "custom", short = "My own", label = "My own colour" },
 		}, note = "The theme: the line in the accent. Your own: the swatch beside it picks the colour." },
-	{ key = "routeLineWidth", page = "route", group = "Route line",
+	{ key = "routeLineWidth", page = "route", group = "Route line", grid = true, sort = 1, short = "Thickness",
 		slider = { min = 50, max = 200, step = 10, text = "Line thickness: %d%%" }, note = "Lines, dots and arrows grow or shrink together." },
-	{ key = "zoneProgressAuto", page = "tracking", group = "Current quest window",
+	{ key = "zoneProgressAuto", page = "tracking", group = "Steps window",
 		label = "Show a zone's progress on entering it", note = "The first time you enter a zone, and again once you have done one of its quests since: how much of it is done, what is left, its map. It fades after a few seconds. The Zone progress button beside the window and the zone tab open it any time." },
-	{ key = "currentPlannerButton", page = "tracking", group = "Current quest window", parent = "currentQuest",
-		label = "Buttons beside the window (Route planner, Zone progress)", note = "Route planner opens My adventure, the plan for the quests around you; Zone progress shows how much of your zone is done. They sit tucked on the side of the window with room and slide out under the mouse." },
 	{ key = "turninWaitArrow", page = "route", group = "Planning",
 		label = "The arrow waits with turn-ins too", note = "Without a route: when the arrow's quest is ready to hand in but another quest's work is nearer (by the turn-in setting above), the arrow goes to that work first; with only turn-ins left, to the nearest one." },
 	{ key = "dungeonMapAuto", page = "dungeons", group = "The map window",
@@ -348,7 +357,7 @@ local ROWS = {
 			{ value = "4", label = "Epic only" },
 		}, note = "Gear of a lower quality is left out of the Loot tab." },
 	{ key = "lootOnlyUpgrades", page = "dungeons", group = "Loot",
-		label = "Only upgrades for me", note = "The Loot tab lists only what beats your gear (an estimate: item level and quality, and whether its stats suit your class)." },
+		label = "Only upgrades for me", note = "The Loot tab lists only what beats your gear (an estimate: item level, quality and the stats your class needs)." },
 	{ key = "lootOthers", page = "dungeons", group = "Loot",
 		label = "The dungeon's other creatures too", note = "Gear that is not a boss's drop, under \"Other creatures\"." },
 	{ key = "lootWorld", page = "dungeons", group = "Loot",
@@ -367,19 +376,12 @@ local ROWS = {
 		label = "Tips about QuestLineage", note = "A short tip every few seconds, with a button to try it." },
 	{ key = "flightCardHideUI", parent = "flightCard", page = "route", group = "In flight",
 		label = "Hide the game's interface while I fly", note = "Only the world and the card stay on the screen; it all comes back when you land, a fight starts or the card closes. The button under the card shows it again." },
-	{ key = "questActionsCollapsed", parent = "questActions", page = "tracking", group = "Current quest window",
+	{ key = "questActionsCollapsed", parent = "questActions", page = "tracking", group = "Steps window",
 		label = "Fold the quest tools panel", note = "Only its header shows, with how many items and creatures it holds; the \"+\" in its corner opens it again. Its keys keep working." },
-	{ key = "currentAlpha", page = "appearance", group = "Window size", parent = "currentQuest",
-		slider = { min = 0, max = 100, step = 5, text = "Current quest window opacity: %d%%" }, note = "Lower is more see-through; the text stays clear. At 0% only the text is left." },
-	{ key = "acceptedAsk", parent = "acceptedCurrent", page = "tracking", group = "Current quest window",
+	{ key = "acceptedAsk", parent = "acceptedCurrent", page = "tracking", group = "Steps window",
 		label = "Ask before showing the way to a quest I accept", note = "A short question each time: Show the way, or leave the arrow and the route as they are." },
 	{ key = "areaIcons", parent = "questAreas", page = "maps", group = "Quests",
 		label = "What each objective asks, as an icon", note = "In the middle of the current quest's areas: swords to slay, a bag to collect, a hand to use, a bubble to talk." },
-	{ key = "currentLogStyle", parent = "currentQuest", page = "tracking", group = "Current quest window",
-		label = "Quest list look", choice = {
-			{ value = "cards", label = "Cards: bars, where to go next, the level on the right" },
-			{ value = "simple", label = "Simple: titles and objective lines, as the game's tracker" },
-		} },
 	{ key = "quickBarGameIcons", page = "where", group = "Size and look", parent = "quickBar",
 		label = "The game's own icons", note = "Hammer and anvil for repair, the Hearthstone for the inn, your faction's mount for flights, your class's emblem... Off: QuestLineage's plain icons." },
 	{ key = "patrolPaths", questieOff = true, page = "maps", group = "Quests",
@@ -408,19 +410,8 @@ local ROWS = {
 		slider = { min = 0, max = 10, text = "Quests up to %d levels below mine" }, note = "... and this far below it. Quests further below give little XP." },
 	{ key = "nearbyRadius", page = "nearby", group = "New quests nearby",
 		slider = { min = 250, max = 3000, step = 250, text = "Look for nearby quests within %d yards" }, note = "Straight-line distance from where you stand. For the \"new quests nearby\" card and the Nearby quests window (the tab beside the quest window); the window has its own - and + for it." },
-	{ key = "turnInsAuto", page = "tracking", group = "Current quest window",
+	{ key = "turnInsAuto", page = "tracking", group = "Steps window",
 		label = "List the quests to hand in when I enter a city", note = "Walking into a capital opens a small window of the quests in your log that are ready and are handed in there, nearest first; Go points the arrow at who takes the quest. /ql handin opens it any time, in any zone." },
-	{ key = "currentLogZones", page = "tracking", group = "Current quest window", parent = "currentQuest",
-		label = "Group the quest list by zone", note = "Zone headings in the list (your zone first), each one folds with a click. The Route filter keeps the route's order." },
-	{ key = "currentLogZoneSort", page = "tracking", group = "Current quest window", parent = "currentLogZones",
-		label = "Order of the zones in the list", choice = {
-			{ value = "distance", label = "Nearest first (the zone of your nearest quest)" },
-			{ value = "name", label = "By name" },
-		} },
-	{ key = "currentSection", page = "tracking", group = "Current quest window", parent = "currentQuest",
-		label = "Show the \"Do now\" part (the current quest and its objectives)", note = "The top of the window: the quest you are on, its objectives and what comes next. Off: the window shows the quest list alone. The arrow and the route keep working." },
-	{ key = "currentGuide", page = "tracking", group = "Current quest window", parent = "currentSection",
-		label = "Show the \"also here\" and \"next\" lines with Postpone and Plan", note = "Under the objectives: other quests whose spots lie close to this one, the next stop or nearest quest, and the Postpone and Plan buttons. Off: the objectives alone (Back to route and the route's end card stay)." },
 	{ key = "seasonalQuests", page = "route", group = "Planning",
 		label = "Count holiday quests as available", note = "Midsummer, Brewfest, Hallow's End and the like are listed in the quest database all year, but the game gives them only while the event runs, and QuestLineage cannot tell when that is. Off: they stay out of plans, zone lists and suggestions until you have them in your log." },
 	{ key = "followQuestie", page = "route", group = "Planning", questieOnly = true,
@@ -441,21 +432,21 @@ local ROWS = {
 		slider = { min = 20, max = 100, step = 5, text = "Opacity in combat: %d%%" }, note = "How solid the arrow is while you fight." },
 	{ key = "arrowMountAlpha", page = "arrow", group = "Behaviour",
 		slider = { min = 20, max = 100, step = 5, text = "Opacity on a mount: %d%%" }, note = "How solid the arrow is while you ride." },
-	{ key = "walkPaths", page = "route", group = "Route line",
+	{ key = "walkPaths", page = "route", group = "Route line", sort = 10,
 		label = "Follow the walking path", note = "The line and the arrow go the way you would walk, round hills and buildings (the walking maps of QuestLineage Nav, which ships with QuestLineage). Without them: along the roads. A stretch with no known path is drawn dashed and faint: an estimate. /ql walk says what it uses." },
-	{ key = "routeLineOutline", page = "route", group = "Route line",
+	{ key = "routeLineOutline", page = "route", group = "Route line", grid = true, sort = 4, short = "Dark edge",
 		label = "A dark edge under the line", note = "A thin shadow along both sides, so the line reads on the light parchment of the world map and on busy minimap ground." },
-	{ key = "routeLineAnimate", page = "route", group = "Route line",
+	{ key = "routeLineAnimate", page = "route", group = "Route line", grid = true, sort = 8, short = "Moving pattern",
 		label = "Move the line towards the next point", note = "Dashes crawl, dots and arrows march on, the glowing line's lights flow. Off: the line stands still." },
-	{ key = "routeLineSpacing", page = "route", group = "Route line",
+	{ key = "routeLineSpacing", page = "route", group = "Route line", grid = true, sort = 3, short = "Pattern spacing",
 		slider = { min = 50, max = 200, step = 10, text = "Pattern spacing: %d%%" }, note = "How far apart the dashes, dots and arrows are. Lower: denser." },
-	{ key = "routeLineWorldAlpha", page = "route", group = "Route line",
+	{ key = "routeLineWorldAlpha", page = "route", group = "Route line", grid = true, sort = 5, short = "World map opacity",
 		slider = { min = 20, max = 100, step = 5, text = "Opacity on the world map: %d%%" }, note = "Fainter lets the map show through the line." },
-	{ key = "routeLineMinimapAlpha", page = "route", group = "Route line",
+	{ key = "routeLineMinimapAlpha", page = "route", group = "Route line", grid = true, sort = 6, short = "Minimap opacity",
 		slider = { min = 20, max = 100, step = 5, text = "Opacity on the minimap: %d%%" }, note = "Fainter keeps herbs, ore and the game's marks easy to see under it." },
-	{ key = "routeLineMinimapSize", page = "route", group = "Route line",
+	{ key = "routeLineMinimapSize", page = "route", group = "Route line", grid = true, sort = 7, short = "Minimap size",
 		slider = { min = 50, max = 150, step = 10, text = "Size on the minimap: %d%%" }, note = "The minimap's line beside the world map's (100%: half its thickness, as the minimap is small)." },
-	{ key = "routeLinePreview", page = "route", group = "Route line",
+	{ key = "routeLinePreview", page = "route", group = "Route line", sort = -3,
 		build = function(y, x, i) return buildLinePreview(y, x, i) end },
 	{ key = "arrowCardFolded", page = "arrow", group = "Behaviour",
 		label = "Fold the card under the arrow", note = "Only the distance shows. The small arrow on the card folds and opens it too. (New interface.)" },
@@ -481,7 +472,7 @@ end
 local PAGES = {
 	{ id = "general", section = "General", title = "General", hint = "Language, notifications, the addon's buttons and quest lists." },
 	{ id = "appearance", title = "Appearance", hint = "Colours, text font, window sizes and the length unit." },
-	{ id = "tracking", section = "Quests", title = "Quest window", hint = "The current quest window and the quest list under it." },
+	{ id = "tracking", section = "Quests", title = "Quest window", hint = "The steps window beside your route, the game's own tracker and what happens when you take a quest." },
 	{ id = "npc", title = "At the NPC", hint = "The quest card at quest givers, tooltips, the quest log and quest items.",
 		groups = { "At the NPC", "Turkish voice-over", "Tooltips and the quest log", "Quest items" } },
 	{ id = "nearby", title = "Nearby quests", hint = "Cards about other quests around you.",
@@ -500,7 +491,7 @@ local PAGES = {
 		info = "Their cost and the way there. Known after you open your class trainer once (/ql trainer lists them).",
 		groups = { "The card", "Going to the trainer" } },
 	{ id = "gear", title = "Gear", hint = "Your gear against your level, and upgrades.",
-		info = "Quest rewards that beat it, and upgrades to buy at the auction house. Level and quality are compared, not stats: an estimate.",
+		info = "Quest rewards that beat it, and upgrades to buy at the auction house. Item level, quality and the stats your class needs are compared: an estimate.",
 		groups = { "Quests", "Gear window", "Auction house" } },
 	{ id = "plates", title = "Nameplates", hint = "A quest badge and counter beside the creatures your quests need." },
 }
@@ -715,11 +706,11 @@ local function radios(prefix, list, key, y)
 end
 
 -- A colour swatch beside a check: picking a colour also selects "custom" for modeKey.
-local function swatch(name, beside, colorKey, modeKey)
+local function swatch(name, beside, colorKey, modeKey, dx)
 	local T = QL.Theme
 	local sw = CreateFrame("Button", name, root)
 	sw:SetSize(22, 22)
-	sw:SetPoint("LEFT", beside, "LEFT", 170, 0)
+	sw:SetPoint("LEFT", beside, "LEFT", dx or 170, 0)
 	T.Fill(sw, { 0.8, 0.8, 0.8, 1 }, "BACKGROUND")
 	sw.fill = sw:CreateTexture(nil, "ARTWORK")
 	sw.fill:SetTexture(T.WHITE)
@@ -754,8 +745,9 @@ local function slider(name, key, min, max, y, sizeLabel, opts)
 	local textOf = opts.text or sizeText
 	local ends = opts.ends or percent
 	local s = CreateFrame("Slider", name, root)
+	local width = opts.width or SLIDER_W
 	s:SetOrientation("HORIZONTAL")
-	s:SetSize(SLIDER_W, 16)
+	s:SetSize(width, 16)
 	place(s, 26, y)
 	s:SetMinMaxValues(min, max)
 	s:SetValueStep(step)
@@ -782,7 +774,7 @@ local function slider(name, key, min, max, y, sizeLabel, opts)
 	if s.SetHitRectInsets then s:SetHitRectInsets(0, 0, -8, -8) end
 	local function paintFill(v)
 		local frac = (max > min) and math.max(0, math.min(1, (v - min) / (max - min))) or 0
-		s.fill:SetWidth(math.max(1, SLIDER_W * frac))
+		s.fill:SetWidth(math.max(1, width * frac))
 	end
 	s.paintFill = paintFill
 	s.low = T.Text(root, 10, T.C.dim)
@@ -886,23 +878,33 @@ local function refresh()
 		if row.build then
 			-- drawn by itself (the route line preview redraws every frame while shown)
 		elseif row.choice then
-			c.label:SetText(L(row.label))
+			c.label:SetText(L(c.short and row.short or row.label))
 			local cur = db[row.key]
 			if cur == nil then cur = QL.defaults[row.key] end
 			for n, ch in ipairs(row.choice) do
-				setLabel(c[n], L(ch.label))
+				if c.tiles then
+					c[n].Text:SetText(L(ch.short or ch.label))
+					if c[n].newPill then c[n].newPill:SetText(L("NEW"), C.text) end
+				else
+					setLabel(c[n], L(c.short and ch.short or ch.label))
+				end
 				c[n]:SetChecked(cur == ch.value)
 			end
 		elseif row.slider then
 			local v = math.floor(tonumber(db[row.key]) or QL.defaults[row.key] or row.slider.min)
 			setSlider(c, v)
-			c.label:SetText(L(row.slider.text):format(v))
+			if c.short then
+				c.label:SetText(L(row.short))
+				c.value:SetText(("%d%%"):format(v))
+			else
+				c.label:SetText(L(row.slider.text):format(v))
+			end
 			local on = enabled(row, db)
 			c:SetEnabled(on)
 			c.label:SetTextColor(unpack(on and C.text or C.dim))
 			c.note:SetTextColor(unpack(on and C.muted or C.dim))
 		else
-		local fs = setLabel(c, L(row.label), 13)
+		local fs = setLabel(c, L(c.short and row.short or row.label), c.short and 12 or 13)
 		if row.lang then
 			c:SetChecked(db.lang == "tr")
 			c:SetEnabled(QL.HasWoWTR())
@@ -925,7 +927,10 @@ local function refresh()
 		local lc = type(db.routeLineColor) == "table" and db.routeLineColor or QL.Theme.C.accent
 		lineUI.swatch.fill:SetVertexColor(lc[1] or 1, lc[2] or 1, lc[3] or 1, 1)
 	end
-	if lineUI.box and lineUI.box.caption then lineUI.box.caption:SetText(L("Preview")) end
+	if lineUI.box and lineUI.box.caption then
+		lineUI.box.caption:SetText(L("Preview · world map"))
+		lineUI.box.mm.caption:SetText(L("Minimap"))
+	end
 
 	-- the "Where?" bar's icons
 	if barUI.icons then
@@ -975,7 +980,6 @@ local function refresh()
 	end
 	if gearUI.open then
 		gearUI.open:SetLabel(L("Open the gear window"))
-		gearUI.reset:SetLabel(L("Reset the panel's position"))
 	end
 
 	-- nameplates
@@ -1028,6 +1032,331 @@ local function refresh()
 end
 QL.RefreshOptions = refresh
 
+-- Route line pieces (QL.RouteGeom.Pieces) painted on a frame: lines, dots and pictures (arrowheads and
+-- marks) from the pools in `pool` = { lines, dots, arrows }. anchor = the point of `host` the pieces'
+-- coordinates start from (TOPLEFT or CENTER, y up). Returns the counts (`used`, added to).
+local function pieceTexture(t, pc)
+	if QL.RoutePieceTexture then return QL.RoutePieceTexture(t, pc) end
+	t:SetTexture(MEDIA .. (pc.kind == "mark" and pc.tex or "arrow"))
+	if t.SetRotation then t:SetRotation(pc.angle or 0) end
+end
+local function hidePieces(pool)
+	for _, list in pairs(pool) do for _, x in ipairs(list) do x:Hide() end end
+end
+local function paintPieces(host, pool, pieces, c, alpha, anchor, used)
+	used = used or { lines = 0, dots = 0, arrows = 0, marks = 0 }
+	for _, pc in ipairs(pieces) do
+		local col = pc.color or c
+		if pc.kind == "line" then
+			used.lines = used.lines + 1
+			local l = pool.lines[used.lines]
+			if not l then l = host:CreateLine(nil, "ARTWORK"); pool.lines[used.lines] = l end
+			if l.SetDrawLayer then l:SetDrawLayer((pc.glow or pc.outline) and "BORDER" or "ARTWORK") end
+			l:SetThickness(pc.thick)
+			l:SetColorTexture(col[1], col[2], col[3], pc.alpha * alpha)
+			l:SetStartPoint(anchor, host, pc.x1, pc.y1)
+			l:SetEndPoint(anchor, host, pc.x2, pc.y2)
+			l:Show()
+		else
+			local t
+			if pc.kind == "dot" then
+				used.dots = used.dots + 1
+				t = pool.dots[used.dots]
+				if not t then t = host:CreateTexture(nil, "OVERLAY"); t:SetTexture(MEDIA .. "disc"); pool.dots[used.dots] = t end
+				if t.SetDrawLayer then t:SetDrawLayer(pc.outline and "ARTWORK" or "OVERLAY") end
+			else
+				used.arrows = used.arrows + 1
+				if pc.kind == "mark" then used.marks = used.marks + 1 end
+				t = pool.arrows[used.arrows]
+				if not t then t = host:CreateTexture(nil, "OVERLAY"); pool.arrows[used.arrows] = t end
+				pieceTexture(t, pc)
+			end
+			t:SetSize(pc.size, pc.size)
+			t:SetVertexColor(col[1], col[2], col[3], pc.alpha * alpha)
+			t:ClearAllPoints()
+			t:SetPoint("CENTER", host, anchor, pc.x, pc.y)
+			t:Show()
+		end
+	end
+	return used
+end
+
+-- The line styles as picture tiles (Route page; the idea of a guide addon's settings, our own look):
+-- each tile draws its style moving along a small wave, the chosen one edged in the accent with a tick,
+-- the new ones with a "NEW" pill. Tiles are CheckButtons named QuestLineageOption<i>_<n> (n = the
+-- choice's place), so refresh() ticks them like radios.
+local TILE_H, TILE_GAP, TILE_COLS = 84, 12, 4
+local NEW_PILL = { 0.545, 0.486, 0.965, 1 } -- the "new" violet of the What's new dots
+local function paintTile(tile)
+	local C = QL.Theme.C
+	local on = tile:GetChecked() and true or false
+	tile.face:SetLine(on and C.accent or (tile.over and C.muted or C.line))
+	tile.face:SetFill(on and (C.cardFocus or C.card) or C.canvas)
+	tile.tick:SetShown(on)
+	QL.Theme.SetFont(tile.Text, 11, on)
+	local tc = on and C.text or C.muted
+	tile.Text:SetTextColor(tc[1], tc[2], tc[3], 1)
+end
+local function drawTile(tile, clock)
+	local G = QL.RouteGeom
+	if not (G and G.Pieces) then return end
+	hidePieces(tile.pool)
+	local W = tile:GetWidth() or 140
+	if type(W) ~= "number" or W < 60 then W = 140 end
+	local _, w = QL.RouteLineLook()
+	local o = QL.RouteLineOpts and QL.RouteLineOpts() or { spacing = 1, outline = 0, animate = true }
+	local pts = {}
+	for k = 0, 16 do
+		local f = k / 16
+		pts[#pts + 1] = { 14 + (W - 46) * f, -30 - 11 * math.sin(f * math.pi * 1.6) }
+	end
+	local on = tile:GetChecked()
+	local C = QL.Theme.C
+	local c, fade = QL.RouteLineColor(1)
+	if not on then c, fade = C.text, 0.8 end
+	local moving = o.animate and QL.RouteLineMoves(tile.style)
+	local phase = moving and (clock * 22 * w) or 0
+	local used = paintPieces(tile, tile.pool, G.Pieces(pts, tile.style, w, phase, 0, o), c, fade, "TOPLEFT")
+	-- the next point at the end of the way
+	local last = pts[#pts]
+	tile.stop:ClearAllPoints()
+	tile.stop:SetPoint("CENTER", tile, "TOPLEFT", last[1] + 14, last[2])
+	local sc = on and QL.RouteLineColor(1) or C.muted
+	tile.stop:SetVertexColor(sc[1], sc[2], sc[3], 1)
+	tile.drawn = used
+end
+
+local function buildStyleTiles(row, i, x, y)
+	local T, C = QL.Theme, QL.Theme.C
+	local lbl = label(y)
+	place(lbl, x + 4, y)
+	y = y - 26
+	local holder = CreateFrame("Frame", "QuestLineageRouteStyles", root)
+	place(holder, x + 4, y)
+	holder:SetPoint("RIGHT", root, "RIGHT", -24, 0)
+	local rows = math.ceil(#row.choice / TILE_COLS)
+	holder:SetHeight(rows * TILE_H + (rows - 1) * TILE_GAP)
+	local list = { label = lbl, holder = holder, tiles = true }
+	local owner = indexEntry({ frame = lbl, en = row.label, y = y, kind = "setting" })
+	for n, ch in ipairs(row.choice) do
+		local tile = CreateFrame("CheckButton", "QuestLineageOption" .. i .. "_" .. n, holder)
+		tile:SetSize(140, TILE_H)
+		tile.style = ch.value
+		tile.face = T.RoundCard(tile, C.canvas, C.line, 8)
+		tile.pool = { lines = {}, dots = {}, arrows = {} }
+		tile.Text = T.Text(tile, 11, C.muted)
+		tile.Text:SetPoint("BOTTOMLEFT", 10, 9)
+		tile.Text:SetPoint("RIGHT", tile, "RIGHT", ch.new and -48 or -8, 0)
+		if tile.Text.SetWordWrap then tile.Text:SetWordWrap(false) end
+		tile.stop = tile:CreateTexture(nil, "OVERLAY")
+		tile.stop:SetTexture(MEDIA .. "disc")
+		tile.stop:SetSize(9, 9)
+		tile.tick = tile:CreateTexture(nil, "OVERLAY")
+		tile.tick:SetTexture(MEDIA .. "step_check")
+		tile.tick:SetSize(14, 14)
+		tile.tick:SetPoint("TOPRIGHT", -8, -8)
+		tile.tick:SetVertexColor(C.accent[1], C.accent[2], C.accent[3], 1)
+		if ch.new then
+			tile.newPill = T.Pill(tile)
+			tile.newPill:SetHeight(16)
+			tile.newPill.face:SetFill(NEW_PILL)
+			tile.newPill.face:SetLine(NEW_PILL)
+			tile.newPill:SetPoint("BOTTOMRIGHT", -8, 7)
+		end
+		local setChecked = tile.SetChecked
+		tile.SetChecked = function(self, v) setChecked(self, v); paintTile(self) end
+		tile:SetScript("OnClick", function(self)
+			QL.Set(row.key, ch.value)
+			refresh()
+			pcall(drawTile, self, holder.clock or 0)
+		end)
+		tile:SetScript("OnEnter", function(self)
+			self.over = true
+			paintTile(self)
+			local tip = QL.Tip()
+			tip:SetOwner(self, "ANCHOR_TOP")
+			tip:AddLine(L(ch.short), 1, 1, 1)
+			tip:AddLine(L(ch.label), 0.8, 0.82, 0.88, true)
+			tip:Show()
+		end)
+		tile:SetScript("OnLeave", function(self)
+			self.over = nil
+			paintTile(self)
+			QL.Tip():Hide()
+		end)
+		local e = indexEntry({ frame = tile, en = ch.label, y = y, kind = "setting" })
+		if e then e.owner = owner end
+		list[n] = tile
+		paintTile(tile)
+	end
+	-- the tiles share the holder's width, four to a row
+	local function layout()
+		local W = holder:GetWidth()
+		if type(W) ~= "number" or W < 200 then W = CONTENT_W - x - 28 end
+		local tw = math.floor((W - TILE_GAP * (TILE_COLS - 1)) / TILE_COLS)
+		for n, tile in ipairs(list) do
+			local col, r = (n - 1) % TILE_COLS, math.floor((n - 1) / TILE_COLS)
+			tile:ClearAllPoints()
+			tile:SetPoint("TOPLEFT", holder, "TOPLEFT", col * (tw + TILE_GAP), -r * (TILE_H + TILE_GAP))
+			tile:SetSize(tw, TILE_H)
+		end
+	end
+	layout()
+	holder:SetScript("OnSizeChanged", layout)
+	holder.clock = 0
+	holder:SetScript("OnUpdate", function(self, elapsed)
+		self.clock = self.clock + (elapsed or 0)
+		self.since = (self.since or 0) + (elapsed or 0)
+		if self.since < 0.066 then return end
+		self.since = 0
+		for _, tile in ipairs(list) do pcall(drawTile, tile, self.clock) end
+	end)
+	holder:SetScript("OnShow", function(self) layout(); for _, tile in ipairs(list) do pcall(drawTile, tile, self.clock) end end)
+	for _, tile in ipairs(list) do pcall(drawTile, tile, 0) end
+	lineUI.tiles = list
+	y = y - (rows * TILE_H + (rows - 1) * TILE_GAP) - 8
+	list.note = text(y, row.note, 11, C.muted, x + 4)
+	if entryOf[list.note] then entryOf[list.note].owner = owner end
+	return list, y - 40
+end
+
+-- The compact settings of a group as a two-column grid (Route line, as a guide addon lays out its
+-- route lines page): each cell = the short name on the left, the control on the right (a slider with
+-- its value in a box, a switch, or radios with a swatch); the setting's note is the cell's tooltip.
+-- The cells sit in one holder that follows the page's width.
+local CELL_H = 40
+local function cellTip(owner, row)
+	local tip = QL.Tip()
+	tip:SetOwner(owner, "ANCHOR_TOP")
+	tip:AddLine(L(row.short or row.label or ""), 1, 1, 1)
+	tip:AddLine(L(row.note or ""), 0.8, 0.82, 0.88, true)
+	tip:Show()
+end
+-- two columns while the page is wide enough for the names, else one (the flow pushes what follows down)
+local GRID_TWO = 600
+local function layoutGrid(grid)
+	local W = grid.holder:GetWidth()
+	if type(W) ~= "number" or W < 200 then W = CONTENT_W - 48 end
+	local cols = W >= GRID_TWO and 2 or 1
+	local cw = cols == 2 and math.floor((W - 24) / 2) or W
+	for n, cell in ipairs(grid.cells) do
+		local col, r = (n - 1) % cols, math.floor((n - 1) / cols)
+		cell:ClearAllPoints()
+		cell:SetPoint("TOPLEFT", grid.holder, "TOPLEFT", col * (cw + 24), -r * CELL_H)
+		cell:SetSize(cw, CELL_H)
+	end
+	grid.cols = cols
+	grid.need = math.ceil(#grid.cells / cols) * CELL_H
+	grid.holder:SetHeight(grid.need)
+end
+local function gridCell(grid, row, i, x, y)
+	local T, C = QL.Theme, QL.Theme.C
+	if not grid then
+		-- a hairline above the grid, then the holder
+		local sep = root:CreateTexture(nil, "BORDER")
+		sep:SetTexture(T.WHITE)
+		sep:SetHeight(1)
+		place(sep, 24, y + 2)
+		sep:SetPoint("RIGHT", root, "RIGHT", -24, 0)
+		T.Color(sep, C.line)
+		local holder = CreateFrame("Frame", nil, root)
+		local g = { cells = {}, top = y - 4 }
+		-- measured: one column needs twice the planned room, and the flow makes it
+		place(holder, x + 4, y - 4, function() return g.need end)
+		holder:SetPoint("RIGHT", root, "RIGHT", -24, 0)
+		holder:SetHeight(CELL_H)
+		g.holder = holder
+		grid = g
+		local page = root
+		holder:SetScript("OnSizeChanged", function()
+			local cols = g.cols
+			layoutGrid(g)
+			if cols and cols ~= g.cols and page:IsShown() then
+				relayout(page)
+				if panel and panel.scroll then panel.scroll:SetContentHeight(page.contentHeight or 400) end
+			end
+		end)
+	end
+	local cell = CreateFrame("Frame", nil, grid.holder)
+	cell:SetFrameLevel(math.max(0, (root:GetFrameLevel() or 1)))
+	cell:EnableMouse(true)
+	cell:SetScript("OnEnter", function(self) cellTip(self, row) end)
+	cell:SetScript("OnLeave", function() QL.Tip():Hide() end)
+	grid.cells[#grid.cells + 1] = cell
+	local note = T.Text(root, 11, C.muted)
+	note:Hide()
+	local name = T.Text(cell, 12, C.text)
+	name:SetPoint("LEFT", cell, "LEFT", 2, 0)
+	if name.SetWordWrap then name:SetWordWrap(false) end
+	local owner
+	if row.slider then
+		local sl = row.slider
+		local box = CreateFrame("Frame", nil, cell)
+		box:SetSize(46, 24)
+		box:SetPoint("RIGHT", cell, "RIGHT", -6, 0)
+		box.face = T.RoundCard(box, C.canvas, C.line, 6)
+		local value = T.Text(box, 11, C.text)
+		value:SetPoint("CENTER", 0, 0)
+		local s = slider("QuestLineageOption" .. i, row.key, sl.min, sl.max, y, value,
+			{ width = 96, step = sl.step or 1, text = function(v) return ("%d%%"):format(math.floor(v + 0.5)) end, ends = function(v) return tostring(v) end })
+		unplace(s)
+		s:SetPoint("RIGHT", box, "LEFT", -12, 0)
+		s.low:Hide(); s.high:Hide()
+		s.label, s.value, s.note, s.short = name, value, note, true
+		s:HookScript("OnEnter", function(self) cellTip(self, row) end)
+		s:HookScript("OnLeave", function() QL.Tip():Hide() end)
+		name:SetPoint("RIGHT", s, "LEFT", -10, 0)
+		checks[i] = s
+		owner = indexEntry({ frame = name, en = row.slider.text, y = y, kind = "setting" })
+	elseif row.choice then
+		-- radios side by side, the colour swatch after the last
+		local list = { label = name, short = true, note = note }
+		local prev
+		for n, ch in ipairs(row.choice) do
+			local r = check("QuestLineageOption" .. i .. "_" .. n, x, y, function()
+				QL.Set(row.key, ch.value)
+				refresh()
+			end, "radio")
+			unplace(r)
+			r:SetSize(n == 1 and 104 or 86, 24)
+			if prev then r:SetPoint("LEFT", prev, "RIGHT", 4, 0) else r:SetPoint("LEFT", cell, "LEFT", 96, 0) end
+			r:HookScript("OnEnter", function(self) cellTip(self, row) end)
+			r:HookScript("OnLeave", function() QL.Tip():Hide() end)
+			list[n] = r
+			prev = r
+		end
+		name:SetPoint("RIGHT", list[1], "LEFT", -6, 0)
+		if row.key == "routeLineColorMode" and prev then
+			lineUI.swatch = swatch("QuestLineageRouteLineSwatch", prev, "routeLineColor", "routeLineColorMode", 90)
+		end
+		checks[i] = list
+		owner = indexEntry({ frame = name, en = row.label, y = y, kind = "setting" })
+		for n = 1, #row.choice do if entryOf[list[n]] then entryOf[list[n]].owner = owner end end
+	else
+		local c = check("QuestLineageOption" .. i, x, y, function(self)
+			QL.Set(row.key, self:GetChecked() and true or false)
+			refresh()
+		end)
+		unplace(c)
+		c:SetPoint("TOPLEFT", cell, "TOPLEFT", 0, -8)
+		c:SetPoint("BOTTOMRIGHT", cell, "BOTTOMRIGHT", 0, 8)
+		c:HookScript("OnEnter", function(self) cellTip(self, row) end)
+		c:HookScript("OnLeave", function() QL.Tip():Hide() end)
+		name:Hide() -- the switch carries its own label
+		c.note, c.short = note, true
+		checks[i] = c
+		owner = entryOf[c]
+		if owner then owner.en = row.label end
+	end
+	-- the note: found by the search, shown as the cell's tooltip
+	if owner then
+		searchIndex[#searchIndex + 1] = { page = buildingPage, group = buildingGroup, en = row.note, y = y, kind = "note", owner = owner }
+	end
+	layoutGrid(grid)
+	-- the room planned is two columns'
+	return grid, grid.top - math.ceil(#grid.cells / 2) * CELL_H - 8
+end
+
 -- Pages -------------------------------------------------------------------------------------------
 
 -- The plain rows of one page, under their group headings.
@@ -1053,9 +1382,20 @@ local function buildRows(pageId, y)
 			for _, g in ipairs(rest) do groups[#groups + 1] = g end
 		end
 	end
+	-- inside a group, rows go by their `sort` (0 when not given), then by their place in ROWS
+	for _, g in ipairs(groups) do
+		local list = byGroup[g]
+		local rank = {}
+		for n, i in ipairs(list) do rank[i] = n end
+		table.sort(list, function(a, b)
+			local sa, sb = ROWS[a].sort or 0, ROWS[b].sort or 0
+			if sa ~= sb then return sa < sb end
+			return rank[a] < rank[b]
+		end)
+	end
 	local order = {}
 	for _, g in ipairs(groups) do for _, i in ipairs(byGroup[g]) do order[#order + 1] = i end end
-	local group, prevToggle
+	local group, prevToggle, grid
 	for _, i in ipairs(order) do
 		local row = ROWS[i]
 		do
@@ -1063,10 +1403,19 @@ local function buildRows(pageId, y)
 				if group then y = y - 8 end
 				group = row.group
 				prevToggle = nil
+				grid = nil
 				y = groupHeading(y, group)
 			end
+			if not row.grid then grid = nil end
 			local x = (row.parent or row.parentOff) and 40 or 16
-			if row.build then
+			if row.grid then
+				-- a cell of the group's two-column grid
+				grid, y = gridCell(grid, row, i, x, grid and grid.top or y)
+				prevToggle = nil
+			elseif row.tiles then
+				-- the line styles as picture tiles
+				checks[i], y = buildStyleTiles(row, i, x, y)
+			elseif row.build then
 				-- a row that draws itself (a preview): it returns where the next row starts
 				y = row.build(y, x, i)
 			elseif row.choice then
@@ -1192,122 +1541,121 @@ local function buildArrowPage(y)
 	return y - 44
 end
 
--- The route line preview: a small dark card with a sample way from you to the next point, bending as a
--- walking path does, its last stretch an estimate (dashed and faint, as on the maps), drawn with the
--- chosen style, colour, thickness, spacing, edge and opacity (QL.RouteGeom.Pieces, QL.RouteLineOpts),
--- moving like on the maps. The colour swatch sits beside "My own colour".
+-- The route line preview (the top of the Route line group): a dark card with a sample way from you to
+-- the next point, bending as a walking path does, its last stretch an estimate (dashed and faint, as on
+-- the maps), and beside it a small minimap with the same line at the minimap's size and opacity; drawn
+-- with the chosen style, colour, thickness, spacing, edge and opacity (QL.RouteGeom.Pieces,
+-- QL.RouteLineOpts), moving like on the maps.
 local function drawLinePreview(box)
 	local style, w = QL.RouteLineLook()
 	local o = QL.RouteLineOpts and QL.RouteLineOpts() or { spacing = 1, outline = 0, animate = true, worldAlpha = 1 }
 	local G = QL.RouteGeom
-	for _, pool in ipairs({ box.lines, box.dots, box.arrows }) do for _, x in ipairs(pool) do x:Hide() end end
-	local nl, nd, na = 0, 0, 0
+	hidePieces(box.pool)
+	hidePieces(box.mm.pool)
 	local W = box:GetWidth() or 300
-	if W < 120 then W = 300 end
+	if type(W) ~= "number" or W < 120 then W = 300 end
+	local H = box:GetHeight() or 104
+	if type(H) ~= "number" or H < 60 then H = 104 end
 	-- a winding way: you on the left, the next point on the right; the last stretch has no known path
 	local pts = {}
-	local n = 9
+	local n = 14
 	for k = 0, n do
 		local f = k / n
-		pts[#pts + 1] = { 18 + (W - 40) * f * 0.86, -34 - 12 * math.sin(f * math.pi * 1.6) }
+		pts[#pts + 1] = { 24 + (W - 60) * f * 0.88, -H / 2 - 4 - (H * 0.26) * math.sin(f * math.pi * 2.1) }
 	end
-	local stop = { W - 22, -30, guess = true }
+	local stop = { W - 30, -H / 2 + 6, guess = true }
 	pts[#pts + 1] = stop
 	local c, fade = QL.RouteLineColor(1)
 	local alpha = fade * (o.worldAlpha or 1)
 	local moving = o.animate and QL.RouteLineMoves(style)
 	local phase = moving and (box.clock * 22 * w) or 0
-	local pieces = G and G.Pieces(pts, style, w, phase, 0, o) or {}
-	for _, pc in ipairs(pieces) do
-		local col = pc.color or c
-		if pc.kind == "line" then
-			nl = nl + 1
-			local l = box.lines[nl]
-			if not l then l = box:CreateLine(nil, "ARTWORK"); box.lines[nl] = l end
-			if l.SetDrawLayer then l:SetDrawLayer((pc.glow or pc.outline) and "BORDER" or "ARTWORK") end
-			l:SetThickness(pc.thick)
-			l:SetColorTexture(col[1], col[2], col[3], pc.alpha * alpha)
-			l:SetStartPoint("TOPLEFT", box, pc.x1, pc.y1)
-			l:SetEndPoint("TOPLEFT", box, pc.x2, pc.y2)
-			l:Show()
-		else
-			local t
-			if pc.kind == "dot" then
-				nd = nd + 1
-				t = box.dots[nd]
-				if not t then t = box:CreateTexture(nil, "OVERLAY"); t:SetTexture("Interface\\AddOns\\QuestLineage\\Media\\disc"); box.dots[nd] = t end
-				if t.SetDrawLayer then t:SetDrawLayer(pc.outline and "ARTWORK" or "OVERLAY") end
-			else
-				na = na + 1
-				t = box.arrows[na]
-				if not t then t = box:CreateTexture(nil, "OVERLAY"); t:SetTexture("Interface\\AddOns\\QuestLineage\\Media\\arrow"); box.arrows[na] = t end
-				if t.SetRotation then t:SetRotation(pc.angle or 0) end
-			end
-			t:SetSize(pc.size, pc.size)
-			t:SetVertexColor(col[1], col[2], col[3], pc.alpha * alpha)
-			t:ClearAllPoints()
-			t:SetPoint("CENTER", box, "TOPLEFT", pc.x, pc.y)
-			t:Show()
-		end
-	end
+	local used = paintPieces(box, box.pool, G and G.Pieces(pts, style, w, phase, 0, o) or {}, c, alpha, "TOPLEFT")
 	-- glowing: a light flowing along the way
 	if style == "glow" and o.animate and G then
 		local len = G.Length(pts)
 		local f = (box.clock * 0.6) % 1
 		local x, y = G.At(pts, f * len)
-		nd = nd + 1
-		local t = box.dots[nd]
-		if not t then t = box:CreateTexture(nil, "OVERLAY"); t:SetTexture("Interface\\AddOns\\QuestLineage\\Media\\disc"); box.dots[nd] = t end
-		t:SetSize(7 * w, 7 * w)
-		t:SetVertexColor(c[1], c[2], c[3], alpha * (0.4 + 0.6 * math.sin(f * math.pi)))
-		t:ClearAllPoints()
-		t:SetPoint("CENTER", box, "TOPLEFT", x, y)
-		t:Show()
+		paintPieces(box, box.pool, { { kind = "dot", x = x, y = y, size = 7 * w, alpha = 0.4 + 0.6 * math.sin(f * math.pi) } }, c, alpha, "TOPLEFT", used)
 	end
 	-- the next point (only it: the maps draw no later stops)
 	local C = QL.Theme.HUD or QL.Theme.C
 	box.stop1.ring:SetVertexColor(c[1], c[2], c[3], 1)
 	box.stop1:ClearAllPoints()
 	box.stop1:SetPoint("CENTER", box, "TOPLEFT", stop[1], stop[2])
-	box.stop2:Hide()
 	box.you:ClearAllPoints()
 	box.you:SetPoint("CENTER", box, "TOPLEFT", pts[1][1], pts[1][2])
 	box.you:SetVertexColor(C.accent[1], C.accent[2], C.accent[3], 1)
-	QL.routeLinePreviewDrawn = { lines = nl, dots = nd, arrows = na, style = style }
+	-- the minimap: the same line from the player's arrow up to the rim, at the minimap's size
+	local mm = box.mm
+	local ms = w * 0.5 * (o.minimapSize or 1)
+	local R = (mm:GetWidth() or 92)
+	if type(R) ~= "number" or R < 40 then R = 92 end
+	R = R / 2 - 8
+	local mpts = {}
+	for k = 0, 8 do
+		local f = k / 8
+		mpts[#mpts + 1] = { 10 * math.sin(f * math.pi * 1.4), -2 + f * (R - 2) }
+	end
+	local mphase = moving and (box.clock * 14 * ms) or 0
+	local mused = paintPieces(mm, mm.pool, G and G.Pieces(mpts, style, ms, mphase, 0, o) or {}, c, fade * (o.minimapAlpha or 1), "CENTER")
+	QL.routeLinePreviewDrawn = { lines = used.lines, dots = used.dots, arrows = used.arrows - used.marks, marks = used.marks,
+		style = style, minimap = mused.lines + mused.dots + mused.arrows }
 end
 
 buildLinePreview = function(y, x, i)
 	local T, C = QL.Theme, QL.Theme.C
+	local MM = 92
 	local box = CreateFrame("Frame", "QuestLineageRouteLinePreview", root)
 	place(box, x + 4, y - 4)
-	box:SetPoint("RIGHT", root, "RIGHT", -24, 0)
-	box:SetHeight(60)
-	T.Fill(box, C.canvas)
-	T.Border(box, C.line)
+	box:SetPoint("RIGHT", root, "RIGHT", -24 - MM - 18, 0)
+	box:SetHeight(104)
+	box.face = T.RoundCard(box, C.canvas, C.line, 8)
 	box.caption = T.Text(box, 9, C.dim, nil, true)
-	box.caption:SetPoint("TOPLEFT", 6, -4)
-	box.lines, box.dots, box.arrows = {}, {}, {}
+	box.caption:SetPoint("TOPLEFT", 10, -7)
+	box.pool = { lines = {}, dots = {}, arrows = {} }
 	box.clock = 0
 	local function stop(n)
 		local b = CreateFrame("Frame", nil, box)
 		b:SetSize(16, 16)
 		b:SetFrameLevel(box:GetFrameLevel() + 3)
 		b.disc = b:CreateTexture(nil, "ARTWORK")
-		b.disc:SetTexture("Interface\\AddOns\\QuestLineage\\Media\\disc")
+		b.disc:SetTexture(MEDIA .. "disc")
 		b.disc:SetAllPoints()
 		b.disc:SetVertexColor(QL.Theme.PanelA(0.95))
 		b.ring = b:CreateTexture(nil, "ARTWORK", nil, 1)
-		b.ring:SetTexture("Interface\\AddOns\\QuestLineage\\Media\\ring")
+		b.ring:SetTexture(MEDIA .. "ring")
 		b.ring:SetAllPoints()
 		b.num = T.Text(b, 9, C.text, nil, true)
 		b.num:SetPoint("CENTER", 0, 0)
 		b.num:SetText(tostring(n))
 		return b
 	end
-	box.stop1, box.stop2 = stop(1), stop(2)
+	box.stop1 = stop(1)
 	box.you = box:CreateTexture(nil, "OVERLAY")
-	box.you:SetTexture("Interface\\AddOns\\QuestLineage\\Media\\disc")
+	box.you:SetTexture(MEDIA .. "disc")
 	box.you:SetSize(9, 9)
+	-- the small minimap beside it: a dark disc with a rim, the player's arrow in the middle
+	local mm = CreateFrame("Frame", "QuestLineageRouteLineMinimap", root)
+	mm:SetSize(MM, MM)
+	mm:SetPoint("TOPLEFT", box, "TOPRIGHT", 18, 4)
+	mm.rim = mm:CreateTexture(nil, "BACKGROUND")
+	mm.rim:SetTexture(MEDIA .. "disc")
+	mm.rim:SetAllPoints()
+	mm.rim:SetVertexColor(C.accent[1] * 0.7, C.accent[2] * 0.7, C.accent[3] * 0.7, 1)
+	mm.ground = mm:CreateTexture(nil, "BACKGROUND", nil, 1)
+	mm.ground:SetTexture(MEDIA .. "disc")
+	mm.ground:SetPoint("TOPLEFT", 4, -4)
+	mm.ground:SetPoint("BOTTOMRIGHT", -4, 4)
+	mm.ground:SetVertexColor(C.canvas[1], C.canvas[2], C.canvas[3], 1)
+	mm.me = mm:CreateTexture(nil, "OVERLAY", nil, 2)
+	mm.me:SetTexture(MEDIA .. "arrow")
+	mm.me:SetSize(12, 12)
+	mm.me:SetPoint("CENTER", 0, 0)
+	mm.me:SetVertexColor(1, 1, 1, 1)
+	mm.caption = T.Text(mm, 10, C.muted)
+	mm.caption:SetPoint("TOP", mm, "BOTTOM", 0, -4)
+	mm.pool = { lines = {}, dots = {}, arrows = {} }
+	box.mm = mm
 	box:SetScript("OnUpdate", function(self, elapsed)
 		self.clock = self.clock + (elapsed or 0)
 		self.since = (self.since or 0) + (elapsed or 0)
@@ -1318,13 +1666,9 @@ buildLinePreview = function(y, x, i)
 	box:SetScript("OnShow", function(self) pcall(drawLinePreview, self) end)
 	lineUI.box = box
 	pcall(drawLinePreview, box)
-	-- the swatch beside "My own colour"
-	for j, row in ipairs(ROWS) do
-		if row.key == "routeLineColorMode" and checks[j] and checks[j][2] then
-			lineUI.swatch = swatch("QuestLineageRouteLineSwatch", checks[j][2], "routeLineColor", "routeLineColorMode")
-		end
-	end
-	return y - 76
+	local hint = text(y - 116, "Solid: the way you would walk. Dashed and faint: an estimate, where no path is known.", 11, C.muted, x + 4)
+	hint:SetPoint("RIGHT", root, "RIGHT", -24 - MM - 18, 0)
+	return y - 146
 end
 QL.DrawRouteLinePreview = function() if lineUI.box then pcall(drawLinePreview, lineUI.box) end end
 
@@ -1383,22 +1727,15 @@ end
 
 local function buildGearExtras(y)
 	y = groupHeading(y - 4, "Windows")
-	gearUI.note = text(y, "The gear window lists every slot, the quest rewards and the last auction scan (also /ql gear). The \"For you\" panel can be dragged; this puts it back beside the auction house.", 11, QL.Theme.C.muted, 20)
+	gearUI.note = text(y, "The gear window lists every slot, the quest rewards and the last auction scan (also /ql gear).", 11, QL.Theme.C.muted, 20)
 	y = y - 40
 	local open = Btn(root, 170, 26)
 	place(open, 20, y)
 	open:SetScript("OnClick", function()
 		if QL.ShowGearWindow then QL.ShowGearWindow() end
 	end)
-	local reset = Btn(root, 210, 26)
-	reset:SetPoint("LEFT", open, "RIGHT", 10, 0)
-	reset:SetScript("OnClick", function()
-		QL.DB().ahPanelPoint = nil
-		if QL.auctionPanel and QL.auctionPanel:IsShown() and QL.ShowAuctionPanel then QL.ShowAuctionPanel() end
-		QL.Print(L("The \"For you\" panel is back beside the auction house."), "success")
-	end)
-	gearUI.open, gearUI.reset = open, reset
-	_G.QuestLineageGearOpen, _G.QuestLineageGearReset = open, reset
+	gearUI.open = open
+	_G.QuestLineageGearOpen = open
 	return y - 44
 end
 

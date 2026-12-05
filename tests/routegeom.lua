@@ -69,7 +69,7 @@ joints = 0
 for _, pc in ipairs(G.Pieces({ { 0, 0 }, { 10, 0 }, { 20, 0.01 } }, "thin", 1, 0)) do if pc.joint then joints = joints + 1 end end
 Eq(joints, 0, "no joint on a straight line")
 -- an estimate is dashed and faint in every style
-for _, style in ipairs({ "glow", "thin", "dashed", "dotted", "arrows" }) do
+for _, style in ipairs(G.STYLES) do
 	local list = G.Pieces({ { 0, 0 }, { 100, 0, guess = true } }, style, 1, 0)
 	local faint, solid = 0, 0
 	for _, pc in ipairs(list) do
@@ -99,5 +99,51 @@ Eq(#G.Pieces({ { 0, 0 }, { 100, 0 } }, "thin", 1, 0, 0, { outline = 0 }), 1, "no
 local solid = G.Pieces({ { 0, 0 }, { 100, 0 } }, "solid", 1, 0)
 local thin = G.Pieces({ { 0, 0 }, { 100, 0 } }, "thin", 1, 0)
 Check(solid[1].thick > 2 * thin[1].thick, "the thick solid line is more than twice the thin one")
+
+-- the picture styles: marks along the way, about one per step
+local function marks(list, tex)
+	local out = {}
+	for _, pc in ipairs(list) do if pc.kind == "mark" and (not tex or pc.tex:find(tex, 1, true)) then out[#out + 1] = pc end end
+	return out
+end
+for style, look in pairs({ sparkles = 16, footsteps = 14, chevrons = 18, beads = 20 }) do
+	local list = G.Pieces({ { 0, 0 }, { 100, 0 } }, style, 1, 0)
+	local n = #marks(list)
+	Check(n >= math.floor(100 / look) and n <= math.ceil(100 / look) + 1, style .. ": a mark every step (" .. n .. ")")
+	Check(G.MARKS[style], style .. ": names its picture")
+end
+Eq(count(G.Pieces({ { 0, 0 }, { 100, 0 } }, "sparkles", 1, 0), "line"), 0, "sparkles: no line under them")
+Eq(count(G.Pieces({ { 0, 0 }, { 100, 0 } }, "chevrons", 1, 0), "line"), 1, "chevrons: on a faint line")
+-- footsteps: left, right, left, each on its own side of the way, pointing along it
+local steps = marks(G.Pieces({ { 0, 0 }, { 100, 0 } }, "footsteps", 1, 0))
+for k = 2, #steps do
+	Check(steps[k].tex ~= steps[k - 1].tex, "footsteps take turns: " .. k)
+	Check((steps[k].y > 0) ~= (steps[k - 1].y > 0), "and change sides: " .. k)
+end
+for _, s in ipairs(steps) do
+	Check((s.tex == "route_foot_l") == (s.y > 0), "a left foot left of the way (east-going: left is up)")
+	near(s.angle, -math.pi / 2, "a footprint points along the way")
+end
+-- a footprint keeps its foot as the pattern moves
+local moved = marks(G.Pieces({ { 0, 0 }, { 100, 0 } }, "footsteps", 1, 3))
+near(moved[2].x - steps[2].x, 3, "the steps walk on with the phase")
+Eq(moved[2].tex, steps[2].tex, "the same foot after moving")
+-- sparkles twinkle as the pattern moves, scattered either side
+local s0 = marks(G.Pieces({ { 0, 0 }, { 100, 0 } }, "sparkles", 1, 0))
+local s1 = marks(G.Pieces({ { 0, 0 }, { 100, 0 } }, "sparkles", 1, 8))
+Check(math.abs(s0[2].alpha - s1[2].alpha) > 1e-3, "a sparkle's light changes as it drifts")
+local above, below = 0, 0
+for _, s in ipairs(s0) do if s.y > 0 then above = above + 1 elseif s.y < 0 then below = below + 1 end end
+Check(above > 0 and below > 0, "sparkles on both sides (" .. above .. " / " .. below .. ")")
+-- rails: two parallel lines, no joint dot at a bend
+local rails = G.Pieces({ { 0, 0 }, { 100, 0 } }, "rails", 1, 0)
+Eq(count(rails, "line"), 2, "rails: two lines")
+near(rails[1].y1 + rails[2].y1, 0, "either side of the way")
+Check(math.abs(rails[1].y1 - rails[2].y1) > 4, "apart")
+Eq(count(G.Pieces({ { 0, 0 }, { 10, 0 }, { 10, 10 } }, "rails", 1, 0), "dot"), 0, "rails: no round joint")
+-- every style draws something on a plain line
+for _, style in ipairs(G.STYLES) do
+	Check(#G.Pieces({ { 0, 0 }, { 100, 0 } }, style, 1, 0) > 0, style .. ": draws")
+end
 
 print("routegeom: ok")

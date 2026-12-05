@@ -46,8 +46,10 @@ end
 
 -- The line's look (settings routeLineStyle, routeLineColorMode + routeLineColor, routeLineWidth) -------
 
-QL.ROUTE_LINE_STYLES = { "glow", "thin", "dashed", "dotted", "arrows", "solid" }
-local STYLE_OK = { glow = true, thin = true, dashed = true, dotted = true, arrows = true, solid = true }
+-- (the same order as RouteGeom.STYLES; new styles go at the end, so saved choices keep their meaning)
+QL.ROUTE_LINE_STYLES = { "glow", "thin", "dashed", "dotted", "arrows", "solid", "sparkles", "footsteps", "chevrons", "rails", "beads" }
+local STYLE_OK = {}
+for _, s in ipairs(QL.ROUTE_LINE_STYLES) do STYLE_OK[s] = true end
 
 -- style, thickness factor (0.5-2)
 function QL.RouteLineLook()
@@ -76,8 +78,20 @@ function QL.RouteLineOpts()
 end
 
 -- Does this style move along the next leg (dashes crawl, dots march, arrows move)?
+local MOVES = { dashed = true, dotted = true, arrows = true, sparkles = true, footsteps = true, chevrons = true, beads = true }
 function QL.RouteLineMoves(style)
-	return style == "dashed" or style == "dotted" or style == "arrows"
+	return MOVES[style] == true
+end
+
+-- A pooled texture for a piece that is a picture (an arrowhead or a mark): its file (set only when it
+-- changes, so pools can be shared by arrows and marks) and its turn.
+function QL.RoutePieceTexture(t, pc)
+	local name = (pc.kind == "mark" and pc.tex) or (pc.kind == "dot" and "disc") or "arrow"
+	if t.qlTex ~= name then
+		t:SetTexture(MEDIA .. name)
+		t.qlTex = name
+	end
+	if t.SetRotation then t:SetRotation(pc.kind == "dot" and 0 or (pc.angle or 0)) end
 end
 
 -- Leg k's colour and alpha: the theme (next leg accent, later legs accent2 fading) or your own
@@ -98,7 +112,9 @@ local atan2 = math.atan2 or function(y, x) return math.atan(y, x) end
 
 -- Pure: the pieces one straight leg is drawn with, in the caller's coordinates (y up).
 -- { kind = "line", x1, y1, x2, y2, thick, alpha, glow } | { kind = "dot", x, y, size, alpha }
--- | { kind = "arrow", x, y, size, angle, alpha } (angle: SetRotation of an upward arrowhead).
+-- | { kind = "arrow", x, y, size, angle, alpha } (angle: SetRotation of an upward arrowhead)
+-- | { kind = "mark", tex, x, y, size, angle, alpha } (the picture styles: RouteGeom draws them;
+-- paint a picture piece with QL.RoutePieceTexture).
 -- scale: thickness factor (and 1 / zoom on the world map); phase: how far the pattern has moved.
 function QL.RouteStrokePieces(x1, y1, x2, y2, style, scale, phase)
 	local out = {}
@@ -109,6 +125,11 @@ function QL.RouteStrokePieces(x1, y1, x2, y2, style, scale, phase)
 	scale = scale or 1
 	phase = phase or 0
 	local function at(t) return x1 + ux * t, y1 + uy * t end
+	local G = QL.RouteGeom
+	if G and G.MARKS and (G.MARKS[style] or style == "rails") then
+		-- the picture styles and the rails: one straight piece of RouteGeom's polyline
+		return G.Pieces({ { x1, y1 }, { x2, y2 } }, style, scale, phase, 0)
+	end
 	if style == "thin" or style == "solid" then
 		out[1] = { kind = "line", x1 = x1, y1 = y1, x2 = x2, y2 = y2, thick = (style == "solid" and 4.5 or 2) * scale, alpha = 0.95 }
 	elseif style == "dashed" then
@@ -569,7 +590,7 @@ local function drawPieces(pieces, c0, alpha, moving)
 				end)() or pooled("sdot")
 			else
 				t = pooled(moving and "marrow" or "sarrow")
-				if t.SetRotation then t:SetRotation(p.angle or 0) end
+				QL.RoutePieceTexture(t, p)
 			end
 			t:SetSize(p.size, p.size)
 			t:SetVertexColor(c[1], c[2], c[3], p.alpha * alpha)
@@ -1458,7 +1479,7 @@ local function drawMinimapRoute()
 					if pc.kind == "dot" then nDot = nDot + 1; t = mmTexture(mmr.pdots, nDot, "disc")
 					else
 						nArrow = nArrow + 1; t = mmTexture(mmr.arrows, nArrow, "arrow")
-						if t.SetRotation then t:SetRotation(pc.angle or 0) end
+						QL.RoutePieceTexture(t, pc)
 					end
 					local size = math.max(3, pc.size)
 					t:SetSize(size, size)
@@ -1634,7 +1655,7 @@ local function drawMinimapLeg(leg)
 					elseif pc.kind == "dot" then nDot = nDot + 1; t = mmTexture(mmr.pdots, nDot, "disc")
 					else
 						nArrow = nArrow + 1; t = mmTexture(mmr.arrows, nArrow, "arrow")
-						if t.SetRotation then t:SetRotation(pc.angle or 0) end
+						QL.RoutePieceTexture(t, pc)
 					end
 					local size = math.max(pc.joint and 1 or 3, pc.size)
 					t:SetSize(size, size)

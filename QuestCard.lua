@@ -566,9 +566,9 @@ local function build()
 		pcall(QL.UpdateCardSpeaker, clock)
 	end)
 
-	-- tabs (a quest on offer): the quest | its story
+	-- tabs: the quest | its story (a quest on offer) | its chain (a chain quest)
 	card.tabs = {}
-	for i, key in ipairs({ "quest", "story" }) do
+	for i, key in ipairs({ "quest", "story", "chain" }) do
 		local b = T.ModernButton(card, 104, 30)
 		b.key = key
 		b:SetScript("OnClick", function(self)
@@ -591,7 +591,13 @@ local function build()
 		rewards = section(body, L("REWARDS")),
 		talk = section(body, ""),
 		story = section(body, L("STORY")),
+		chainList = section(body, L("THE CHAIN")),
 	}
+	card.taskRows, card.chainRows = {}, {}
+	card.chainTreeBtn = T.ModernButton(card.sections.chainList, 180, 30)
+	card.chainTreeBtn:SetScript("OnClick", function()
+		if card.questId and QL.Open then QL.Open(card.questId) end
+	end)
 	card.sections.tasks.body:SetTextColor(C.muted[1], C.muted[2], C.muted[3], 1)
 	card.sections.talk.body:SetTextColor(C.muted[1], C.muted[2], C.muted[3], 1)
 	-- "Add to route" on the note that a quest is not in the running route
@@ -618,6 +624,19 @@ local function build()
 	if box.line2.SetWordWrap then box.line2:SetWordWrap(true) end
 	card.chainBox = box
 	card.sections.chain.head:SetTextColor(C.accent2[1], C.accent2[2], C.accent2[3], 1)
+	-- "Chain ›" on the box opens the Chain tab
+	local more = CreateFrame("Button", nil, card.sections.chain)
+	more:SetSize(90, 20)
+	more:SetPoint("TOPRIGHT", -PAD + 4, -10)
+	more.text = T.Text(more, 11, C.accent2, nil, true)
+	more.text:SetPoint("RIGHT", 0, 0)
+	more:SetScript("OnClick", function()
+		card.tab = "chain"
+		if card.questId then QL.ShowQuestCardMode(card.mode, card.questId) end
+	end)
+	more:SetScript("OnEnter", function(self) self.text:SetTextColor(C.text[1], C.text[2], C.text[3], 1) end)
+	more:SetScript("OnLeave", function(self) self.text:SetTextColor(C.accent2[1], C.accent2[2], C.accent2[3], 1) end)
+	card.chainMore = more
 	card.tiles = {}
 	card.rows = {}
 
@@ -1068,17 +1087,81 @@ end
 
 -- What to do --------------------------------------------------------------------------------------
 
--- The "what to do" lines: the database's tasks, else the client's objectives for the quest.
-function QL.CardTasks(id, known)
-	local C = QL.Theme.C
+-- What to do, one row per task (2026-12-05, from PoleFoto/onizleme-npc-2.png): the objective's picture
+-- in its kind's colour (slay red, loot gold, use green, talk white; a green tick when done), the verb and
+-- the name, the counter on the right ("0/10"; a logged quest's own, else the number in the objective
+-- text), and under it where: the zone of the nearest spot and how far it is in a straight line ("~600 yd",
+-- an estimate) or the map it is on. A click shows its places on the map.
+--   QL.CardTaskList(id, mode, ctx) -> { {kind, verb, name, have, need, done, where, task}, ... }
+local KIND_COLOR = { slay = { 1, 0.42, 0.36 }, loot = { 1, 0.78, 0.3 }, use = { 0.45, 0.9, 0.5 }, talk = { 0.92, 0.92, 1 } }
+local VERB = { slay = "Kill: ", loot = "Collect: ", use = "Use: ", talk = "Talk to: " }
+local TASK_ROW, TASK_ROW_PLAIN = 42, 30
+
+-- the number before a task's name in the objective text ("Kill 10 Syndicate Rogues"), else nil
+local function needFromText(text, name)
+	if type(text) ~= "string" or type(name) ~= "string" or name == "" then return nil end
+	local low, nm = text:lower(), name:lower():gsub("(%W)", "%%%1")
+	local n = low:match("(%d+)%s+" .. nm)
+	n = tonumber(n)
+	if n and n > 0 and n < 1000 then return n end
+	return nil
+end
+QL.CardNeedFromText = needFromText
+
+-- where a task is done: the nearest spot's zone and the straight-line distance (targets kept per task,
+-- so the map projection is cached)
+local taskTargets = {}
+QL.On("INDEX_READY", function() taskTargets = {} end)
+local function taskWhere(task)
+	if type(task) ~= "table" or not (task.kind and task.id and QL.SpawnPoints and QL.Locate) then return nil end
+	if task.kind ~= "npc" and task.kind ~= "object" and task.kind ~= "item" then return nil end
+	local key = task.kind .. ":" .. task.id
+	local target = taskTargets[key]
+	if not target then
+		local ok, pts = pcall(QL.SpawnPoints, task.kind, task.id)
+		target = { points = ok and type(pts) == "table" and pts or {} }
+		taskTargets[key] = target
+	end
+	if #target.points == 0 then return nil end
+	local ok, loc = pcall(QL.Locate, target)
+	if not ok or not loc then return nil end
+	local parts = {}
+	local p = loc.point or loc.otherMap
+	local zone = p and QL.MapName and QL.MapName(p.map)
+	if zone then parts[#parts + 1] = zone end
+	if loc.dist and QL.FormatDistance then parts[#parts + 1] = "~" .. QL.FormatDistance(loc.dist) end
+	return #parts > 0 and table.concat(parts, "  ·  ") or nil, loc.dist
+end
+
+function QL.CardTaskList(id, mode, ctx)
+	ctx = ctx or QL.Context()
 	local out = {}
-	if known then
-		for _, t in ipairs(QL.QuestTasks(id)) do
-			if t.kind ~= "rep" then
-				local verb = t.kind == "npc" and L("Kill: ") or (t.kind == "item" and L("Collect: ") or L("Use: "))
-				local name = t.name or t.text
-				if name then out[#out + 1] = hex(C.accent) .. "•|r  " .. verb .. hex(C.text) .. name .. "|r" end
-			end
+	-- text: the objective's own words (they tell talking from slaying); shown: the name to show
+	local function add(task, text, have, need, done, shown)
+		local kind = QL.ObjectiveKind and QL.ObjectiveKind(task, text, need) or nil
+		local name = shown or (task and (task.name or task.text)) or text
+		if type(name) ~= "string" or name == "" then return end
+		local where, dist = taskWhere(task)
+		out[#out + 1] = { kind = kind, verb = kind and L(VERB[kind]) or "", name = name, have = have, need = need,
+			done = done and true or false, where = (not done) and where or nil, dist = (not done) and dist or nil, task = task }
+	end
+	local logged = ctx and ctx.log and ctx.log[id]
+	if logged or mode == "progress" then
+		for _, o in ipairs(QL.ObjectiveRows and QL.ObjectiveRows(id, ctx) or {}) do
+			-- the database's name, else the client's line without its counter
+			local line = type(o.text) == "string" and o.text:gsub(":%s*%d+%s*/%s*%d+%s*$", "") or nil
+			local name = (o.task and o.task.name) or line
+			local before = #out
+			add(o.task or { text = line }, o.text, o.have, o.need, o.done, name)
+			if not o.task and #out > before then out[#out].task = nil end
+		end
+		if #out > 0 then return out end
+	end
+	local objText = (call(rawget(_G, "GetObjectiveText"))) or (QL.QuestObjectives and QL.QuestObjectives(id)) or ""
+	for _, t in ipairs(QL.QuestExists(id) and QL.QuestTasks(id) or {}) do
+		if t.kind ~= "rep" then
+			local need = needFromText(objText, t.name) or needFromText(objText, t.text)
+			add(t, t.text, need and 0 or nil, need, false)
 		end
 	end
 	if #out == 0 and C_QuestLog and C_QuestLog.GetQuestObjectives then
@@ -1086,28 +1169,228 @@ function QL.CardTasks(id, known)
 		if type(list) == "table" then
 			for _, o in ipairs(list) do
 				if type(o) == "table" and type(o.text) == "string" and o.text ~= "" then
-					out[#out + 1] = hex(C.accent) .. "•|r  " .. hex(C.text) .. o.text .. "|r"
+					out[#out + 1] = { verb = "", name = o.text, done = o.finished and true or false }
 				end
 			end
 		end
 	end
-	return table.concat(out, "\n")
+	return out
 end
 
--- A logged quest's objectives with their counters (the progress page).
-local function liveTasks(id, ctx)
-	local C, done = QL.Theme.C, QL.Theme.STATUS.done
-	local out = {}
-	local rows = QL.ObjectiveRows and QL.ObjectiveRows(id, ctx) or {}
-	for _, o in ipairs(rows) do
-		local count = (o.need and o.need > 0) and ("  " .. ("%d/%d"):format(o.have or 0, o.need)) or ""
-		if o.done then
-			out[#out + 1] = hex(done) .. "✓  " .. (o.text or "") .. count .. "|r"
+local function taskRow(i)
+	local T, C = QL.Theme, QL.Theme.C
+	local sec = card.sections.tasks
+	local r = card.taskRows[i]
+	if r then return r end
+	r = CreateFrame("Button", nil, sec)
+	r.icon = r:CreateTexture(nil, "ARTWORK")
+	r.icon:SetSize(22, 22)
+	r.icon:SetPoint("TOPLEFT", 0, -2)
+	r.name = T.Text(r, 13, C.text)
+	r.name:SetPoint("TOPLEFT", 32, -2)
+	r.name:SetPoint("RIGHT", r, "RIGHT", -56, 0)
+	r.name:SetJustifyH("LEFT")
+	if r.name.SetWordWrap then r.name:SetWordWrap(false) end
+	r.sub = T.Text(r, 10, C.dim)
+	r.sub:SetPoint("TOPLEFT", r.name, "BOTTOMLEFT", 0, -3)
+	r.sub:SetPoint("RIGHT", r, "RIGHT", -56, 0)
+	r.sub:SetJustifyH("LEFT")
+	if r.sub.SetWordWrap then r.sub:SetWordWrap(false) end
+	r.count = T.Text(r, 13, C.accent, nil, true)
+	r.count:SetPoint("TOPRIGHT", 0, -4)
+	r.count:SetJustifyH("RIGHT")
+	r:SetScript("OnClick", function(self)
+		local e = self.entry
+		if e and e.task and e.task.kind and e.task.id and QL.ShowTaskSources then
+			QL.ShowTaskSources(e.task.kind, e.task.id, e.name, card.questId)
+		end
+	end)
+	r:SetScript("OnEnter", function(self)
+		local e = self.entry
+		if not e then return end
+		local tip = QL.Tip()
+		tip:SetOwner(self, "ANCHOR_RIGHT")
+		tip:AddLine(e.name, 1, 1, 1)
+		if e.where then tip:AddLine(e.where, 0.8, 0.82, 0.88) end
+		if e.dist then tip:AddLine(L("Straight line to the nearest spot: an estimate"), 0.6, 0.64, 0.75, true) end
+		if e.task then tip:AddLine(L("Click: show where on the map"), 0.43, 0.63, 1) end
+		tip:Show()
+	end)
+	r:SetScript("OnLeave", function() QL.Tip():Hide() end)
+	card.taskRows[i] = r
+	return r
+end
+
+-- the task rows under the section's head; returns their height
+local function drawTaskRows(list)
+	local T, C = QL.Theme, QL.Theme.C
+	local done = T.STATUS.done
+	for _, r in ipairs(card.taskRows) do r:Hide() end
+	local y = 34
+	local width = SECTION_W - 2 * PAD
+	for i, e in ipairs(list) do
+		local r = taskRow(i)
+		r.entry = e
+		r:ClearAllPoints()
+		r:SetPoint("TOPLEFT", PAD, -y)
+		r:SetWidth(width)
+		local h = e.where and TASK_ROW or TASK_ROW_PLAIN
+		r:SetHeight(h - 6)
+		if e.done then
+			r.icon:SetTexture(MEDIA .. "step_check")
+			r.icon:SetVertexColor(done[1], done[2], done[3], 1)
 		else
-			out[#out + 1] = hex(C.accent) .. "•|r  " .. hex(C.text) .. (o.text or "") .. "|r" .. hex(C.accent) .. count .. "|r"
+			r.icon:SetTexture(MEDIA .. "obj_" .. (e.kind or "use"))
+			local kc = KIND_COLOR[e.kind or "use"] or KIND_COLOR.use
+			r.icon:SetVertexColor(kc[1], kc[2], kc[3], 1)
+		end
+		local nc = e.done and C.dim or C.text
+		r.name:SetText(hex(C.muted) .. (e.verb or "") .. "|r" .. hex(nc) .. e.name .. "|r")
+		r.sub:SetText(e.where or "")
+		r.sub:SetShown(e.where ~= nil)
+		if e.need and e.need > 0 then
+			r.count:SetText(("%d/%d"):format(e.have or 0, e.need))
+			local cc = e.done and done or C.accent
+			r.count:SetTextColor(cc[1], cc[2], cc[3], 1)
+		else
+			r.count:SetText(e.done and "✓" or "")
+			r.count:SetTextColor(done[1], done[2], done[3], 1)
+		end
+		r:Show()
+		y = y + h
+	end
+	card.taskShown = list
+	return y - 34
+end
+
+-- The Chain tab: the chain's quests in order (one row per quest, its link number, status dot, title,
+-- level, XP and giver), this quest ringed in the accent; a click opens a quest's information; under it
+-- a button to the chain tree in QuestLineage's window.
+local CHAIN_ROW = 44
+local STATUS_WORD = { done = "Done", active = "In your log", ready = "Ready to turn in", available = "Can be taken",
+	toolow = "Level too low", locked = "Locked", closed = "Closed for good", other = "Not for you" }
+
+function QL.CardChainList(id, ctx)
+	local chain = QL.BuildChain(id, ctx)
+	if not chain then return nil end
+	local out = {}
+	for li, layer in ipairs(chain.layers or {}) do
+		for _, qid in ipairs(layer) do
+			local n = chain.nodes[qid]
+			out[#out + 1] = { id = qid, link = li, status = n and n.status or "other", level = n and n.level, here = qid == id }
 		end
 	end
-	return table.concat(out, "\n")
+	return out, chain
+end
+
+local function chainRow(i)
+	local T, C = QL.Theme, QL.Theme.C
+	local sec = card.sections.chainList
+	local r = card.chainRows[i]
+	if r then return r end
+	r = CreateFrame("Button", nil, sec)
+	r.face = T.RoundCard(r, { 0, 0, 0, 0 }, { 0, 0, 0, 0 }, 8)
+	r.ring = r:CreateTexture(nil, "ARTWORK")
+	r.ring:SetTexture(MEDIA .. "ring")
+	r.ring:SetSize(16, 16)
+	r.ring:SetPoint("LEFT", 10, 0)
+	r.dot = r:CreateTexture(nil, "OVERLAY")
+	r.dot:SetTexture(MEDIA .. "disc")
+	r.dot:SetSize(8, 8)
+	r.dot:SetPoint("CENTER", r.ring, "CENTER")
+	r.title = T.Text(r, 12, C.text, nil, true)
+	r.title:SetPoint("TOPLEFT", 34, -7)
+	r.title:SetPoint("RIGHT", r, "RIGHT", -10, 0)
+	r.title:SetJustifyH("LEFT")
+	if r.title.SetWordWrap then r.title:SetWordWrap(false) end
+	r.sub = T.Text(r, 10, C.muted)
+	r.sub:SetPoint("TOPLEFT", r.title, "BOTTOMLEFT", 0, -3)
+	r.sub:SetPoint("RIGHT", r, "RIGHT", -10, 0)
+	r.sub:SetJustifyH("LEFT")
+	if r.sub.SetWordWrap then r.sub:SetWordWrap(false) end
+	r:SetScript("OnClick", function(self)
+		if self.questId and self.questId ~= card.questId and QL.ShowQuestPreview then QL.ShowQuestPreview({ self.questId }, self.questId) end
+	end)
+	r:SetScript("OnEnter", function(self)
+		if not self.here then self.face:SetFill(QL.Theme.C.cardHover or QL.Theme.C.card) end
+		if self.questId and QL.FillQuestTooltip then
+			local tip = QL.Tip()
+			tip:SetOwner(self, "ANCHOR_RIGHT")
+			pcall(QL.FillQuestTooltip, tip, self.questId)
+			if not self.here then tip:AddLine(L("Click: the quest's information"), 0.43, 0.63, 1) end
+			tip:Show()
+		end
+	end)
+	r:SetScript("OnLeave", function(self)
+		if not self.here then self.face:SetFill({ 0, 0, 0, 0 }) end
+		QL.Tip():Hide()
+	end)
+	card.chainRows[i] = r
+	return r
+end
+
+-- the chain's rows in the Chain tab's section; returns their height
+local function drawChainRows(id, ctx)
+	local T, C = QL.Theme, QL.Theme.C
+	local done = T.STATUS.done
+	for _, r in ipairs(card.chainRows) do r:Hide() end
+	local list, chain = QL.CardChainList(id, ctx)
+	list = list or {}
+	local ids = {}
+	for _, e in ipairs(list) do ids[#ids + 1] = e.id end
+	local cx = QL.ChainXP and QL.ChainXP(ids, ctx) or { remaining = 0 }
+	local head = L("THE CHAIN") .. "  ·  " .. L("%d quests"):format(#list)
+	if (cx.remaining or 0) > 0 then head = head .. "  ·  " .. QL.XPText(cx.remaining) .. " " .. L("left") end
+	card.sections.chainList.head:SetText(head)
+	local y = 34
+	local width = SECTION_W - 2 * PAD + 12
+	local lastLink
+	for i, e in ipairs(list) do
+		local r = chainRow(i)
+		r.questId, r.here = e.id, e.here
+		r:ClearAllPoints()
+		r:SetPoint("TOPLEFT", PAD - 6, -y)
+		r:SetWidth(width)
+		r:SetHeight(CHAIN_ROW - 4)
+		r.face:SetFill(e.here and (C.cardFocus or C.card) or { 0, 0, 0, 0 })
+		r.face:SetLine(e.here and C.accent or { 0, 0, 0, 0 })
+		local sc
+		if e.here then sc = C.accent
+		elseif e.status == "done" then sc = done
+		elseif e.status == "ready" then sc = T.STATUS.ready or C.accent
+		elseif e.status == "active" or e.status == "available" then sc = C.text
+		else sc = C.muted end
+		r.ring:SetVertexColor(sc[1], sc[2], sc[3], 1)
+		r.dot:SetVertexColor(sc[1], sc[2], sc[3], 1)
+		r.dot:SetShown(e.here or e.status == "done" or e.status == "active" or e.status == "ready")
+		local num = e.link ~= lastLink and (e.link .. ".  ") or "     "
+		lastLink = e.link
+		local tc = (e.status == "done" and not e.here) and C.dim or C.text
+		r.title:SetText(hex(C.muted) .. num .. "|r" .. hex(tc) .. QL.QuestTitle(e.id) .. "|r")
+		local bits = {}
+		if e.level then
+			local _, dc = QL.QuestDifficulty(e.level, ctx.level)
+			bits[#bits + 1] = (dc and hex({ dc[1], dc[2], dc[3] }) or "") .. L("Lv %d"):format(e.level) .. (dc and "|r" or "")
+		end
+		bits[#bits + 1] = e.here and (hex(C.accent) .. L("This quest") .. "|r") or L(STATUS_WORD[e.status] or "")
+		if e.status ~= "done" then
+			local xp = QL.QuestXPAt and QL.QuestXPAt(e.id, ctx.level)
+			if xp and xp > 0 then bits[#bits + 1] = QL.XPText(xp) end
+		end
+		local giver = QL.QuestStarter and QL.QuestStarter(e.id)
+		if type(giver) == "table" and giver.name and e.status ~= "done" then bits[#bits + 1] = L("From") .. " " .. giver.name end
+		r.sub:SetText(table.concat(bits, "  ·  "))
+		r:Show()
+		y = y + CHAIN_ROW
+	end
+	-- the chain tree in QuestLineage's window
+	local b = card.chainTreeBtn
+	b:ClearAllPoints()
+	b:SetPoint("TOPLEFT", PAD, -(y + 6))
+	b:SetLabel(L("Show the chain tree"))
+	b:Show()
+	card.chainShown = list
+	return y - 34 + 44, chain
 end
 
 -- The NPC's quest list ---------------------------------------------------------------------------------
@@ -1445,15 +1728,25 @@ function QL.ShowQuestCardMode(mode, id)
 	-- tabs: a quest on offer with a story gets "Quest | Story"
 	local story = mode == "detail" and ((known and QL.QuestDescription(id)) or call(GetQuestText)) or nil
 	if story == "" then story = nil end
-	if mode ~= "detail" or not story then card.tab = "quest" end
+	local has = { quest = true, story = story ~= nil, chain = summary and true or false }
+	if not has[card.tab or "quest"] then card.tab = "quest" end
 	local tab = card.tab or "quest"
-	local showTabs = story ~= nil
-	for i, b in ipairs(card.tabs) do
-		b:SetShown(showTabs)
-		b:SetLabel(L(b.key == "quest" and "Quest" or "Story"))
+	local showTabs = has.story or has.chain
+	local slot = 0
+	for _, b in ipairs(card.tabs) do
+		local on = showTabs and has[b.key]
+		b:SetShown(on)
+		if b.key == "chain" then
+			b:SetLabel(summary and (L("Chain") .. "  " .. ("%d/%d"):format(summary.index, summary.total)) or L("Chain"))
+		else
+			b:SetLabel(L(b.key == "quest" and "Quest" or "Story"))
+		end
 		b:SetActive(b.key == tab)
 		b:ClearAllPoints()
-		b:SetPoint("TOPLEFT", card.hero, "BOTTOMLEFT", 4 + (i - 1) * 112, -12)
+		if on then
+			b:SetPoint("TOPLEFT", card.hero, "BOTTOMLEFT", 4 + slot * 112, -12)
+			slot = slot + 1
+		end
 	end
 	local bodyTop = card.heroH + HEAD_ROW + (showTabs and 54 or 14)
 	card.scroll:ClearAllPoints()
@@ -1467,6 +1760,8 @@ function QL.ShowQuestCardMode(mode, id)
 	local s = card.sections
 	for _, sec in pairs(s) do sec:Hide() end
 	card.routeBtn:Hide()
+	card.taskShown, card.chainShown = nil, nil
+	card.chainMore.text:SetText(L("Chain") .. " ›")
 	local function place(sec, text, extra)
 		if not text or text == "" then sec:Hide(); return end
 		sec:ClearAllPoints()
@@ -1485,12 +1780,25 @@ function QL.ShowQuestCardMode(mode, id)
 		local any, extra = itemTiles(s.rewards, mode)
 		if any then place(s.rewards, true, extra) end
 	end
+	-- the task rows in the tasks section (its body text stays empty)
+	local function tasks(head)
+		s.tasks.head:SetText(L(head))
+		s.tasks.body:SetText("")
+		local list = QL.CardTaskList(id, mode, ctx)
+		if #list == 0 then return end
+		place(s.tasks, true, drawTaskRows(list))
+	end
 	local function talk(text)
 		s.talk.head:SetText(npc and L("%s SAYS"):format(npc:upper()) or L("THE NPC SAYS"))
 		place(s.talk, text)
 	end
 
-	if mode == "detail" and tab == "story" then
+	if tab == "chain" and summary then
+		place(s.chain, true, QL.DrawCardChain(id, ctx, summary) + 6)
+		card.chainMore:Hide()
+		s.chainList.body:SetText("")
+		place(s.chainList, true, (drawChainRows(id, ctx)))
+	elseif mode == "detail" and tab == "story" then
 		s.story.head:SetText(L("STORY"))
 		s.story.body:SetTextColor(C.text[1], C.text[2], C.text[3], 1)
 		place(s.story, story)
@@ -1512,21 +1820,19 @@ function QL.ShowQuestCardMode(mode, id)
 			card.routeBtn:Show()
 		end
 		place(s.objective, (known and QL.UseTurkish() and QL.QuestObjectives(id)) or call(GetObjectiveText) or (known and QL.QuestObjectives(id)))
-		s.tasks.head:SetText(L("WHAT TO DO"))
-		place(s.tasks, QL.CardTasks(id, known))
+		tasks("WHAT TO DO")
 		items("REWARDS")
-		if summary then place(s.chain, true, QL.DrawCardChain(id, ctx, summary) + 6) end
+		if summary then place(s.chain, true, QL.DrawCardChain(id, ctx, summary) + 6); card.chainMore:Show() end
 	elseif mode == "progress" then
-		if summary then place(s.chain, true, QL.DrawCardChain(id, ctx, summary) + 6) end
-		s.tasks.head:SetText(L("OBJECTIVES"))
-		place(s.tasks, liveTasks(id, ctx))
+		if summary then place(s.chain, true, QL.DrawCardChain(id, ctx, summary) + 6); card.chainMore:Show() end
+		tasks("OBJECTIVES")
 		items("TO HAND IN")
 		-- WoWTR's Turkish first (the game's window shows it; the client's function gives English)
 		talk((known and QL.QuestText(id, "Progress")) or call(rawget(_G, "GetProgressText")))
 	else
 		items("REWARDS")
 		talk((known and QL.QuestText(id, "Completion")) or call(rawget(_G, "GetRewardText")))
-		if summary then place(s.chain, true, QL.DrawCardChain(id, ctx, summary) + 6) end
+		if summary then place(s.chain, true, QL.DrawCardChain(id, ctx, summary) + 6); card.chainMore:Show() end
 	end
 
 	QL.RefreshCardFooter()

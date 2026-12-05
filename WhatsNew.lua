@@ -46,7 +46,6 @@ QL.WHATS_NEW = {
 
 -- "NEW" dots on the features themselves (QL.NewDot): a key per spot, shown for this version only
 QL.NEW_SPOTS = {
-	nearbyTab = { version = "0.2.6", tip = "The quests around you, nearest first" },
 	optionsQuestie = { version = "0.2.6", tip = "Plans follow Questie's list of available quests" },
 }
 

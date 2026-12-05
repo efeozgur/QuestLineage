@@ -21,6 +21,8 @@ Needs Pillow. White on transparent, 64x64; the game tints them (muted, or the ac
   gear.tga         the settings gear (the current quest window's settings button)
   ozgurx.tga       the author's mark (in colour): "OX" on a dark disc with a teal -> violet rim
   step_*.tga       the Steps window: skip, pin, check, chev (down), chev_r (right), cross, up (double chevron)
+  route_*.tga      the route line's marks: sparkle, foot_l / foot_r, chev, diamond (pointing up)
+                   (python tools/make_icons.py --route-marks draws only these)
 """
 import os
 from PIL import Image, ImageDraw
@@ -607,8 +609,50 @@ def step_icons():
     save(img, "step_up.tga")
 
 
+def route_marks():
+    """The route line's marks (white, tinted in game; drawn pointing up, the way the line runs, like
+    arrow.tga): a four-pointed sparkle, a left and a right footprint, a chevron and a diamond bead."""
+    import math
+    img, d = canvas()
+    pts = []
+    for i in range(8):
+        a = i * math.pi / 4 - math.pi / 2
+        r = 30 if i % 2 == 0 else 7
+        pts.append((32 + r * math.cos(a), 32 + r * math.sin(a)))
+    poly(d, pts)
+    d.ellipse((s(27), s(27), s(37), s(37)), fill=W)
+    save(img, "route_sparkle.tga")
+
+    for side, name in ((1, "route_foot_l.tga"), (-1, "route_foot_r.tga")):
+        img, d = canvas()
+        def x(v):  # a right foot is the left one mirrored
+            return v if side == 1 else 64 - v
+        # the sole, wider at the toes, leaning to the inside; the heel apart below it
+        d.ellipse(sorted_box(x(24), 4, x(48), 32), fill=W)   # the ball and toes, to the inside
+        d.ellipse(sorted_box(x(19), 18, x(39), 42), fill=W)  # the arch, to the outside
+        d.ellipse(sorted_box(x(20), 42, x(36), 60), fill=W)  # the heel
+        save(img, name)
+
+    img, d = canvas()
+    d.line([(s(10), s(44)), (s(32), s(16)), (s(54), s(44))], fill=W, width=s(11), joint="curve")
+    save(img, "route_chev.tga")
+
+    img, d = canvas()
+    poly(d, [(32, 4), (52, 32), (32, 60), (12, 32)])
+    save(img, "route_diamond.tga")
+
+
+def sorted_box(x0, y0, x1, y1):
+    return (s(min(x0, x1)), s(y0), s(max(x0, x1)), s(y1))
+
+
 if __name__ == "__main__":
+    import sys
     os.makedirs(OUT, exist_ok=True)
+    if "--route-marks" in sys.argv:  # only the route line's marks
+        route_marks()
+        sys.exit(0)
+    route_marks()
     step_icons()
     gather_ore()
     gather_herb()

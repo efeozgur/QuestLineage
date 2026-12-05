@@ -809,8 +809,6 @@ end
 function QL.AdventureStartWith(ids, steps)
 	local win = rawget(_G, "QuestLineageFrame")
 	local function begin()
-		QL.Set("currentQuest", true)
-		QL.Set("currentLogFilter", "route")
 		if QL.StartRoute(ids, false, nil, steps) == false then return end
 		page.plan = nil
 		if win then win:Hide() end
@@ -827,8 +825,6 @@ function QL.AdventureStartWith(ids, steps)
 		text = text .. "\n\n" .. L("%d routes are kept already: delete one under My routes to start a new one."):format(QL.MAX_ROUTES or 10)
 	end
 	QL.Theme.Confirm(L("A ROUTE IS RUNNING"), text, L("Add to the route"), function()
-		QL.Set("currentQuest", true)
-		QL.Set("currentLogFilter", "route")
 		QL.MergeIntoRoute(ids, steps)
 		page.plan = nil
 		if win then win:Hide() end
@@ -923,7 +919,7 @@ local function drawMap(plan)
 			else
 				local t
 				if piece.kind == "dot" then nd = nd + 1; t = mapTexture("dot", nd)
-				else na = na + 1; t = mapTexture("arrow", na); if t.SetRotation then t:SetRotation(piece.angle or 0) end end
+				else na = na + 1; t = mapTexture("arrow", na); if QL.RoutePieceTexture then QL.RoutePieceTexture(t, piece) end end
 				t:SetSize(piece.size, piece.size)
 				t:SetVertexColor(c[1], c[2], c[3], piece.alpha * fade)
 				t:ClearAllPoints()
