@@ -437,6 +437,7 @@ function QL.Command(msg)
 		if QL.ShowRoutesWindow then QL.ShowRoutesWindow() end
 	elseif cmd == "gear" or cmd == "ekipman" then
 		if rest == "test" and QL.GearWindowTest then QL.GearWindowTest()
+		elseif rest:lower():match("^stats") and QL.GearStatsDebug then QL.GearStatsDebug((rest:gsub("^%S+%s*", "")))
 		elseif QL.ShowGearWindow then QL.ShowGearWindow() else QL.Chat(L("The arrow is not loaded: quit the game fully and start it again (new files need a restart).")) end
 	elseif cmd == "npc" then
 		if QL.NpcDebug then QL.NpcDebug(rest) end
@@ -481,6 +482,7 @@ function QL.Command(msg)
 		QL.Chat("/ql isaret <id>  " .. L("whether the quest database calls a quest repeatable (its ! and ? blue)"))
 		QL.Chat("/ql routes  " .. L("your routes: the running one and up to 9 waiting"))
 		QL.Chat("/ql gear  " .. L("your gear against your level, and quest rewards that replace it"))
+		QL.Chat("/ql gear stats [item]  " .. L("what the game gives for an item's stats (to check the gear suggestions)"))
 		QL.Chat("/ql ah [scan|test]  " .. L("gear upgrades at the auction house (open it first)"))
 		QL.Chat("/ql options  " .. L("settings"))
 	else

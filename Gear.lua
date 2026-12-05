@@ -7,7 +7,8 @@
 --   QL.GearMadeFor(f) -> the level an item is made for (required level, else item level - 5)
 --   QL.GearScore(f, stats, classFile) -> item level adjusted by quality, plus the class value of its
 --        stats (comparisons only); second return: whether the stats were known
---   QL.StatValue(stats, classFile) -> the stats weighed for the class (QL.STAT_WEIGHTS), or nil   (pure)
+--   QL.StatValue(stats, classFile, f) -> the stats (and a weapon's damage per second) weighed for the
+--        class (QL.STAT_WEIGHTS), or nil                                                       (pure)
 --   QL.GearAge(f, level, oldAt) -> "ok" | "aging" | "old" | "unknown", levels behind     (pure)
 --   QL.CanUseItem(f, classFile, level) -> usable, preferred armour type                  (pure)
 --   QL.GearUpgradesFor(items, equipped, classFile, level) -> { {item, slot, from, to, gain, later} }  (pure)
@@ -95,29 +96,48 @@ end
 
 local QUALITY_BONUS = { [0] = -8, [1] = -4, [2] = 0, [3] = 4, [4] = 8, [5] = 12 }
 
--- What one point of each stat is worth to a class while levelling (1 = its main stat). Our own rough
--- weights (Classic rules: strength gives warriors, paladins, shamans and druids attack power, agility
--- gives rogues and hunters theirs, intellect and spirit feed casters' mana); one spec per class, no
--- theorycrafting: an estimate, said so where it shows. GetItemStats' keys without ITEM_MOD_ and _SHORT.
+-- What one point of each stat is worth to a class while levelling, against its main stat (1). Our own
+-- weights (2026-12-05), worked out from WoW Forever's published stat rules (Warcraft Tavern's Forever
+-- stats guide): Strength gives 2 attack power to Warriors, Paladins, Shamans and Druids and 1 to the
+-- others; Agility 2 ranged attack power to Hunters, 1 attack power to Rogues and Hunters, crit (1% per
+-- 20 for Warriors, Paladins, Shamans, Druids, per 29 Rogues, per 53 Hunters); 14 attack power = 1 DPS,
+-- so 1 weapon DPS is worth 14 attack power (the main hand; an off-hand weapon half). 1% crit is taken as
+-- about 10 attack power at levelling gear. Casters: spell damage is their main stat (Intellect feeds
+-- mana and a little crit, Spirit regen; levelling keeps some Stamina); a wand's DPS counts for the
+-- wanding between casts. One profile per class, no theorycrafting: an estimate, said so where it shows.
+-- Keys: GetItemStats' names without ITEM_MOD_ and _SHORT (as WoW Forever 1.60.1 gives them, checked in
+-- game with /ql gear stats), plus DPS (a melee weapon's ITEM_MOD_DAMAGE_PER_SECOND), RANGED_DPS (a bow,
+-- gun, crossbow or thrown weapon's) and WAND_DPS (a wand's). Crit, hit, haste and expertise are not
+-- weighed until their keys are seen in game.
 -- A weighed point counts as one item level (STAT_POINT), so two items of one level differ by their stats.
 QL.STAT_WEIGHTS = {
-	WARRIOR = { STRENGTH = 1, AGILITY = 0.6, STAMINA = 0.5, SPIRIT = 0.05, ATTACK_POWER = 0.5 },
-	ROGUE = { AGILITY = 1, STRENGTH = 0.45, STAMINA = 0.4, ATTACK_POWER = 0.45 },
-	HUNTER = { AGILITY = 1, INTELLECT = 0.35, STAMINA = 0.4, SPIRIT = 0.1, STRENGTH = 0.05, ATTACK_POWER = 0.2, RANGED_ATTACK_POWER = 0.45 },
-	PALADIN = { STRENGTH = 1, INTELLECT = 0.5, STAMINA = 0.5, SPIRIT = 0.3, AGILITY = 0.3, ATTACK_POWER = 0.45,
-		SPELL_POWER = 0.5, SPELL_DAMAGE_DONE = 0.5, SPELL_HEALING_DONE = 0.4, MANA_REGENERATION = 1 },
-	SHAMAN = { INTELLECT = 0.8, STRENGTH = 0.7, STAMINA = 0.5, AGILITY = 0.4, SPIRIT = 0.3, ATTACK_POWER = 0.35,
-		SPELL_POWER = 0.7, SPELL_DAMAGE_DONE = 0.7, SPELL_HEALING_DONE = 0.5, MANA_REGENERATION = 1.5 },
-	DRUID = { INTELLECT = 0.7, STRENGTH = 0.6, AGILITY = 0.6, STAMINA = 0.5, SPIRIT = 0.5, ATTACK_POWER = 0.35,
-		SPELL_POWER = 0.7, SPELL_DAMAGE_DONE = 0.7, SPELL_HEALING_DONE = 0.5, MANA_REGENERATION = 1.5 },
-	PRIEST = { INTELLECT = 1, SPIRIT = 0.9, STAMINA = 0.5, SPELL_POWER = 0.9, SPELL_DAMAGE_DONE = 0.9, SPELL_HEALING_DONE = 0.7, MANA_REGENERATION = 2 },
-	MAGE = { INTELLECT = 1, SPIRIT = 0.6, STAMINA = 0.5, SPELL_POWER = 1, SPELL_DAMAGE_DONE = 1, MANA_REGENERATION = 1.5 },
-	WARLOCK = { INTELLECT = 0.8, STAMINA = 0.7, SPIRIT = 0.5, SPELL_POWER = 1, SPELL_DAMAGE_DONE = 1, MANA_REGENERATION = 1.2 },
+	WARRIOR = { STRENGTH = 1, AGILITY = 0.4, STAMINA = 0.3, SPIRIT = 0.05, ATTACK_POWER = 0.5, DPS = 7, RANGED_DPS = 0.2 },
+	ROGUE = { AGILITY = 1, STRENGTH = 0.75, STAMINA = 0.3, ATTACK_POWER = 0.75, DPS = 6.5, RANGED_DPS = 0.2 },
+	HUNTER = { AGILITY = 1, INTELLECT = 0.35, STAMINA = 0.35, SPIRIT = 0.1, STRENGTH = 0.05, ATTACK_POWER = 0.05,
+		RANGED_ATTACK_POWER = 0.45, DPS = 0.4, RANGED_DPS = 6 },
+	PALADIN = { STRENGTH = 1, AGILITY = 0.4, INTELLECT = 0.5, STAMINA = 0.3, SPIRIT = 0.15, ATTACK_POWER = 0.5,
+		SPELL_POWER = 0.6, SPELL_DAMAGE_DONE = 0.6, HOLY_DAMAGE_DONE = 0.6, SPELL_HEALING_DONE = 0.3, MANA_REGENERATION = 1, DPS = 7 },
+	SHAMAN = { STRENGTH = 1, INTELLECT = 0.9, AGILITY = 0.4, STAMINA = 0.3, SPIRIT = 0.15, ATTACK_POWER = 0.5,
+		SPELL_POWER = 0.6, SPELL_DAMAGE_DONE = 0.6, NATURE_DAMAGE_DONE = 0.5, FIRE_DAMAGE_DONE = 0.3, FROST_DAMAGE_DONE = 0.3,
+		SPELL_HEALING_DONE = 0.3, MANA_REGENERATION = 1.2, DPS = 7 },
+	DRUID = { STRENGTH = 1, AGILITY = 0.8, INTELLECT = 0.6, SPIRIT = 0.4, STAMINA = 0.35, ATTACK_POWER = 0.5,
+		SPELL_POWER = 0.5, SPELL_DAMAGE_DONE = 0.5, NATURE_DAMAGE_DONE = 0.4, ARCANE_DAMAGE_DONE = 0.3,
+		SPELL_HEALING_DONE = 0.3, MANA_REGENERATION = 1, DPS = 0.3 },
+	MAGE = { SPELL_POWER = 1, SPELL_DAMAGE_DONE = 1, FROST_DAMAGE_DONE = 0.8, FIRE_DAMAGE_DONE = 0.6, ARCANE_DAMAGE_DONE = 0.4,
+		INTELLECT = 0.45, STAMINA = 0.35, SPIRIT = 0.15, MANA_REGENERATION = 1, WAND_DPS = 1.5 },
+	PRIEST = { SPELL_POWER = 1, SPELL_DAMAGE_DONE = 1, SHADOW_DAMAGE_DONE = 0.8, HOLY_DAMAGE_DONE = 0.6, SPELL_HEALING_DONE = 0.6,
+		INTELLECT = 0.45, SPIRIT = 0.35, STAMINA = 0.35, MANA_REGENERATION = 1.5, WAND_DPS = 1.5 },
+	WARLOCK = { SPELL_POWER = 1, SPELL_DAMAGE_DONE = 1, SHADOW_DAMAGE_DONE = 0.9, FIRE_DAMAGE_DONE = 0.5,
+		STAMINA = 0.45, INTELLECT = 0.35, SPIRIT = 0.3, MANA_REGENERATION = 1, WAND_DPS = 1.5 },
 }
 local STAT_POINT = 1
+-- the equip locations whose damage per second is a ranged weapon's (a wand is subclass 19)
+local RANGED_LOC = { INVTYPE_RANGED = true, INVTYPE_RANGEDRIGHT = true, INVTYPE_THROWN = true }
 
 -- Pure: the stats weighed for the class; nil when the stats are not known (or the class is not).
-function QL.StatValue(stats, classFile)
+-- f (optional): the item's facts, which tell a weapon's damage per second apart: a melee weapon's (an
+-- off-hand one at half), a ranged weapon's, a wand's.
+function QL.StatValue(stats, classFile, f)
 	local w = QL.STAT_WEIGHTS[classFile or ""]
 	if type(stats) ~= "table" or not w then return nil end
 	local sum = 0
@@ -125,7 +145,19 @@ function QL.StatValue(stats, classFile)
 		local n = tonumber(v)
 		if n and n ~= 0 and type(key) == "string" then
 			local name = key:gsub("^ITEM_MOD_", ""):gsub("_SHORT$", "")
-			local weight = w[name]
+			local weight
+			if name == "DAMAGE_PER_SECOND" then
+				local loc = type(f) == "table" and f.loc or nil
+				if loc and RANGED_LOC[loc] then
+					weight = (f.sub == 19) and (w.WAND_DPS or 0) or (w.RANGED_DPS or 0)
+				elseif loc == "INVTYPE_WEAPONOFFHAND" then
+					weight = (w.DPS or 0) * 0.5
+				else
+					weight = w.DPS or 0
+				end
+			else
+				weight = w[name]
+			end
 			if weight then sum = sum + n * weight end
 		end
 	end
@@ -230,7 +262,7 @@ end
 function QL.GearScore(f, stats, classFile)
 	if not f or not f.ilvl then return nil end
 	local base = f.ilvl + (QUALITY_BONUS[f.quality or 1] or 0)
-	local value = QL.StatValue(stats or f.stats, classFile)
+	local value = QL.StatValue(stats or f.stats, classFile, f)
 	if not value then return base, false end
 	return base + value * STAT_POINT, true
 end
@@ -328,7 +360,7 @@ function QL.GearUpgradesFor(items, equipped, classFile, level)
 			if slot and mine >= worst + margin then
 				seen[item] = true
 				out[#out + 1] = { item = item, slot = slot, from = equipped[slot], to = f, gain = mine - worst, score = new,
-					value = newKnown and QL.StatValue(stats, classFile) or nil,
+					value = newKnown and QL.StatValue(stats, classFile, f) or nil,
 					later = (f.req and level and f.req > level) and f.req or nil, lighter = not preferred }
 			end
 		end
@@ -1208,7 +1240,7 @@ local function fillItemCard(c, facts, slot, item, link, tagText, tagCol, compare
 	if made then bits[#bits + 1] = L("for Lv %d"):format(made) end
 	-- what its stats are worth to your class (QL.STAT_WEIGHTS: an estimate)
 	local own = statsOf(item, link)
-	local value = own and QL.StatValue(own, class)
+	local value = own and QL.StatValue(own, class, facts)
 	if value and value > 0 then bits[#bits + 1] = L("class value %d"):format(math.floor(value + 0.5)) end
 	c.sub:SetText(table.concat(bits, "  ·  "))
 	c.classValue = value
@@ -1659,6 +1691,111 @@ function QL.ShowGearWindow()
 	return win
 end
 
+-- /ql gear stats [item link]: what this client gives for an item's stats, to check the stat weights'
+-- keys in game (WoW Forever's keys were not documented anywhere). With a link (Shift-click an item into
+-- the chat line after the command): its GetItemStats table (both the old and the C_Item function), each
+-- key with the client's own name for it and whether QL.STAT_WEIGHTS knows it, and the item's tooltip
+-- lines (where weapon damage, speed and equip effects stand). Without one: every worn item's stats.
+local function statsDebugItem(link, slot, withTooltip)
+	local chat = QL.Chat
+	local name = link:match("%[(.-)%]") or link
+	chat(("— %s%s"):format(slot and (QL.GearSlotLabel(slot) .. ": ") or "", name))
+	local cls = classFile()
+	local weights = QL.STAT_WEIGHTS[cls or ""] or {}
+	local facts = QL.ItemFacts and QL.ItemFacts(link) or nil
+	-- a weapon's damage per second: the weight its kind gets (melee, off hand at half, ranged, wand)
+	local function dpsWeight()
+		local v = QL.StatValue({ ITEM_MOD_DAMAGE_PER_SECOND_SHORT = 1 }, cls, facts)
+		return v and ("weight " .. v .. " as " .. tostring(facts and facts.loc or "?")) or "no weight"
+	end
+	local function dump(label, fn)
+		if type(fn) ~= "function" then chat(("  %s: not on this client"):format(label)); return end
+		local ok, st = pcall(fn, link)
+		if not ok then chat(("  %s: error %s"):format(label, tostring(st))); return end
+		if type(st) ~= "table" then chat(("  %s: nothing (%s)"):format(label, type(st))); return end
+		local keys = {}
+		for k in pairs(st) do keys[#keys + 1] = k end
+		table.sort(keys)
+		if #keys == 0 then chat(("  %s: an empty table"):format(label)); return end
+		chat(("  %s: %d keys"):format(label, #keys))
+		for _, k in ipairs(keys) do
+			local short = tostring(k):gsub("^ITEM_MOD_", ""):gsub("_SHORT$", "")
+			local shown = rawget(_G, k)
+			local known = weights[short] and ("weight " .. weights[short]) or "no weight"
+			if short == "DAMAGE_PER_SECOND" then known = dpsWeight() end
+			chat(("    %s = %s  (%s; %s)"):format(tostring(k), tostring(st[k]), type(shown) == "string" and shown or "no global name", known))
+		end
+	end
+	dump("GetItemStats", rawget(_G, "GetItemStats"))
+	-- what it all comes to for this class (the gear window's "class value")
+	local getStats = rawget(_G, "GetItemStats")
+	if type(getStats) == "function" then
+		local ok, st = pcall(getStats, link)
+		local v = ok and QL.StatValue(st, cls, facts) or nil
+		if v then chat(("  class value for %s: %.1f%s"):format(tostring(cls), v, facts and facts.ilvl and ("  ·  item level " .. facts.ilvl) or "")) end
+	end
+	-- the C_Item one only when it says something else (on Forever both give the same table)
+	local CI = rawget(_G, "C_Item")
+	local ciFn = type(CI) == "table" and CI.GetItemStats or nil
+	local same = false
+	if type(ciFn) == "function" and type(getStats) == "function" then
+		local ok1, a = pcall(getStats, link)
+		local ok2, b = pcall(ciFn, link)
+		if ok1 and ok2 and type(a) == "table" and type(b) == "table" then
+			same = true
+			for k, v in pairs(a) do if b[k] ~= v then same = false end end
+			for k, v in pairs(b) do if a[k] ~= v then same = false end end
+		end
+	end
+	if same then chat("  C_Item.GetItemStats: the same") else dump("C_Item.GetItemStats", ciFn) end
+	if not withTooltip then return end
+	-- the tooltip's lines: C_TooltipInfo where the client has it
+	local TI = rawget(_G, "C_TooltipInfo")
+	if type(TI) == "table" and type(TI.GetHyperlink) == "function" then
+		local ok, data = pcall(TI.GetHyperlink, link)
+		if ok and type(data) == "table" and type(data.lines) == "table" then
+			chat(("  tooltip (C_TooltipInfo): %d lines"):format(#data.lines))
+			for i, l in ipairs(data.lines) do
+				local left = type(l) == "table" and l.leftText or nil
+				local right = type(l) == "table" and l.rightText or nil
+				if left or right then chat(("    %d. %s%s"):format(i, tostring(left or ""), right and right ~= "" and ("  |  " .. right) or "")) end
+			end
+			return
+		end
+		chat("  tooltip (C_TooltipInfo): nothing")
+	else
+		chat("  C_TooltipInfo.GetHyperlink: not on this client")
+	end
+end
+
+function QL.GearStatsDebug(arg)
+	local chat = QL.Chat
+	local build = rawget(_G, "GetBuildInfo")
+	if type(build) == "function" then
+		local ok, v, b, d, iface = pcall(build)
+		if ok then chat(("QuestLineage gear stats · client %s (%s) · interface %s · class %s"):format(tostring(v), tostring(b), tostring(iface), tostring(classFile()))) end
+	end
+	arg = type(arg) == "string" and arg or ""
+	local link = arg:match("|H(item:[^|]+)|h") and arg:match("(|c%x+|Hitem:.-|h|r)") or arg:match("(|Hitem:.-|h)")
+	if not link then
+		local id = tonumber(arg:match("^%s*(%d+)%s*$"))
+		if id then link = "item:" .. id end
+	end
+	if link then
+		statsDebugItem(link, nil, true)
+		return
+	end
+	local getLink = rawget(_G, "GetInventoryItemLink")
+	if type(getLink) ~= "function" then chat("GetInventoryItemLink: not on this client"); return end
+	local n = 0
+	for _, s in ipairs(QL.GEAR_SLOTS) do
+		local ok, lk = pcall(getLink, "player", s[1])
+		if ok and type(lk) == "string" then n = n + 1; statsDebugItem(lk, s[1], false) end
+	end
+	if n == 0 then chat("nothing worn") end
+	chat(QL.L("For one item with its tooltip: /ql gear stats, then Shift-click the item into the chat line."))
+end
+
 -- /ql gear test: what the client really holds for the window's texts (when a text does not show)
 function QL.GearWindowTest()
 	if not win or not win:IsShown() then QL.ShowGearWindow() end
@@ -1717,6 +1854,8 @@ function QL.GearCharacterShown()
 	local cf = rawget(_G, "CharacterFrame")
 	if not cf then return end
 	if win and win:IsShown() and not win.docked then return end -- opened by hand (or at the auction house): left where it is
+	-- the character window (C) always opens it on the Slots tab (the user's call, 2026-12-05)
+	if not (win and win:IsShown()) then QL.DB().gearTab = "slots" end
 	if not QL.ShowGearWindow() then return end
 	win.docked = true
 	placeDocked(cf)

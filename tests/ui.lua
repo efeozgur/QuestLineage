@@ -2783,6 +2783,25 @@ do
 	Check(QL.gearWindow and QL.gearWindow.shown, "/ql gear opens the gear window")
 	Check(QL.gearWindowCounts and QL.gearWindowCounts.empty > 0, "empty slots are counted")
 	QL.Command("gear test")
+	-- /ql gear stats: the client's stat keys for an item (and every worn one), with our weights' match
+	do
+		local said = {}
+		local realChat = QL.Chat
+		QL.Chat = function(s) said[#said + 1] = s end
+		local realStats, realLink = rawget(_G, "GetItemStats"), rawget(_G, "GetInventoryItemLink")
+		GetItemStats = function() return { ITEM_MOD_STRENGTH_SHORT = 3, ITEM_MOD_CRIT_RATING_SHORT = 1 } end
+		GetInventoryItemLink = function(_, slot) if slot == 16 then return "|cff1eff00|Hitem:900::::|h[Old Sword]|h|r" end end
+		QL.Command("gear stats |cff1eff00|Hitem:900::::|h[Old Sword]|h|r")
+		local all = table.concat(said, " / ")
+		Check(all:find("ITEM_MOD_STRENGTH_SHORT = 3", 1, true), "the key and its value: " .. all)
+		Check(all:find("weight 1", 1, true), "with our weight for it (a warrior's strength)")
+		Check(all:find("ITEM_MOD_CRIT_RATING_SHORT = 1", 1, true) and all:find("no weight", 1, true), "and a key we do not weigh yet")
+		said = {}
+		QL.Command("gear stats")
+		Check(table.concat(said, " / "):find("Old Sword", 1, true), "without a link: every worn item")
+		GetItemStats, GetInventoryItemLink = realStats, realLink
+		QL.Chat = realChat
+	end
 	-- a changed item is never left on the slots: the worn signature is checked while the window shows,
 	-- even when the game's equipment event is missed
 	do
@@ -2813,8 +2832,10 @@ do
 		CharacterFrame.GetRight = function() return 400 end
 		Check(QL.HookCharacterGear(), "hooked onto the character window")
 		CharacterFrame:Hide() -- a new mock frame starts shown
+		QL.DB().gearTab = "upgrades" -- left on another tab last time
 		CharacterFrame:Show()
 		Check(QL.gearWindow.shown, "the character window opens the gear window")
+		Eq(QL.gearWindowTab, "slots", "always on the Slots tab")
 		Eq(QL.gearWindow.docked, true, "docked to it")
 		Eq(QL.gearWindow.point[2], CharacterFrame, "on its side")
 		CharacterFrame:Hide()
@@ -3624,7 +3645,7 @@ do
 	Check(w and w.shown, "the window shows")
 	Eq(QL.whatsNewShown.index, 1, "on the first page")
 	Eq(w.title.text, "QuestLineage has been updated", "its heading")
-	Eq(w.slideTitle.text, "Follows Questie", "the first page's title: the release's headline")
+	Eq(w.slideTitle.text, "A new look", "the first page's title: the release's headline")
 	Check(n <= 4, "four pages at most")
 	for _, sl in ipairs(QL.WHATS_NEW.slides) do Check(#sl.points >= 2 and #sl.points <= 3, "two or three short points: " .. sl.title) end
 	Check(w.points[1].text.text ~= "", "with its points")
@@ -3642,14 +3663,14 @@ do
 	QL.WhatsNewGo(n)
 	Eq(QL.whatsNewShown.index, n, "the last page (the rest)")
 	-- "Try it" opens the feature, the window steps aside, seen
-	local realOptions, opened = QL.OpenOptions, nil
-	QL.OpenOptions = function(page) opened = page end
+	local realGear, opened = QL.ShowGearWindow, nil
+	QL.ShowGearWindow = function() opened = "gear" end
 	Eq(w.try.shown, true, "this page can be tried")
 	w.try.scripts.OnClick(w.try)
-	Eq(opened, "tracking", "Try it opens the quest window's settings")
+	Eq(opened, "gear", "Try it opens the gear window")
 	Eq(w.shown, false, "the pages step aside")
 	Eq(QuestLineageDB.whatsNewSeen, QL.WHATS_NEW.version, "seen")
-	QL.OpenOptions = realOptions
+	QL.ShowGearWindow = realGear
 	-- /ql news opens them again on the same page
 	QL.Command("news")
 	Eq(w.shown, true, "/ql news opens them")
@@ -3705,7 +3726,7 @@ do
 		local b = _G["QuestLineageOptionsPage" .. i]
 		if b and b.newDot then found = found + 1; side = b end
 	end
-	Eq(found, 1, "the settings page with this version's new setting is marked new (Route)")
+	Eq(found, 2, "the settings pages with this version's new settings are marked new (Route, Gear)")
 	Eq(side.newDot.shown, true, "shown after an update")
 	side.newDot.scripts.OnEnter(side.newDot)
 	side.newDot.scripts.OnLeave(side.newDot)

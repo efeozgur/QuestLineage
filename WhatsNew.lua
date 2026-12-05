@@ -18,35 +18,41 @@ local L = QL.L
 local MEDIA = "Interface\\AddOns\\QuestLineage\\Media\\"
 
 QL.WHATS_NEW = {
-	version = "0.2.6",
+	version = "0.3.0",
 	slides = {
-		{ tag = "new", title = "Follows Questie", icon = "nav_quests",
+		{ tag = "new", title = "A new look", icon = "nav_home", chips = { "Home", "Plan", "Quests" },
 			points = {
-				"With Questie loaded, plans and routes only offer the quests it draws a ! for: no more holiday quests or givers who are not there.",
-				"A route drops a quest that can no longer be taken, and says so.",
-				"/ql questie shows what it finds; a switch in the settings turns it off.",
+				"One look everywhere: deep navy, rounded cards, one gold accent, and a rail on the left of the main window.",
+				"Home, Plan, Quests, Chains, Dungeons, Loot and Search each have their own page, with details on the right.",
+				"The settings window, the arrow, the Where? bar and the NPC card share the same look.",
+			},
+			try = function() if QL.ToggleWindow then QL.ToggleWindow() end end },
+		{ tag = "new", title = "The steps window", icon = "nav_plan", chips = { "Route", "Walk" },
+			points = {
+				"A route one step at a time: who to see, what to do with ticks, what comes next and the work close by.",
+				"The line on the maps goes only to the next point, along the way you would walk; five new line styles.",
+				"It takes the old quest window's place; tabs beside it open QuestLineage and the settings.",
 			},
 			try = function() if QL.OpenOptions then QL.OpenOptions("route") end end },
-		{ tag = "new", title = "Quests to hand in", icon = "nav_quests",
+		{ tag = "new", title = "At the NPC", icon = "nav_quests", chips = { "Quest", "Chain" },
 			points = {
-				"The list shows the zone first, with Map and Way buttons that open the map on the turn-in and draw the road.",
-				"Walking into a city lists what you can hand in there.",
-				"Rescue and escort quests say you may have to wait for the person to appear.",
-			},
-			try = function() if QL.ShowMyQuests then QL.ShowMyQuests() end end },
-		{ tag = "new", title = "Nearby quests and new skills", icon = "svc_more",
+				"The NPC card in the new look, with Quest, Story and Chain tabs: the whole chain in order.",
+				"Every task with its picture, counter, zone and how far it is; a click shows it on the map.",
+				"Nameplate badges with the counter and a thin progress bar.",
+			} },
+		{ tag = "better", title = "Gear that suits your class", icon = "gear", chips = { "Stats", "DPS" },
 			points = {
-				"Nearby quests: a fifth tab, the quests around you, nearest first.",
-				"After the class trainer: the skills you learned, upgrades against your action bars, Replace and Place.",
-				"The quest list under zone headings, and a Quests | Route tab pair.",
+				"Upgrades weigh the stats your class needs and a weapon's damage per second (an estimate).",
+				"The gear window opens beside the character window on its Slots tab, and at the auction house with a scan button.",
 			},
-			try = function() if QL.OpenOptions then QL.OpenOptions("tracking") end end },
+			try = function() if QL.ShowGearWindow then QL.ShowGearWindow() end end },
 	},
 }
 
 -- "NEW" dots on the features themselves (QL.NewDot): a key per spot, shown for this version only
 QL.NEW_SPOTS = {
-	optionsQuestie = { version = "0.2.6", tip = "Plans follow Questie's list of available quests" },
+	optionsRouteLines = { version = "0.3.0", tip = "Five new route line styles, picked from picture tiles" },
+	optionsGear = { version = "0.3.0", tip = "Gear suggestions weigh your class's stats; the gear window at the auction house" },
 }
 
 local TAGS = { new = "NEW", better = "BETTER", fix = "FIX" }

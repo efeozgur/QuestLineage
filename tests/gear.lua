@@ -115,19 +115,34 @@ QL.DB().gearFilter = nil
 do
 	assert(QL.StatValue({ ITEM_MOD_AGILITY_SHORT = 6 }, 'ROGUE') == 6, 'agility is the main stat of a rogue')
 	assert(QL.StatValue({ ITEM_MOD_SPIRIT_SHORT = 6 }, 'ROGUE') == 0, 'spirit is nothing to a rogue')
-	assert(QL.StatValue({ ITEM_MOD_INTELLECT = 4, ITEM_MOD_SPIRIT_SHORT = 5 }, 'MAGE') == 7, 'intellect 4 + spirit 5 x 0.6 for a mage')
+	assert(math.abs(QL.StatValue({ ITEM_MOD_INTELLECT = 4, ITEM_MOD_SPIRIT_SHORT = 5 }, 'MAGE') - (4 * 0.45 + 5 * 0.15)) < 1e-9, 'intellect and spirit weighed for a mage')
+	assert(QL.StatValue({ ITEM_MOD_FROST_DAMAGE_DONE_SHORT = 10 }, 'MAGE') == 8, 'frost damage (the key Forever gives) counts for a mage')
+	assert(QL.StatValue({ ITEM_MOD_FROST_DAMAGE_DONE_SHORT = 10 }, 'WARRIOR') == 0, 'and nothing for a warrior')
+	-- a weapon's damage per second (the key Forever gives), by what kind of weapon it is
+	local dps = { ITEM_MOD_DAMAGE_PER_SECOND_SHORT = 10 }
+	assert(QL.StatValue(dps, 'WARRIOR', { loc = 'INVTYPE_2HWEAPON' }) == 70, 'a warrior: 1 weapon DPS = 14 attack power = 7 strength')
+	assert(QL.StatValue(dps, 'WARRIOR', { loc = 'INVTYPE_WEAPONOFFHAND' }) == 35, 'an off-hand weapon at half')
+	assert(QL.StatValue(dps, 'HUNTER', { loc = 'INVTYPE_RANGED', sub = 2 }) == 60, 'a hunter values the bow')
+	assert(QL.StatValue(dps, 'HUNTER', { loc = 'INVTYPE_2HWEAPON' }) == 4, 'and a melee weapon little')
+	assert(QL.StatValue(dps, 'MAGE', { loc = 'INVTYPE_RANGEDRIGHT', sub = 19 }) == 15, 'a mage values the wand')
+	assert(QL.StatValue(dps, 'MAGE', { loc = 'INVTYPE_RANGEDRIGHT', sub = 3 }) == 0, 'but not a gun')
+	-- a slow two-hander with more damage beats a same-level one with less for a warrior
+	local axeA = item({ ilvl = 20, req = 15, loc = 'INVTYPE_2HWEAPON', cls = 2, sub = 1 })
+	local better = QL.GearUpgradesFor({ { item = 31, facts = axeA, stats = { ITEM_MOD_DAMAGE_PER_SECOND_SHORT = 14, ITEM_MOD_STRENGTH_SHORT = 2 } } },
+		{ [16] = item({ ilvl = 20, req = 15, loc = 'INVTYPE_2HWEAPON', cls = 2, sub = 1, stats = { ITEM_MOD_DAMAGE_PER_SECOND_SHORT = 12, ITEM_MOD_STRENGTH_SHORT = 5 } }) }, 'WARRIOR', 20)
+	assert(#better == 1 and better[1].slot == 16, 'two more DPS beat three strength for a warrior')
 	assert(QL.StatValue(nil, 'MAGE') == nil and QL.StatValue({}, 'NOBODY') == nil, 'unknown stats or class: nil')
 	local cloak = function(st) return item({ ilvl = 20, req = 15, loc = 'INVTYPE_CLOAK', cls = 4, sub = 1 }) end
 	local worn = { [15] = item({ ilvl = 20, req = 15, loc = 'INVTYPE_CLOAK', cls = 4, sub = 1, stats = { ITEM_MOD_STAMINA_SHORT = 3 } }) }
 	-- the same level: the agility cloak beats the worn stamina one for a rogue, the spirit one does not
 	local agi = QL.GearUpgradesFor({ { item = 11, facts = cloak(), stats = { ITEM_MOD_AGILITY_SHORT = 6 } } }, worn, 'ROGUE', 20)
 	assert(#agi == 1 and agi[1].slot == 15, 'an agility cloak of the same level is an upgrade for a rogue')
-	assert(math.abs(agi[1].gain - (6 - 1.2)) < 1e-6, 'gain = 6 agility - 3 stamina x 0.4: ' .. tostring(agi[1].gain))
+	assert(math.abs(agi[1].gain - (6 - 3 * 0.3)) < 1e-6, 'gain = 6 agility - 3 stamina x 0.3: ' .. tostring(agi[1].gain))
 	assert(agi[1].value == 6, 'its class value')
 	local spi = QL.GearUpgradesFor({ { item = 12, facts = cloak(), stats = { ITEM_MOD_SPIRIT_SHORT = 6 } } }, worn, 'ROGUE', 20)
 	assert(#spi == 0, 'a spirit cloak is no upgrade for a rogue')
-	local mspi = QL.GearUpgradesFor({ { item = 13, facts = cloak(), stats = { ITEM_MOD_SPIRIT_SHORT = 6, ITEM_MOD_INTELLECT_SHORT = 2 } } }, worn, 'MAGE', 20)
-	assert(#mspi == 1, 'but it is for a mage')
+	local mspi = QL.GearUpgradesFor({ { item = 13, facts = cloak(), stats = { ITEM_MOD_SPIRIT_SHORT = 6, ITEM_MOD_INTELLECT_SHORT = 8 } } }, worn, 'MAGE', 20)
+	assert(#mspi == 1, 'but an intellect and spirit one is for a mage')
 	-- a higher level with useless stats loses to the right stats a little lower
 	local list = {
 		{ item = 14, facts = item({ ilvl = 24, req = 19, loc = 'INVTYPE_CLOAK', cls = 4, sub = 1 }), stats = { ITEM_MOD_STAMINA_SHORT = 2, ITEM_MOD_SPIRIT_SHORT = 7 } },
