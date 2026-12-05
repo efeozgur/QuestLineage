@@ -1367,7 +1367,8 @@ end
 function QL.ToggleWindow(keepPage)
 	if not ensureWindow() then return end
 	if win:IsShown() then win:Hide(); return end
-	if not keepPage then QL.DB().page = "home" end
+	-- Home on its Home tab (not the Browse / Current / Recent tab left last time)
+	if not keepPage then QL.DB().page = "home"; QL.DB().homeTab = "home" end
 	win:Show()
 end
 

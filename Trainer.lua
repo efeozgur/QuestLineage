@@ -81,6 +81,7 @@ local function money(v)
 	end
 	return ("%dg %ds %dc"):format(math.floor(v / 10000), math.floor(v / 100) % 100, v % 100)
 end
+QL.MoneyText = money -- the Home page's trainer tile too
 
 local function spellName(s)
 	if s.rank and s.rank ~= "" then return s.name .. " (" .. s.rank .. ")" end

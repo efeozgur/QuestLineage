@@ -138,6 +138,120 @@ function QL.HomeData(ctx)
 	return data
 end
 
+-- The log at a glance (someone new to QuestLineage starts with a full log): ready to hand in (with
+-- their XP at your level), above your route's level setting, creatures too high, grey, in another
+-- zone. A quest may be in more than one group, except ready ones, which are only "ready".
+--   -> { total, ready, above, mobs, grey, away (lists of ids, lowest level first), readyXP, readyXPMissing }
+function QL.HomeLogSummary(ctx)
+	ctx = ctx or QL.Context()
+	local out = { total = 0, ready = {}, above = {}, mobs = {}, grey = {}, away = {}, readyXP = 0, readyXPMissing = false }
+	local level = tonumber(ctx.level)
+	local above = tonumber(QL.DB().planLevelAbove) or 3
+	local greyAt = level and QL.GreyLevel and QL.GreyLevel(level)
+	for id in pairs(ctx.log or {}) do
+		if not QL.QuestExists or QL.QuestExists(id) then
+			out.total = out.total + 1
+			local lv = QL.QuestLevel and QL.QuestLevel(id)
+			if ctx.complete and ctx.complete[id] then
+				out.ready[#out.ready + 1] = id
+				local ok, xp = false, nil
+				if QL.QuestXPAt and level then ok, xp = pcall(QL.QuestXPAt, id, level) end
+				if ok and type(xp) == "number" and xp > 0 then out.readyXP = out.readyXP + xp else out.readyXPMissing = true end
+			else
+				if lv and level and lv > level + above then out.above[#out.above + 1] = id
+				elseif lv and greyAt and lv <= greyAt then out.grey[#out.grey + 1] = id end
+				if QL.MobTooHigh then
+					local ok, high = pcall(QL.MobTooHigh, id, ctx)
+					if ok and high then out.mobs[#out.mobs + 1] = id end
+				end
+				if QL.QuestDistance then
+					local ok, dist, mapName = pcall(QL.QuestDistance, id, ctx)
+					if ok and not dist and mapName then out.away[#out.away + 1] = id end
+				end
+			end
+		end
+	end
+	local function byLevel(a, b)
+		local la, lb = QL.QuestLevel(a) or 0, QL.QuestLevel(b) or 0
+		if la ~= lb then return la < lb end
+		return a < b
+	end
+	for _, k in ipairs({ "ready", "above", "mobs", "grey", "away" }) do table.sort(out[k], byLevel) end
+	return out
+end
+
+-- Your level, this session and where your log takes you (estimates, said so):
+--   -> { level, frac, session = QL.SessionSummary(), forecast = { level, frac, unknown } | nil }
+function QL.HomeLevelInfo(ctx)
+	ctx = ctx or QL.Context()
+	local now = QL.LevelNow and QL.LevelNow()
+	local level = tonumber(ctx.level) or (now and math.floor(now))
+	local out = { level = level, frac = now and (now - math.floor(now)) or nil }
+	if QL.SessionSummary then
+		local ok, s = pcall(QL.SessionSummary)
+		if ok and type(s) == "table" then out.session = s end
+	end
+	local ids = {}
+	for id in pairs(ctx.log or {}) do ids[#ids + 1] = id end
+	table.sort(ids)
+	if #ids > 0 and QL.QuestsForecast then
+		local ok, f = pcall(QL.QuestsForecast, ids, ctx)
+		if ok and f and f.gain and (f.xp or 0) > 0 then
+			out.forecast = { level = f.gain.level, frac = f.gain.frac or 0, unknown = f.unknown or 0, capped = f.gain.capped }
+		end
+	end
+	return out
+end
+
+-- The three tiles: gear (the level it was made for, slots getting old, upgrades from quests), the
+-- class trainer (skills open now and their cost, as last read at the trainer), a dungeon for your level.
+--   -> { gear = {made, old, ups} | nil, trainer = {read, open, cost}, dungeon = {area, name, lo, hi, more} | nil }
+function QL.HomeShortcuts(ctx)
+	ctx = ctx or QL.Context()
+	local level = tonumber(ctx.level)
+	local out = {}
+	if QL.EquippedGear and QL.GearAverage then
+		local ok, gear = pcall(QL.EquippedGear)
+		if ok and type(gear) == "table" then
+			local _, made, n = QL.GearAverage(gear)
+			if n and n > 0 then
+				local old = 0
+				local oldAt = tonumber(QL.DB().gearOld) or 10
+				for _, f in pairs(gear) do
+					if type(f) == "table" and QL.GearAge and level then
+						local age = QL.GearAge(f, level, oldAt)
+						if age == "old" or age == "aging" then old = old + 1 end
+					end
+				end
+				local ups = 0
+				if QL.GearQuestUpgrades then
+					local okU, list = pcall(QL.GearQuestUpgrades, ctx)
+					if okU and type(list) == "table" then ups = #list end
+				end
+				out.gear = { made = made, old = old, ups = ups }
+			end
+		end
+	end
+	local data = QL.TrainerData and QL.TrainerData()
+	if data and level and QL.TrainerSections then
+		local sec = QL.TrainerSections(data, level)
+		out.trainer = { read = true, open = #sec.open, cost = sec.openCost }
+	else
+		out.trainer = { read = false }
+	end
+	if level and QL.DungeonOverview then
+		local ok, list = pcall(QL.DungeonOverview, ctx)
+		local fits = {}
+		for _, dg in ipairs(ok and list or {}) do
+			if dg.kind == "dungeon" and dg.minLevel and level >= dg.minLevel - 2 and level <= (dg.maxLevel or dg.minLevel) + 2 then fits[#fits + 1] = dg end
+		end
+		if fits[1] then
+			out.dungeon = { area = fits[1].area, name = fits[1].name, lo = fits[1].minLevel, hi = fits[1].maxLevel, more = #fits - 1 }
+		end
+	end
+	return out
+end
+
 -- "12 nearby quests · Lv 28-31 · 8,850 XP": what a region rests on, in the page's words
 local function regionLine(s)
 	local bits = { L("%d nearby quests"):format(#s.quests) }
@@ -187,6 +301,7 @@ local function card(parent, h, withMap)
 end
 
 local pick, openRegion, render
+local showHomeCards, placeLevelCard, placeHomeCards -- the Home tab's new cards (defined below)
 
 function openRegion(r)
 	if not r then return end
@@ -310,6 +425,117 @@ function QL.BuildHome(f, left, top)
 	n.go:SetPoint("BOTTOMRIGHT", -16, 14)
 	n.go:SetScript("OnClick", function(self) if self.action then self.action() end end)
 	n:SetScript("OnClick", function(self) if self.region then pick(self.region) end end)
+
+	-- Home tab, the new cards (PoleFoto/onizleme-anasayfa.png): your level, your log, ready to hand
+	-- in + to take close by, three tiles (gear, trainer, dungeons)
+	local function rowButton(parent)
+		local b = CreateFrame("Button", nil, parent)
+		b:SetHeight(20)
+		b.mark = T.Text(b, 12, C.accent, nil, true)
+		b.mark:SetPoint("LEFT", 0, 0)
+		b.name = T.Text(b, 12, C.text)
+		b.name:SetPoint("LEFT", 14, 0)
+		b.name:SetJustifyH("LEFT")
+		if b.name.SetWordWrap then b.name:SetWordWrap(false) end
+		b.right = T.Text(b, 10, C.dim)
+		b.right:SetPoint("RIGHT", 0, 0)
+		b.right:SetJustifyH("RIGHT")
+		b:SetScript("OnClick", function(self) if self.id and QL.SetArrowTarget then QL.SetArrowTarget(self.id) end end)
+		b:SetScript("OnEnter", function(self)
+			if not self.id then return end
+			local tip = QL.Tip(); tip:SetOwner(self, "ANCHOR_RIGHT")
+			if QL.FillQuestTooltip then QL.FillQuestTooltip(tip, self.id, QL.Context()) else tip:AddLine(QL.QuestTitle(self.id), 1, 1, 1) end
+			tip:AddLine(L("Click: point the arrow here"), 0.24, 0.84, 0.78)
+			tip:Show()
+		end)
+		b:SetScript("OnLeave", function() QL.Tip():Hide() end)
+		return b
+	end
+	-- your level: the bar, this session, where your log takes you
+	page.lvl = card(child, 92, false)
+	local lv = page.lvl
+	lv.kicker:SetPoint("TOPLEFT", 18, -14)
+	lv.title:SetPoint("TOPLEFT", 18, -30)
+	lv.pct = T.Text(lv.ui, 12, C.muted)
+	lv.pct:SetPoint("BOTTOMLEFT", lv.title, "BOTTOMRIGHT", 10, 2)
+	lv.fore = T.Text(lv.ui, 11, { 0.24, 0.84, 0.78, 1 })
+	lv.fore:SetPoint("TOPRIGHT", -18, -36)
+	lv.fore:SetJustifyH("RIGHT")
+	lv.bar = T.Bar(lv.ui, 6)
+	lv.bar:SetPoint("TOPLEFT", 18, -60); lv.bar:SetPoint("TOPRIGHT", -18, -60)
+	lv.line:SetPoint("TOPLEFT", 18, -72)
+	lv.line:SetPoint("RIGHT", -18, 0)
+	lv.line:SetJustifyH("LEFT")
+	if lv.line.SetWordWrap then lv.line:SetWordWrap(false) end
+	-- your log: counted groups as pills (hover lists them, click opens the Quests page), plan from it
+	page.log = card(child, 118, false)
+	local lg = page.log
+	lg.kicker:SetPoint("TOPLEFT", 18, -14)
+	lg.title:SetPoint("TOPLEFT", 18, -30)
+	lg.plan = T.ModernButton(lg.ui, 150, 32)
+	lg.plan:SetPoint("TOPRIGHT", -16, -14)
+	lg.plan:SetScript("OnClick", function()
+		QL.Set("adventureAvailable", false)
+		QL.ShowPage("adventure")
+	end)
+	lg.plan:HookScript("OnEnter", function(self)
+		local tip = QL.Tip(); tip:SetOwner(self, "ANCHOR_BOTTOM")
+		tip:AddLine(L("Plan a guide from the quests in your log only (the Plan page's \"Not taken yet\" chip turns this back)"), 1, 1, 1, true)
+		tip:Show()
+	end)
+	lg.plan:HookScript("OnLeave", function() QL.Tip():Hide() end)
+	lg.pills = {}
+	-- ready to hand in, and quests to take close by (side by side when there is room)
+	page.ready = card(child, 168, false)
+	local rd = page.ready
+	rd.kicker:SetPoint("TOPLEFT", 16, -14)
+	rd.xp = T.Text(rd.ui, 14, { 0.24, 0.84, 0.78, 1 }, nil, true)
+	rd.xp:SetPoint("TOPLEFT", 16, -32)
+	rd.rows = {}
+	for i = 1, 3 do
+		local b = rowButton(rd.ui)
+		b:SetPoint("TOPLEFT", 16, -(56 + (i - 1) * 20)); b:SetPoint("TOPRIGHT", -14, -(56 + (i - 1) * 20))
+		b.mark:SetText("?")
+		rd.rows[i] = b
+	end
+	rd.go = T.ModernButton(rd.ui, 130, 32, true)
+	rd.go:SetPoint("BOTTOMRIGHT", -14, 12)
+	rd.go:SetScript("OnClick", function(self) if self.action then self.action() end end)
+	page.near = card(child, 168, false)
+	local nr = page.near
+	nr.kicker:SetPoint("TOPLEFT", 16, -14)
+	nr.rows = {}
+	for i = 1, 3 do
+		local b = rowButton(nr.ui)
+		b:SetPoint("TOPLEFT", 16, -(36 + (i - 1) * 22)); b:SetPoint("TOPRIGHT", -14, -(36 + (i - 1) * 22))
+		b.mark:SetText("!")
+		nr.rows[i] = b
+	end
+	nr.line:SetPoint("BOTTOMLEFT", 16, 16)
+	-- three tiles
+	page.tiles = {}
+	for i = 1, 3 do
+		local tl = card(child, 112, false)
+		tl.edge = tl.ui:CreateTexture(nil, "ARTWORK")
+		tl.edge:SetTexture(T.WHITE)
+		tl.edge:SetPoint("TOPLEFT", 1, -10); tl.edge:SetPoint("BOTTOMLEFT", 1, 10)
+		tl.edge:SetWidth(3)
+		tl.kicker:SetPoint("TOPLEFT", 16, -14)
+		tl.big = T.Text(tl.ui, 15, C.text, nil, true)
+		tl.big:SetPoint("TOPLEFT", 16, -32)
+		tl.big:SetPoint("RIGHT", -10, 0)
+		tl.big:SetJustifyH("LEFT")
+		if tl.big.SetWordWrap then tl.big:SetWordWrap(false) end
+		tl.line:SetPoint("TOPLEFT", 16, -58)
+		tl.line:SetPoint("RIGHT", -10, 0)
+		tl.line:SetJustifyH("LEFT")
+		tl.l2 = T.Text(tl.ui, 11, C.accent)
+		tl.l2:SetPoint("TOPLEFT", 16, -78)
+		tl.l2:SetPoint("RIGHT", -10, 0)
+		tl.l2:SetJustifyH("LEFT")
+		tl:SetScript("OnClick", function(self) if self.action then self.action() end end)
+		page.tiles[i] = tl
+	end
 
 	page.othersHead = T.Text(child, 11, C.dim)
 	page.empty = T.Text(child, 13, C.dim)
@@ -503,6 +729,230 @@ function pick(r)
 	render()
 end
 
+-- the Home tab's new cards, shown or hidden together
+function showHomeCards(shown)
+	for _, c in ipairs({ page.lvl, page.log, page.ready, page.near }) do c:SetShown(shown) end
+	for _, c in ipairs(page.tiles) do c:SetShown(shown) end
+end
+
+local function decimalLevel(level, frac)
+	local s = ("%.1f"):format((tonumber(level) or 0) + (tonumber(frac) or 0))
+	if QL.UseTurkish and QL.UseTurkish() then s = s:gsub("%.", ",") end
+	return s
+end
+
+-- your level: Lv n and how far into it, the bar, this session (XP, per hour, time to the next level:
+-- estimates once 10 minutes have passed), where your log takes you (an estimate) -> the next y
+function placeLevelCard(child, y, w, ctx)
+	local C = QL.Theme.C
+	local info = QL.HomeLevelInfo(ctx)
+	local lv = page.lvl
+	lv:ClearAllPoints(); lv:SetPoint("TOPLEFT", child, "TOPLEFT", 0, -y); lv:SetWidth(w); lv:Show()
+	lv.kicker:SetText(L("LEVEL"))
+	lv.title:SetText(info.level and L("Lv %d"):format(info.level) or "")
+	lv.pct:SetText(info.frac and ("%d%%"):format(math.floor(info.frac * 100)) or "")
+	lv.bar:SetValue(info.frac or 0, C.accent)
+	local f = info.forecast
+	if f and not f.capped then
+		lv.fore:SetText(L("Your log takes you to ~Lv %s (estimate)"):format(decimalLevel(f.level, f.frac)) .. ((f.unknown or 0) > 0 and " +?" or ""))
+	else
+		lv.fore:SetText("")
+	end
+	local s, bits = info.session, {}
+	if s and (s.xp or 0) > 0 then
+		bits[#bits + 1] = L("This session: +%s XP"):format(QL.FormatNumber(s.xp))
+		if s.perHour then bits[#bits + 1] = L("~%s XP/h"):format(QL.FormatNumber(math.floor(s.perHour))) end
+		if s.toLevel and info.level and QL.SessionDuration then
+			bits[#bits + 1] = L("Lv %d in ~%s (estimate)"):format(info.level + 1, QL.SessionDuration(s.toLevel))
+		end
+	else
+		bits[#bits + 1] = L("This session: no XP yet")
+	end
+	lv.line:SetText(table.concat(bits, "  ·  "))
+	return y + 92 + 12
+end
+
+-- a counted group of the log as a pill: the number in its colour and the words
+local function logPill(i)
+	local T, C = QL.Theme, QL.Theme.C
+	local lg = page.log
+	local p = lg.pills[i]
+	if p then return p end
+	p = CreateFrame("Button", nil, lg.ui)
+	p:SetHeight(22)
+	p.face = T.RoundCard(p, { 0.10, 0.12, 0.22, 1 }, C.line, 11)
+	p.n = T.Text(p, 12, C.text, nil, true)
+	p.n:SetPoint("LEFT", 10, 0)
+	p.label = T.Text(p, 11, C.muted)
+	p.label:SetPoint("LEFT", p.n, "RIGHT", 6, 0)
+	p:SetScript("OnEnter", function(self)
+		if not self.ids then return end
+		local tip = QL.Tip(); tip:SetOwner(self, "ANCHOR_BOTTOM")
+		tip:AddLine(self.head or "", 1, 1, 1)
+		for k, id in ipairs(self.ids) do
+			if k > 12 then tip:AddLine(L("and %d more"):format(#self.ids - 12), 0.6, 0.62, 0.68); break end
+			local lvl = QL.QuestLevel(id)
+			tip:AddLine((lvl and ("[" .. lvl .. "] ") or "") .. QL.QuestTitle(id), 0.85, 0.87, 0.92)
+		end
+		tip:AddLine(L("Click: open the Quests page"), 0.24, 0.84, 0.78)
+		tip:Show()
+	end)
+	p:SetScript("OnLeave", function() QL.Tip():Hide() end)
+	p:SetScript("OnClick", function() QL.ShowPage("quests") end)
+	lg.pills[i] = p
+	return p
+end
+
+-- the log card, ready + close by, the tiles -> the next y
+function placeHomeCards(child, y, w, ctx)
+	local T, C = QL.Theme, QL.Theme.C
+	local S = T.STATUS
+	local sum = QL.HomeLogSummary(ctx)
+	-- the log
+	local lg = page.log
+	lg:ClearAllPoints(); lg:SetPoint("TOPLEFT", child, "TOPLEFT", 0, -y); lg:SetWidth(w); lg:Show()
+	lg.kicker:SetText(L("YOUR LOG"))
+	lg.title:SetText(sum.total == 1 and L("1 quest in your log") or L("%d quests in your log"):format(sum.total))
+	lg.plan:SetLabel(L("Plan from your log"))
+	lg.plan:SetShown(sum.total > 0)
+	local groups = {
+		{ sum.ready, "ready to hand in", S.ready }, { sum.above, "above your level", S.toolow },
+		{ sum.mobs, "creatures too high", S.closed }, { sum.grey, "grey", S.locked }, { sum.away, "in another zone", S.active },
+	}
+	local px, py, n = 18, 60, 0
+	for _, g in ipairs(groups) do
+		if #g[1] > 0 then
+			n = n + 1
+			local p = logPill(n)
+			p.ids, p.head = g[1], L(g[2]):gsub("^%l", string.upper)
+			p.n:SetText(tostring(#g[1]))
+			p.n:SetTextColor(g[3][1], g[3][2], g[3][3], 1)
+			p.label:SetText(L(g[2]))
+			p.face:SetLine({ g[3][1], g[3][2], g[3][3], 1 })
+			local pw = (T.TextWidth(p.n) or 10) + (T.TextWidth(p.label) or 60) + 26
+			if px + pw > w - 18 and px > 18 then px, py = 18, py + 28 end
+			p:SetWidth(pw)
+			p:ClearAllPoints(); p:SetPoint("TOPLEFT", lg, "TOPLEFT", px, -py)
+			p:Show()
+			px = px + pw + 8
+		end
+	end
+	for i = n + 1, #lg.pills do lg.pills[i]:Hide() end
+	if n == 0 then
+		local p = logPill(1)
+		p.ids = nil
+		p.n:SetText("")
+		p.label:SetText(sum.total > 0 and L("Nothing to look at: all of them fit") or L("Take quests: they show up here"))
+		p.face:SetLine(C.line)
+		p:SetWidth((T.TextWidth(p.label) or 200) + 20)
+		p:ClearAllPoints(); p:SetPoint("TOPLEFT", lg, "TOPLEFT", 18, -60)
+		p:Show()
+	end
+	local logH = py + 22 + 16
+	lg:SetHeight(logH)
+	y = y + logH + 12
+	-- ready to hand in / close by: side by side from 500 px, else one under the other
+	local side = w >= 500
+	local hw = side and (w - 12) / 2 or w
+	local rd, nr = page.ready, page.near
+	rd:ClearAllPoints(); rd:SetPoint("TOPLEFT", child, "TOPLEFT", 0, -y); rd:SetWidth(hw); rd:Show()
+	nr:ClearAllPoints()
+	if side then nr:SetPoint("TOPLEFT", child, "TOPLEFT", hw + 12, -y) else nr:SetPoint("TOPLEFT", child, "TOPLEFT", 0, -(y + 168 + 12)) end
+	nr:SetWidth(hw); nr:Show()
+	rd.kicker:SetText(L("READY TO HAND IN (%d)"):format(#sum.ready))
+	rd.xp:SetText(#sum.ready > 0 and (QL.XPText(sum.readyXP) .. (sum.readyXPMissing and " +?" or "")) or L("Nothing ready yet"))
+	for i, b in ipairs(rd.rows) do
+		local id = sum.ready[i]
+		b.id = id
+		if id then
+			b.name:SetText(QL.QuestTitle(id))
+			local _, mapName = nil, nil
+			if QL.QuestDistance then local ok, dd, mn = pcall(QL.QuestDistance, id, ctx); if ok then mapName = mn end end
+			b.right:SetText(mapName or "")
+			b.name:SetPoint("RIGHT", b.right, "LEFT", -8, 0)
+			b:Show()
+		else
+			b:Hide()
+		end
+	end
+	local readyIds = sum.ready
+	rd.go:SetShown(#readyIds > 0)
+	if QL.RouteActive and QL.RouteActive() then
+		rd.go:SetLabel(L("Add to your route"))
+		rd.go.action = function()
+			local function go(list)
+				if not list or #list == 0 then return end
+				if QL.MergeIntoRoute then QL.MergeIntoRoute(list) end
+				render()
+			end
+			if QL.AskDungeonQuests then QL.AskDungeonQuests(readyIds, go) else go(readyIds) end
+		end
+	else
+		rd.go:SetLabel(L("Hand-in route"))
+		rd.go.action = function() if QL.StartRoute then QL.StartRoute(readyIds) end; render() end
+	end
+	local near = QL.StepsAvailableNearby and QL.StepsAvailableNearby(ctx) or {}
+	nr.kicker:SetText(L("TO TAKE CLOSE BY (%d)"):format(math.min(#near, 3)))
+	for i, b in ipairs(nr.rows) do
+		local it = near[i]
+		b.id = it and it.id or nil
+		if it then
+			b.name:SetText((it.level and ("[" .. it.level .. "] ") or "") .. QL.QuestTitle(it.id))
+			b.right:SetText(it.dist and QL.FormatDistance(it.dist) or "")
+			b.name:SetPoint("RIGHT", b.right, "LEFT", -8, 0)
+			b:Show()
+		else
+			b:Hide()
+		end
+	end
+	nr.line:SetText(#near > 0 and L("Click: point the arrow at it") or L("No quest to take close to you right now"))
+	y = y + (side and 168 or (168 * 2 + 12)) + 12
+	-- the tiles
+	local sc = QL.HomeShortcuts(ctx)
+	local tw = (w - 24) / 3
+	local tiles = {}
+	if sc.gear then
+		local g = sc.gear
+		tiles[1] = { L("GEAR"), g.made and L("≈ Lv %d"):format(math.floor(g.made + 0.5)) or "?",
+			g.old > 0 and L("%d slots getting old"):format(g.old) or L("Nothing getting old"),
+			g.ups > 0 and L("%d upgrades from quests"):format(g.ups) or L("Open the gear window"),
+			g.old > 0 and S.toolow or S.done, function() if QL.ShowGearWindow then QL.ShowGearWindow() end end }
+	else
+		tiles[1] = { L("GEAR"), "?", L("Nothing worn read yet"), L("Open the gear window"), S.locked,
+			function() if QL.ShowGearWindow then QL.ShowGearWindow() end end }
+	end
+	local tr = sc.trainer
+	if tr.read then
+		tiles[2] = { L("TRAINER"), tr.open > 0 and L("%d skills to learn"):format(tr.open) or L("Nothing to learn"),
+			tr.open > 0 and (QL.MoneyText and QL.MoneyText(tr.cost) or "") or L("as last read at the trainer"),
+			L("Open the trainer window"), tr.open > 0 and S.done or S.locked,
+			function() if QL.ShowTrainerWindow then QL.ShowTrainerWindow() end end }
+	else
+		tiles[2] = { L("TRAINER"), L("Not read yet"), L("Visit your class trainer once"), L("Open the trainer window"), S.locked,
+			function() if QL.ShowTrainerWindow then QL.ShowTrainerWindow() end end }
+	end
+	local dg = sc.dungeon
+	if dg then
+		tiles[3] = { L("DUNGEONS"), dg.name, L("fits your level") .. (dg.more > 0 and ("  ·  +" .. dg.more) or ""),
+			L("Open the dungeons"), S.active, function() if QL.OpenDungeons then QL.OpenDungeons(dg.area) end end }
+	else
+		tiles[3] = { L("DUNGEONS"), L("None for your level"), L("yet"), L("Open the dungeons"), S.locked,
+			function() if QL.OpenDungeons then QL.OpenDungeons() end end }
+	end
+	for i, tl in ipairs(page.tiles) do
+		local d = tiles[i]
+		tl:ClearAllPoints(); tl:SetPoint("TOPLEFT", child, "TOPLEFT", (i - 1) * (tw + 12), -y)
+		tl:SetWidth(tw); tl:Show()
+		tl.kicker:SetText(d[1]); tl.kicker:SetTextColor(C.dim[1], C.dim[2], C.dim[3], 1)
+		tl.big:SetText(d[2])
+		tl.line:SetText(d[3])
+		tl.l2:SetText(d[4]); tl.l2:SetTextColor(d[5][1], d[5][2], d[5][3], 1)
+		tl.edge:SetVertexColor(d[5][1], d[5][2], d[5][3], 1)
+		tl.action = d[6]
+	end
+	return y + 112 + 12
+end
+
 function render()
 	if not page then return end
 	local C = QL.Theme.C
@@ -613,7 +1063,14 @@ function render()
 	local y = 0
 	page.empty:Hide(); page.othersHead:Hide(); page.next:Hide(); a:Hide()
 	for _, r in ipairs(page.rowsPool) do r:Hide() end
-	if tab == "home" or tab == "current" then
+	showHomeCards(false)
+	if tab == "home" then
+		-- your level first, then the route, then the new cards
+		y = placeLevelCard(child, y, midW, ctx)
+		a:ClearAllPoints(); a:SetPoint("TOPLEFT", child, "TOPLEFT", 0, -y); a:Show()
+		y = y + 142
+		y = placeHomeCards(child, y, midW, ctx)
+	elseif tab == "current" then
 		a:ClearAllPoints(); a:SetPoint("TOPLEFT", child, "TOPLEFT", 0, 0); a:Show()
 		y = 150
 	end

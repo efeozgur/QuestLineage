@@ -188,8 +188,13 @@ Check(f and f.shown, "window shown")
 Eq(QL.DB().page, "home", "the window opens on Home")
 QL.ToggleWindow(); QL.DB().page = "quests"; QL.ToggleWindow(true)
 Eq(QL.DB().page, "quests", "keepPage: a caller that picked the page keeps it")
-QL.ToggleWindow(); QL.ToggleWindow()
+QL.ToggleWindow(); QL.DB().homeTab = "browse"; QL.ToggleWindow()
 Eq(QL.DB().page, "home", "closed and opened again: Home")
+Eq(QL.DB().homeTab, "home", "on Home's own Home tab, not the one left last time")
+QL.ToggleWindow(); QL.DB().page, QL.DB().homeTab = "home", "recent"; QL.ToggleWindow(true)
+Eq(QL.DB().homeTab, "recent", "keepPage leaves the tab alone")
+QL.DB().homeTab = "home"
+QL.ToggleWindow(); QL.ToggleWindow()
 QL.ToggleWindow(); QL.OpenPlan()
 Eq(QL.DB().page, "adventure", "Open plan still opens the Plan page")
 Check(f.shown, "and shows the window")
@@ -4851,6 +4856,95 @@ end)()
 	Eq(w.homePage.title.text, "Home", "its title")
 	Eq(w.homePage.active.title.text, "No guide yet", "no route: it says so")
 	Check(w.homePage.active.go.action ~= nil, "a button to plan one")
+	-- the Home tab's new cards (PoleFoto/onizleme-anasayfa.png): level, log, ready + close by, tiles
+	do
+		local hp = w.homePage
+		local realCtx = QL.Context
+		-- a log: 2 and 5 at your level, 3 ready, 4 far above you (level 1 character in the fixture)
+		local hctx = QL0.TestContext({ level = 10, log = { [2] = true, [3] = true, [4] = true, [5] = true }, complete = { [3] = true } })
+		QL.Context = function() return hctx end
+		local realLevel = QL.QuestLevel
+		QL.QuestLevel = function(id) if id == 4 then return 20 end if id == 5 then return 2 end if id == 2 or id == 3 then return 10 end return realLevel(id) end
+		local sum = QL.HomeLogSummary(hctx)
+		Eq(sum.total, 4, "four quests in the log")
+		Eq(#sum.ready, 1, "one ready"); Eq(sum.ready[1], 3, "quest 3")
+		Eq(#sum.above, 1, "one above your level setting"); Eq(sum.above[1], 4, "quest 4, level 20")
+		Eq(#sum.grey, 1, "one grey"); Eq(sum.grey[1], 5, "quest 5, level 2")
+		local before = #QL.errors
+		QL.DB().homeTab = "home"
+		QL.RenderHome()
+		Eq(#QL.errors, before, "Home drew without errors: " .. table.concat(QL.errors, " | "))
+		Check(hp.lvl:IsShown() and hp.log:IsShown() and hp.ready:IsShown() and hp.near:IsShown(), "the new cards show on the Home tab")
+		Eq(hp.lvl.title.text, "Lv 10", "your level")
+		Eq(hp.log.title.text, "4 quests in your log", "the log counted")
+		local pills = {}
+		for _, p in ipairs(hp.log.pills) do if p:IsShown() then pills[#pills + 1] = p.label.text end end
+		Eq(table.concat(pills, ","), "ready to hand in,above your level,grey", "a pill per group with quests")
+		Eq(hp.ready.kicker.text, "READY TO HAND IN (1)", "ready counted")
+		Check(hp.ready.rows[1]:IsShown() and hp.ready.rows[1].id == 3, "quest 3 listed to hand in")
+		Check(not hp.ready.rows[2]:IsShown(), "and nothing more")
+		Eq(hp.ready.go.label.text, "Hand-in route", "no route: a hand-in route")
+		-- the cards are stacked: level, route, log, ready / close by, tiles, each under the last
+		local function top(f) local p = f.point or {}; return -(p[#p] or 0) end
+		Check(top(hp.lvl) < top(hp.active), "level above the route")
+		Check(top(hp.active) + 130 <= top(hp.log), "the route card ends before the log card")
+		local lowest = 0
+		for _, pl in ipairs(hp.log.pills) do
+			if pl:IsShown() then local pp = pl.point or {}; lowest = math.max(lowest, -(pp[#pp] or 0) + 22) end
+		end
+		Check(top(hp.log) + lowest + 12 <= top(hp.ready), "the log's pills end before the ready card: " .. (top(hp.log) + lowest) .. " / " .. top(hp.ready))
+		Check(top(hp.ready) + 168 <= top(hp.tiles[1]), "ready ends before the tiles")
+		Check(top(hp.tiles[1]) + 112 <= top(hp.next), "the tiles end before Up next")
+		-- side by side on a wide middle, one under the other on a narrow one
+		hp.GetWidth = function() return 1500 end
+		QL.RenderHome()
+		Eq(top(hp.ready), top(hp.near), "a wide page: ready and close by side by side")
+		Check(top(hp.tiles[1]) >= top(hp.ready) + 168, "the tiles under them")
+		hp.GetWidth = function() return 900 end
+		QL.RenderHome()
+		Check(top(hp.near) >= top(hp.ready) + 168, "narrow: close by under ready")
+		Check(top(hp.tiles[1]) >= top(hp.near) + 168, "and the tiles under both")
+		hp.GetWidth = nil
+		-- buttons
+		hp.ready.go.scripts.OnClick(hp.ready.go)
+		Check(QL.RouteActive() and QL.RouteStop(3) ~= nil, "Hand-in route starts a route with the ready quest")
+		QL.RenderHome()
+		Eq(hp.ready.go.label.text, "Add to your route", "a route runs: add to it instead")
+		QL.StopRoute()
+		QL.DB().adventureAvailable = true
+		hp.log.plan.scripts.OnClick(hp.log.plan)
+		Eq(QL.DB().adventureAvailable, false, "Plan from your log: only logged quests")
+		Eq(QL.DB().page, "adventure", "on the Plan page")
+		QL.DB().adventureAvailable = nil
+		QL.ShowPage("home")
+		-- a pill's tooltip lists its quests; a click opens the Quests page
+		local p = hp.log.pills[1]
+		p.scripts.OnEnter(p)
+		local tip = QL.Tip()
+		local lines = {}
+		for i = 1, tip:NumLines() do lines[#lines + 1] = tip.lines[i].text or "" end
+		Check(table.concat(lines, " | "):find(QL.QuestTitle(3), 1, true), "the pill's tooltip names quest 3: " .. table.concat(lines, " | "))
+		p.scripts.OnLeave(p)
+		p.scripts.OnClick(p)
+		Eq(QL.DB().page, "quests", "a pill opens the Quests page")
+		QL.ShowPage("home")
+		-- tiles open their windows
+		local opened = {}
+		local realGear, realTrainer, realDungeons = QL.ShowGearWindow, QL.ShowTrainerWindow, QL.OpenDungeons
+		QL.ShowGearWindow = function() opened.gear = true end
+		QL.ShowTrainerWindow = function() opened.trainer = true end
+		QL.OpenDungeons = function() opened.dungeons = true end
+		for _, tl in ipairs(hp.tiles) do tl.scripts.OnClick(tl) end
+		Check(opened.gear and opened.trainer and opened.dungeons, "the three tiles open gear, trainer and dungeons")
+		QL.ShowGearWindow, QL.ShowTrainerWindow, QL.OpenDungeons = realGear, realTrainer, realDungeons
+		-- other tabs hide the new cards
+		QL.DB().homeTab = "browse"
+		QL.RenderHome()
+		Check(not hp.lvl:IsShown() and not hp.log:IsShown() and not hp.tiles[1]:IsShown(), "Browse: no Home cards")
+		QL.DB().homeTab = "home"
+		QL.QuestLevel, QL.Context = realLevel, realCtx
+		QL.RenderHome()
+	end
 	-- the Polestar-like Home: categories with counts, tabs, a detail panel, favourites and recent regions
 	do
 		local hp = w.homePage
