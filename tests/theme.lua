@@ -67,5 +67,26 @@ do
 	toc:close()
 end
 
+-- a text's full width: the client's GetStringWidth stops at the width the text was given
+do
+	local function fakeText(full, hasUnbounded)
+		local fs = { w = 0 }
+		function fs:SetWidth(v) self.w = v end
+		function fs:GetWidth() return self.w end
+		function fs:GetStringWidth() if self.w > 0 then return math.min(full, self.w) end return full end
+		if hasUnbounded then function fs:GetUnboundedStringWidth() return full end end
+		return fs
+	end
+	local a = fakeText(180, true)
+	a:SetWidth(60)
+	Check(a:GetStringWidth() == 60, "the fake stops at its width")
+	Check(T.TextWidth(a) == 180, "TextWidth: the full width with the unbounded call")
+	local b = fakeText(150, false)
+	b:SetWidth(40)
+	Check(T.TextWidth(b) == 150, "TextWidth: the full width without it")
+	Check(b:GetWidth() == 40, "and its width put back")
+	Check(T.TextWidth(nil) == 0, "nothing: 0")
+end
+
 if failures > 0 then error(failures .. " theme check(s) failed") end
 print("theme: ok")

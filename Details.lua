@@ -918,7 +918,7 @@ end
 local function questieChanged()
 	questieModule = nil
 	if QL.ResetContext then QL.ResetContext() end
-	QL.Fire("STATE_CHANGED")
+	if QL.FireStateChanged then QL.FireStateChanged() else QL.Fire("STATE_CHANGED") end
 end
 local function questieLater()
 	if C_Timer and C_Timer.After and QL.DB().followQuestie ~= false and QL.QuestieLoaded() then
@@ -1106,14 +1106,43 @@ local function fromLeaderBoards(id)
 end
 QL.ObjectiveSources = function(id) return fromObjectives(id), fromLeaderBoards(id) end
 
+-- Pure: the two sources line by line. The longer list is the base; a line without a count
+-- (numRequired 0, as some clients give for items) takes the other source's count, else the "3/8"
+-- in its own text. -> list or nil
+local function countIn(text)
+	local have, need = tostring(text or ""):match("(%d+)%s*/%s*(%d+)")
+	return tonumber(have), tonumber(need)
+end
+function QL.MergeObjectives(a, b)
+	a = (type(a) == "table" and #a > 0) and a or nil
+	b = (type(b) == "table" and #b > 0) and b or nil
+	if not a and not b then return nil end
+	local base, other = a, b
+	if b and #b > (a and #a or 0) then base, other = b, a end
+	local out = {}
+	for i, o in ipairs(base) do
+		local m = { text = o.text, have = o.have, need = o.need, done = o.done }
+		local x = other and other[i]
+		if not (tonumber(m.need) and m.need > 0) then
+			if x and tonumber(x.need) and x.need > 0 then
+				m.have, m.need = x.have, x.need
+			else
+				local h, n = countIn(m.text)
+				if not n and x then h, n = countIn(x.text) end
+				if n and n > 0 then m.have, m.need = h, n end
+			end
+		end
+		if (m.text == nil or m.text == "") and x and x.text and x.text ~= "" then m.text = x.text end
+		if x and x.done then m.done = true end
+		out[#out + 1] = m
+	end
+	return out
+end
+
 function QL.LiveObjectives(id)
 	local ctx = QL.Context and QL.Context()
 	if not ctx or not ctx.log[id] then return nil end
-	local a, b = fromObjectives(id), fromLeaderBoards(id)
-	local best = a
-	if b and #b > (a and #a or 0) then best = b end
-	if not best or #best == 0 then return nil end
-	return best
+	return QL.MergeObjectives(fromObjectives(id), fromLeaderBoards(id))
 end
 
 -- /ql hedef [id]: what each source says about a quest's objectives (the current quest by default).

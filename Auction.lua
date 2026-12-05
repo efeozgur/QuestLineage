@@ -168,6 +168,7 @@ local function auctionOpen()
 	local f = auctionFrame()
 	return f ~= nil and f:IsShown() and true or false
 end
+QL.AuctionHouseOpen = auctionOpen
 
 -- weapons and armour only, when the client takes a filter (Classic Era's filterData)
 local function filters()

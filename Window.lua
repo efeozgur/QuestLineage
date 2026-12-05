@@ -1220,8 +1220,43 @@ local function createWindow()
 	f:Hide()
 end
 
+-- The world map over the main window. The window sits in HIGH and raises itself on a click, so the
+-- game's world map (HIGH too on this client) opened from "Show on map" stayed under it. While the map
+-- shows, the window goes down to MEDIUM; it comes back to HIGH when the map closes. Post-hooks only.
+local WINDOW_STRATA, UNDER_MAP_STRATA = "HIGH", "MEDIUM"
+function QL.PlaceWindowForMap()
+	if not win then return end
+	local map = rawget(_G, "WorldMapFrame")
+	local mapShown = type(map) == "table" and map.IsShown and map:IsShown() and true or false
+	local want = mapShown and UNDER_MAP_STRATA or WINDOW_STRATA
+	if win.GetFrameStrata and win:GetFrameStrata() == want then return end
+	pcall(win.SetFrameStrata, win, want)
+	win.underMap = mapShown
+end
+
+local hookedMap -- the map frame hooked (once per frame)
+function QL.HookWorldMapOverWindow()
+	local map = rawget(_G, "WorldMapFrame")
+	if type(map) ~= "table" or not map.HookScript then return false end
+	if hookedMap ~= map then
+		hookedMap = map
+		map:HookScript("OnShow", function() pcall(QL.PlaceWindowForMap) end)
+		map:HookScript("OnHide", function() pcall(QL.PlaceWindowForMap) end)
+	end
+	pcall(QL.PlaceWindowForMap)
+	return true
+end
+-- the world map may load after the window (an addon of its own on some clients)
+QL.Event("ADDON_LOADED", function(_, name)
+	if name == "Blizzard_WorldMap" and win then pcall(QL.HookWorldMapOverWindow) end
+end)
+
 local function ensureWindow()
-	if not win and CreateFrame then createWindow() end
+	if not win and CreateFrame then
+		createWindow()
+		-- the game's world map (Show on map, or M) opens over it: one strata lower while the map shows
+		if win then pcall(QL.HookWorldMapOverWindow) end
+	end
 	return win
 end
 
@@ -1346,6 +1381,7 @@ QL.On("STATE_CHANGED", schedule)
 QL.On("SETTING_CHANGED", schedule)
 QL.On("ARROW_CHANGED", schedule)
 QL.On("ROUTE_CHANGED", schedule)
+QL.On("TEXTS_REWRITTEN", schedule) -- the real font is there: lay the page out again
 QL.Event("ZONE_CHANGED_NEW_AREA", schedule)
 QL.Event("PLAYER_ENTERING_WORLD", schedule)
 

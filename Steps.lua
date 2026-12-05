@@ -453,8 +453,8 @@ local function flatButton(parent, label, size, onClick, tipText)
 	function b:SetColor(c) self.color = c; self.label:SetTextColor(c[1], c[2], c[3], 1) end
 	function b:SetLabel(text)
 		self.label:SetText(text)
-		local w = self.label.GetStringWidth and self.label:GetStringWidth()
-		self:SetSize(math.max(18, (type(w) == "number" and w > 0 and w or #text * 7) + 8), size + 10)
+		local w = QL.Theme.TextWidth(self.label)
+		self:SetSize(math.max(18, (w > 0 and w or #text * 7) + 8), size + 10)
 	end
 	function b:SetUsable(on)
 		self:SetEnabled(on)
@@ -731,6 +731,8 @@ local function build()
 	frame:HookScript("OnShow", function()
 		if C_Timer and C_Timer.After then C_Timer.After(0, function() anchorTopLeft(); if frame.mainTab then frame.mainTab:Place(false) end end) else anchorTopLeft() end
 	end)
+	-- the first show writes every text again a moment later (a font not loaded yet draws nothing)
+	if T.RewriteOnFirstShow then T.RewriteOnFirstShow(frame) end
 	frame:Hide()
 end
 
@@ -930,13 +932,13 @@ function QL.RefreshSteps()
 	frame.close:SetShown(not model.idle)
 	frame.band:SetText(model.band and ("(" .. L("Lv %s"):format(model.band) .. ")") or "")
 	local tabW = W - 10 - 6 - 24 - 4 - 24 - 10
-	local bandW = (frame.band.GetStringWidth and frame.band:GetStringWidth()) or 0
-	if type(bandW) ~= "number" then bandW = 0 end
+	local bandW = QL.Theme.TextWidth(frame.band)
 	local closeW = model.idle and 0 or 20
 	frame.title:SetText(model.title)
-	local natural = frame.title.GetStringWidth and frame.title:GetStringWidth()
+	-- its full width (not the width it was given last time: that only ever shrank it)
+	local natural = QL.Theme.TextWidth(frame.title)
 	local room = math.max(60, tabW - 10 - closeW - (bandW > 0 and bandW + 6 or 0) - 6)
-	frame.title:SetWidth((type(natural) == "number" and natural > 0) and math.min(natural + 2, room) or room)
+	frame.title:SetWidth(natural > 0 and math.min(natural + 2, room) or room)
 	frame.band:ClearAllPoints()
 	frame.band:SetPoint("LEFT", frame.title, "RIGHT", 6, 0)
 	showBody(not minimized)
@@ -1193,7 +1195,7 @@ function QL.StepsBrowse(delta)
 	QL.RefreshSteps()
 end
 
--- the ... menu: stop the guide, My routes, Settings, the classic interface
+-- the ... menu: the QuestLineage window, All my quests, stop the guide, My routes, Settings
 function QL.StepsMenu()
 	local T, C = QL.Theme, QL.Theme.HUD
 	if not frame then return end
@@ -1205,6 +1207,7 @@ function QL.StepsMenu()
 		m.items = {}
 		local entries = {
 			{ L("QuestLineage window"), function() if QL.ToggleWindow then QL.ToggleWindow() end end },
+			{ L("All my quests"), function() if QL.ToggleMyQuests then QL.ToggleMyQuests() end end },
 			{ L("Stop the guide"), function() if QL.StopRoute then QL.StopRoute() end end },
 			{ L("My routes"), function() if QL.ShowRoutesWindow then QL.ShowRoutesWindow() end end },
 			{ L("Settings"), function() if QL.OpenOptions then QL.OpenOptions() end end },
@@ -1235,11 +1238,53 @@ local function onChange()
 end
 QL.On("STATE_CHANGED", onChange)
 QL.On("ROUTE_CHANGED", onChange)
+-- the texts were written again with the real font: their heights change, so the rows are laid out again
+QL.On("TEXTS_REWRITTEN", function() if frame and frame:IsShown() and QL.RefreshSteps then pcall(QL.RefreshSteps) end end)
 QL.On("ARROW_CHANGED", function() if QL.RefreshSteps then QL.RefreshSteps() end end)
 
+-- /ql steps text: every text of the window that is meant to show, with what the client holds for it
+-- (for a text that went missing: its font, its drawn and full width, its height, whether it is visible)
+local function textReport(chat)
+	if not frame then chat("  the window is not built"); return end
+	local n, bad = 0, 0
+	local function one(label, fs)
+		if type(fs) ~= "table" or not fs.GetText then return end
+		local ok, text = pcall(fs.GetText, fs)
+		if not ok or type(text) ~= "string" or text == "" then return end
+		local shown = fs.IsShown and fs:IsShown()
+		if not shown then return end
+		n = n + 1
+		local font = fs.GetFont and select(1, fs:GetFont()) or nil
+		if type(font) ~= "string" then font = nil end
+		local drawn = fs.GetStringWidth and fs:GetStringWidth() or 0
+		local full = QL.Theme.TextWidth(fs)
+		local width = fs.GetWidth and fs:GetWidth() or 0
+		local height = fs.GetStringHeight and fs:GetStringHeight() or 0
+		local visible = fs.IsVisible and fs:IsVisible()
+		local alpha = fs.GetEffectiveAlpha and fs:GetEffectiveAlpha() or 1
+		local problem = (not font) or (type(drawn) == "number" and drawn < 1) or (type(height) == "number" and height < 1)
+			or (type(full) == "number" and type(width) == "number" and width > 0 and full > width + 2 and not (fs.CanWordWrap and fs:CanWordWrap()))
+			or not visible or (type(alpha) == "number" and alpha < 0.05)
+		if problem then bad = bad + 1 end
+		chat(("  %s%s [%s] font=%s drawn=%s full=%s width=%s height=%s visible=%s alpha=%s"):format(problem and "!! " or "", label,
+			text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):sub(1, 40), tostring(font and font:match("[^\\]+$") or "none"),
+			tostring(math.floor((tonumber(drawn) or 0) + 0.5)), tostring(math.floor(full + 0.5)),
+			tostring(math.floor((tonumber(width) or 0) + 0.5)), tostring(math.floor((tonumber(height) or 0) + 0.5)), tostring(visible), ("%.2f"):format(tonumber(alpha) or 1)))
+	end
+	one("title", frame.title); one("band", frame.band); one("person", frame.person); one("zone", frame.zone)
+	if frame.counter then one("counter", frame.counter.label) end
+	for i, r in ipairs(frame.steps or {}) do one("step" .. i, r.text) end
+	for i, r in ipairs(frame.lines or {}) do one("line" .. i, r.text); one("count" .. i, r.count) end
+	for _, key in ipairs({ "thens", "todos", "nears", "outs", "notes", "nexts" }) do
+		for i, r in ipairs(frame[key] or {}) do one(key .. i, r.text) end
+	end
+	chat(("  %d texts shown, %d look wrong (marked !!)"):format(n, bad))
+end
+
 -- /ql steps: why the window is or is not there
-function QL.StepsDebug()
+function QL.StepsDebug(arg)
 	local chat = QL.Chat or print
+	if arg == "text" or arg == "yazi" or arg == "yazı" then textReport(chat); return end
 	chat(("QuestLineage: Steps.lua loaded: yes · route running: %s · window built: %s · shown: %s"):format(
 		tostring(QL.RouteActive and QL.RouteActive() == true), tostring(frame ~= nil), tostring(frame ~= nil and frame:IsShown() == true)))
 	local m = QL.StepModel()

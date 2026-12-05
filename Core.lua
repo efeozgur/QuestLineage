@@ -99,7 +99,6 @@ QL.defaults = {
 	whatsNewAuto = true,  -- the What's new window opens once after an update (WhatsNew.lua)
 	gearWithCharacter = true, -- the gear window opens beside the character window (C) and closes with it
 	gearDockX = 55,        -- how far right of the character window it sits, in pixels (-150 to 300)
-	gearStyle = "blizzard", -- the gear window's look: "blizzard" (gold-edged dialog) | "theme"
 	lootShowAbove = false,  -- the Loot tab: gear above your level shown too (faded)
 	lootMinQuality = "2",   -- the Loot tab: lowest quality shown ("0" all, "2" uncommon, "3" rare, "4" epic)
 	lootOnlyUpgrades = true, -- the Loot tab: only what beats your gear
@@ -111,7 +110,7 @@ QL.defaults = {
 	flightCardTips = true,  -- its page: tips about QuestLineage
 	flightCardHideUI = true, -- the game's interface fades out while the card is up
 	lootLearn = true,       -- remember the gear you loot inside dungeons
-	gearTab = "upgrades", -- the gear window's tab: upgrades | auction | equipped
+	gearTab = "slots",    -- the gear window's tab: slots | equipped (List) | upgrades | auction
 	gearFilter = "all",   -- the gear window's list: all | weapon | armor | jewel
 	gearOld = 10, -- the gear window calls an item old this many levels below yours (half: getting old)
 	routeForecast = true, -- the level and XP a route / My adventure plan leaves you at (an estimate)
@@ -415,7 +414,7 @@ function QL.Command(msg)
 	elseif cmd == "tour" or cmd == "tur" then
 		if QL.StartTour then QL.StartTour() else QL.Chat(L("The arrow is not loaded: quit the game fully and start it again (new files need a restart).")) end
 	elseif cmd == "steps" or cmd == "adim" or cmd == "adım" then
-		if QL.StepsDebug then QL.StepsDebug() else QL.Chat("QuestLineage: Steps.lua is not loaded: quit the game fully and start it again (a new file needs a restart, /reload is not enough).") end
+		if QL.StepsDebug then QL.StepsDebug(rest) else QL.Chat("QuestLineage: Steps.lua is not loaded: quit the game fully and start it again (a new file needs a restart, /reload is not enough).") end
 	elseif cmd == "bag" or cmd == "canta" or cmd == "çanta" then
 		if QL.BagDebug then QL.BagDebug() end
 	elseif cmd == "item" or cmd == "esya" or cmd == "eşya" then
@@ -519,7 +518,8 @@ end
 
 -- Saved keys of removed features (the flight timer, removed in 0.1.1), dropped at login.
 local RETIRED = { "flightTimer", "flightPoint", "flightTimes", "flightRates", "mapRoute", "minimapRoute", "openOnAccept",
-	"newUI", "theme", "panelBorders", "arrowStyle" } -- the classic interface and the themes went in 0.2.7
+	"newUI", "theme", "panelBorders", "arrowStyle", -- the classic interface and the themes went in 0.2.7
+	"gearStyle" } -- the gear window's Blizzard look, 0.2.7
 
 -- The two old route switches (world map, minimap) become one choice, once.
 function QL.MigrateRouteShow(db)

@@ -147,9 +147,16 @@ function QL.Context()
 	return ctx
 end
 
+-- STATE_CHANGED, after dropping the objective rows kept for the context (Current.lua): a kill or a
+-- loot can change a counter ("3/8" -> "4/8") without a new context, and every window reads the rows
+QL.FireStateChanged = function()
+	if QL.ClearObjectiveRows then QL.ClearObjectiveRows() end
+	QL.Fire("STATE_CHANGED")
+end
+
 function QL.ResetContext()
 	cache = nil
-	QL.Fire("STATE_CHANGED")
+	QL.FireStateChanged()
 end
 
 -- Abandoning a quest ----------------------------------------------------------------------------------
@@ -214,7 +221,7 @@ end
 local pending = false
 local function fireState()
 	pending = false
-	QL.Fire("STATE_CHANGED")
+	QL.FireStateChanged()
 end
 -- An update inside the quiet moment may be a real one (a kill, a loot) arriving just after a scan, not
 -- only the scan's echo: it used to be dropped, and the log stayed as it was (a quest done but still
@@ -248,7 +255,7 @@ function QL.CheckMissedLogUpdate()
 			end
 		end
 	end
-	QL.Fire("STATE_CHANGED")
+	QL.FireStateChanged()
 end
 
 QL.Event("QUEST_LOG_UPDATE", function()
@@ -272,5 +279,18 @@ QL.Event("QUEST_LOG_UPDATE", function()
 	end
 end)
 for _, e in ipairs({ "QUEST_TURNED_IN", "QUEST_ACCEPTED", "QUEST_REMOVED", "PLAYER_LEVEL_UP", "SKILL_LINES_CHANGED" }) do
-	QL.Event(e, function() cache = nil; QL.Fire("STATE_CHANGED") end)
+	QL.Event(e, function() cache = nil; QL.FireStateChanged() end)
 end
+
+-- the client's own word that a quest's progress moved (a kill, a loot): the counters are read again,
+-- the context is kept (completion is checked by QUEST_LOG_UPDATE); once per burst
+local progressPending = false
+local function progressMoved(unit)
+	if unit ~= nil and unit ~= "player" then return end
+	if progressPending then return end
+	progressPending = true
+	local run = function() progressPending = false; QL.FireStateChanged() end
+	if C_Timer and C_Timer.After then C_Timer.After(0.15, run) else run() end
+end
+QL.Event("UNIT_QUEST_LOG_CHANGED", function(_, unit) progressMoved(unit) end)
+QL.Event("QUEST_WATCH_UPDATE", function() progressMoved(nil) end)

@@ -338,11 +338,6 @@ local ROWS = {
 		label = "Show the gear window beside the character window (C)", note = "It opens on the character window's right and closes with it. Dragged away or opened by hand, it stays on its own." },
 	{ key = "gearDockX", page = "gear", group = "Gear window", parent = "gearWithCharacter",
 		slider = { min = -150, max = 300, step = 5, text = "Shift beside the character window: %d px" }, note = "Moves the docked gear window to the right (higher) or to the left (lower; below 0 it lies over the character window)." },
-	{ key = "gearStyle", page = "gear", group = "Gear window",
-		label = "Look of the gear window", choice = {
-			{ value = "blizzard", label = "Blizzard (gold-edged, like the character window)" },
-			{ value = "theme", label = "QuestLineage theme" },
-		}, note = "The texts keep QuestLineage's font (the game's fonts lack Turkish letters here)." },
 	{ key = "lootShowAbove", page = "dungeons", group = "Loot",
 		label = "Show gear above my level too", note = "On the Loot tab, faded, its required level in red. Off: left out, and the page says how many." },
 	{ key = "lootMinQuality", page = "dungeons", group = "Loot",

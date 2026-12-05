@@ -41,10 +41,11 @@ local function lower(s) return type(s) == "string" and s:lower() or "" end
 
 -- The live objectives of a logged quest, each matched to the database task it is about (by name
 -- in the objective's text, else by order), or the database tasks of a quest not yet taken.
--- Kept per context table (a new one comes with every quest-log change), so plates, areas, the
--- window and the nearby hints share one reading of the client per quest. Callers never change the
--- rows they get.
+-- Kept per context table, so plates, areas, the window and the nearby hints share one reading of the
+-- client per quest; dropped on every STATE_CHANGED (QL.FireStateChanged): a counter can move without a
+-- new context (a kill inside State.lua's quiet moment after a scan). Callers never change the rows.
 local rowCache = setmetatable({}, { __mode = "k" })
+function QL.ClearObjectiveRows() rowCache = setmetatable({}, { __mode = "k" }) end
 local buildRows
 function QL.ObjectiveRows(id, ctx)
 	ctx = ctx or (QL.Context and QL.Context())
@@ -2360,7 +2361,7 @@ function QL.RefreshZoneTab(ctx)
 		tab.range:SetText(lo == hi and L("Lv %d"):format(lo) or L("Lv %d–%d"):format(lo, hi))
 		rangeW = 9 + (tab.range:GetStringWidth() or 0)
 	end
-	local nameW = tab.name:GetStringWidth() or 0
+	local nameW = QL.Theme.TextWidth(tab.name) -- full width: it was given a width last time
 	local nameMax = math.max(40, room - (10 + 7 + 6 + 14) - rangeW)
 	if nameW > nameMax then nameW = nameMax end
 	tab.name:SetWidth(nameW)

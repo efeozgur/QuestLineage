@@ -1491,6 +1491,51 @@ local shown3 = 0
 for _, r in ipairs(cur.rows) do if r.shown then shown3 = shown3 + 1 end end
 Eq(shown3, 3, "three rows on the window")
 Eq(cur.progress.text, "1/3 objectives · 70%", "7 of 10 units, one objective done")
+-- a counter that moves without a new context (a kill inside the quiet moment after a scan): the next
+-- STATE_CHANGED reads it again (the rows used to be kept for the context: the counter stayed at 3/5)
+do
+	local ctxBefore = QL.Context()
+	local realBoard = GetQuestLogLeaderBoard
+	GetQuestLogLeaderBoard = function(i, index)
+		if i == 2 then return "Boar Ribs: 4/5", "item", false end
+		return realBoard(i, index)
+	end
+	ribs = 4
+	QL.FireStateChanged()
+	Eq(QL.Context(), ctxBefore, "the same context")
+	Eq(QL.ObjectiveRows(3, ctxBefore)[2].have, 4, "but the counter read again: 4/5")
+	Eq(cur.rows[2].count.text, "4/5", "and the window shows it")
+	-- the client's progress events fire it too
+	ribs = 3
+	GetQuestLogLeaderBoard = realBoard
+	for _, fn in ipairs(QL.events["UNIT_QUEST_LOG_CHANGED"] or {}) do fn("UNIT_QUEST_LOG_CHANGED", "player") end
+	Eq(QL.ObjectiveRows(3, QL.Context())[2].have, 3, "UNIT_QUEST_LOG_CHANGED reads the counters again")
+	QL.Command("steps text") -- the text report runs (no window built here: says so)
+end
+-- C_QuestLog gives the lines without counts (numRequired 0): the quest log's "3/5" fills them in
+do
+	local realObj = C_QuestLog.GetQuestObjectives
+	C_QuestLog.GetQuestObjectives = function(id)
+		if id ~= 3 then return {} end
+		return { { text = "Bob questioned", numFulfilled = 0, numRequired = 0 }, { text = "Boar Ribs", numFulfilled = 0, numRequired = 0 },
+			{ text = "Scorpid slain", numFulfilled = 0, numRequired = 0, finished = true } }
+	end
+	QL.ResetContext()
+	local r = QL.ObjectiveRows(3, QL.Context())
+	Eq(r[2].have, 3, "the count from the quest log")
+	Eq(r[2].need, 5, "of 5")
+	C_QuestLog.GetQuestObjectives = realObj
+	QL.ResetContext()
+end
+-- pure: the two sources line by line
+do
+	local m = QL.MergeObjectives({ { text = "Wolf slain", have = 0, need = 0 } }, { { text = "Wolf slain: 2/6", have = 2, need = 6 } })
+	Eq(m[1].need, 6, "the other source's count")
+	Eq(m[1].text, "Wolf slain", "the first source's words")
+	m = QL.MergeObjectives({ { text = "Wolf slain: 1/6", have = 0, need = 0 } }, nil)
+	Eq(m[1].have, 1, "else the count in its own words")
+	Eq(QL.MergeObjectives({}, nil), nil, "nothing from either: nil")
+end
 QL.ObjectiveDebug(3)
 C_QuestLog.GetLogIndexForQuestID, GetNumQuestLeaderBoards, GetQuestLogLeaderBoard = nil, nil, nil
 QL.ResetContext()
@@ -3194,6 +3239,10 @@ do
 	do
 		local realCF = rawget(_G, "CharacterFrame")
 		CharacterFrame = CreateFrame("Frame", "CharacterFrame", UIParent)
+		-- a wide screen with room on the character window's right
+		local realUW = UIParent.GetWidth
+		UIParent.GetWidth = function() return 2000 end
+		CharacterFrame.GetRight = function() return 400 end
 		Check(QL.HookCharacterGear(), "hooked onto the character window")
 		CharacterFrame:Hide() -- a new mock frame starts shown
 		CharacterFrame:Show()
@@ -3220,50 +3269,98 @@ do
 		QL.Set("gearDockX", 40)
 		Eq(QL.gearWindow.point[4], 40, "the shift moves the docked window")
 		QL.Set("gearDockX", 4)
+		-- no room on the right: the middle of the screen, not over the bags
+		CharacterFrame:Hide()
+		CharacterFrame.GetRight = function() return 1700 end
+		CharacterFrame:Show()
+		Eq(QL.gearWindow.point[1], "CENTER", "no room on the right: in the middle")
+		CharacterFrame.GetRight = function() return 400 end
 		CharacterFrame:Hide()
 		QL.Set("gearWithCharacter", true)
+		UIParent.GetWidth = realUW
 		CharacterFrame = realCF
 	end
-	-- the look: Blizzard by default, the theme on request
+	-- the new look: one scale in the head, the slots, the slot's detail, the lists
 	do
 		local gw = QL.ShowGearWindow()
-		Eq(gw.styled, "blizzard", "the Blizzard look by default")
-		Eq(gw.fill.shown, false, "the theme's fill hidden")
-		QL.Set("gearStyle", "theme")
-		Eq(gw.styled, "theme", "the theme on request")
-		Eq(gw.fill.shown, true, "its fill back")
-		QL.Set("gearStyle", "blizzard")
-		Check((gw.avgCap.text or ""):find("item level", 1, true), "the average item level is shown: " .. tostring(gw.avgCap.text))
-		-- the filter: weapons only
+		Eq(gw.styled, nil, "one look (no Blizzard style)")
+		Eq(QL.DB().gearStyle, nil, "gearStyle is gone from the settings")
+		Check((gw.counts.text or ""):find("1 items", 1, true), "the count line: " .. tostring(gw.counts.text))
+		local c = QL.gearWindowCounts
+		Eq(c.ok + c.aging + c.old + c.unknown + c.empty, 17, "every slot counted once (a one-hander: the off hand counts)")
+		Check((gw.title.text or ""):find("Lv", 1, true), "the head names your gear's level: " .. tostring(gw.title.text))
+		Check((gw.plan.line1.text or "") ~= "", "the upgrade plan says something")
+		-- the Slots tab first: the old sword's slot is picked, its card shows it
+		Eq(QL.gearWindowTab, "slots", "opens on the slots")
+		Eq(gw.slotPanel.shown, true, "the slots shown")
+		Eq(gw.listPanel.shown, false, "the list hidden")
+		Eq(gw.tiles[1].active, true, "its tab lit")
+		Check(QL.gearWindowPick and QL.gearWindowPick.slot, "a slot is picked")
+		gw.slotButtons[16].scripts.OnClick(gw.slotButtons[16])
+		Eq(QL.gearWindowPick.slot, 16, "a slot click picks it")
+		Eq(gw.slotButtons[16].pick.shown, true, "and marks it")
+		Check((gw.detail.from.name.text or ""):find("Old Sword", 1, true), "the worn item's card")
+		Check((gw.detail.head.text or ""):find("MAIN HAND", 1, true), "the slot named: " .. tostring(gw.detail.head.text))
+		Eq(gw.detail.to.shown, false, "no option: no second card")
+		Eq(gw.detail.empty.shown, true, "and it says why")
+		-- the worn item's tooltip is the game's own for the slot (enchants, suffixes)
+		local realGT = GameTooltip
+		local asked
+		GameTooltip = { SetOwner = function() end, SetInventoryItem = function(_, unit, slot) asked = slot end, AddLine = function() end, Show = function() end, Hide = function() end }
+		gw.slotButtons[16].scripts.OnEnter(gw.slotButtons[16])
+		Eq(asked, 16, "SetInventoryItem for a worn item")
+		GameTooltip = realGT
+		-- the plan per slot: quests before an equal auction, best first
+		local plan = QL.GearPlan({ { quest = 3, inLog = true, u = { slot = 16, gain = 5, item = 1, to = {} } } },
+			{ { slot = 16, gain = 5, price = 100, afford = true }, { slot = 1, gain = 4, price = 250, afford = true }, { slot = 9, gain = 9, price = 999, afford = false } })
+		Eq(plan.logQuests, 1, "one logged quest")
+		Eq(plan.questSlots, 1, "renews one slot")
+		Eq(plan.ahSlots, 1, "the auction adds the head (the main hand has a quest, the wrists cost too much)")
+		Eq(plan.ahCost, 250, "for its price")
+		Eq(plan.bySlot[16][1].kind, "quest", "a quest first when equal")
+		-- stat rows: armour first, then the class's main stats, new and lost stats kept
+		local rows = QL.GearStatRows({ RESISTANCE0_NAME = 50, ITEM_MOD_STAMINA_SHORT = 3, ITEM_MOD_SPIRIT_SHORT = 2 },
+			{ RESISTANCE0_NAME = 70, ITEM_MOD_AGILITY_SHORT = 5 }, "HUNTER")
+		Eq(rows[1].key, "RESISTANCE0_NAME", "armour first")
+		Eq(rows[2].key, "ITEM_MOD_AGILITY_SHORT", "then agility for a hunter")
+		Eq(rows[2].from, nil, "agility is new")
+		local lost = false
+		for _, r in ipairs(rows) do if r.key == "ITEM_MOD_SPIRIT_SHORT" and r.to == nil then lost = true end end
+		Check(lost, "spirit is lost")
+		-- the List tab: the filter, back to the top
+		gw.tiles[2].scripts.OnClick(gw.tiles[2])
+		Eq(QL.DB().gearTab, "equipped", "a tab click is kept")
+		Eq(gw.listPanel.shown, true, "the list shown")
+		Eq(gw.slotPanel.shown, false, "the slots hidden")
 		local weapons
 		for _, b in ipairs(gw.filters) do if b.key == "weapon" then weapons = b end end
 		weapons.scripts.OnClick(weapons)
 		Eq(QL.DB().gearFilter, "weapon", "the filter is kept")
-		local names = {}
-		for _, r in ipairs(gw.rows) do if r.shown then names[#names + 1] = r.sub.text or "" end end
-		local armour = false
-		for _, t in ipairs(names) do if t:find("Head", 1, true) or t:find("Chest", 1, true) then armour = true end end
+		local armour, slots = false, 0
+		for _, r in ipairs(gw.rows) do
+			if r.shown then
+				local s = r.sub.text or ""
+				if s:find("Head", 1, true) or s:find("Chest", 1, true) then armour = true end
+				if s:find("Main hand", 1, true) then slots = slots + 1 end
+			end
+		end
 		Check(not armour, "no armour rows under Weapons")
+		Eq(slots, 1, "the worn sword listed")
 		QL.Set("gearFilter", "all")
-		-- three tabs: upgrades first (what the window is opened for), the auction house, what is worn
-		Eq(QL.gearWindowTab, "upgrades", "opens on the upgrades")
-		Eq(gw.tiles[1].active, true, "its tab lit")
-		Eq(gw.tiles[1].under.shown, true, "with a bar under it")
-		Check((gw.tiles[3].caption.text or "") ~= "", "the equipped tab named")
-		gw.tiles[3].scripts.OnClick(gw.tiles[3])
-		Eq(QL.DB().gearTab, "equipped", "a tab click is kept")
-		Eq(QL.gearWindowTab, "equipped", "the equipped list")
-		local slots = 0
-		for _, r in ipairs(gw.rows) do if r.shown and (r.sub.text or ""):find("Main hand", 1, true) then slots = slots + 1 end end
-		Eq(slots, 1, "the worn gear listed by slot")
-		Eq(gw.tiles[1].active, false, "the first tab no longer lit")
-		gw.tiles[2].scripts.OnClick(gw.tiles[2])
+		-- a worn row's click: its slot on the Slots tab
+		local wornRow
+		for _, r in ipairs(gw.rows) do if r.shown and r.slot == 16 then wornRow = r end end
+		wornRow.scripts.OnClick(wornRow, "LeftButton")
+		Eq(QL.gearWindowTab, "slots", "a worn row opens its slot")
+		Eq(QL.gearWindowPick.slot, 16, "that slot")
+		-- the auction tab without a scan
+		gw.tiles[4].scripts.OnClick(gw.tiles[4])
 		Eq(QL.gearWindowTab, "auction", "the auction house tab")
 		local said = false
 		for _, r in ipairs(gw.rows) do if r.shown and (r.name.text or ""):find("Not scanned", 1, true) then said = true end end
 		Check(said, "without a scan it says how to make one")
-		gw.tiles[1].scripts.OnClick(gw.tiles[1])
-		Eq(QL.gearWindowTab, "upgrades", "back to the upgrades")
+		gw.tiles[3].scripts.OnClick(gw.tiles[3])
+		Eq(QL.gearWindowTab, "upgrades", "the quest upgrades")
 		-- a quest reward row: click points the arrow, right-click opens the quest
 		local r = gw.rows[1]
 		local pointed, opened
@@ -3278,7 +3375,22 @@ do
 		Eq(opened, 3, "right-click: opened")
 		QL.SetArrowTarget, QL.Open = realSet, realOpen
 		r.questId = nil
+		QL.Set("gearTab", "slots")
 		gw:Hide()
+	end
+	-- docked, then closed by hand (Escape): no longer docked, so /ql gear opens it on its own
+	do
+		local realCF = rawget(_G, "CharacterFrame")
+		CharacterFrame = CreateFrame("Frame", "CharacterFrame", UIParent)
+		QL.HookCharacterGear()
+		CharacterFrame:Hide()
+		CharacterFrame:Show()
+		Eq(QL.gearWindow.docked, true, "docked")
+		QL.gearWindow:Hide()
+		Eq(QL.gearWindow.docked, nil, "closed by hand: undocked")
+		Eq(QL.gearWindow.point[1], "CENTER", "back in the middle")
+		CharacterFrame:Hide()
+		CharacterFrame = realCF
 	end
 	-- the auction house panel draws beside the auction house
 	local realAF = AuctionFrame
@@ -4429,6 +4541,18 @@ end
 
 Eq(#QL.errors, 0, "no captured errors: " .. table.concat(QL.errors, " | "))
 
+-- the game's world map opens over the main window ("Show on map" left it under it): the window goes
+-- one strata down while the map shows, and back when it closes
+do
+	local mainWin = QL.TestRebuildWindow()
+	WorldMapFrame:Hide()
+	QL.PlaceWindowForMap()
+	Eq(mainWin.strata, "HIGH", "the main window in HIGH")
+	WorldMapFrame:Show()
+	Eq(mainWin.strata, "MEDIUM", "the world map shown: the window under it")
+	WorldMapFrame:Hide()
+	Eq(mainWin.strata, "HIGH", "the map closed: back on top")
+end
 print("ui: ok")
 
 -- route stops: a hand-in shows the game's "?", a stop with no quest keeps its number
@@ -4711,6 +4835,16 @@ end)()
 	mt.scripts.OnClick(mt)
 	Check(QuestLineageFrame and QuestLineageFrame:IsShown() ~= wasShown, "a click opens (or closes) the main window")
 	mt.scripts.OnClick(mt)
+	-- the ... menu opens All my quests (its only way in besides /ql quests since the old quest window went)
+	QL.StepsMenu()
+	local mine
+	for _, b in ipairs(w.menu.items) do if b.label.text == "All my quests" then mine = b end end
+	Check(mine ~= nil, "the menu has All my quests")
+	local realToggle, opened = QL.ToggleMyQuests, false
+	QL.ToggleMyQuests = function() opened = true end
+	mine.scripts.OnClick(mine)
+	Check(opened, "it opens the window")
+	QL.ToggleMyQuests = realToggle
 	-- the guide-list layout: the route as a tab with × (put aside) and +, the counter, the stop's rows
 	Check(w.close:IsShown(), "a route: × puts it aside")
 	Check(w.add:IsShown() and w.head:IsShown(), "the + button and the stop's head")

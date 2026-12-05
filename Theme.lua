@@ -118,6 +118,31 @@ function T.RewriteAllTexts()
 			pcall(fs.SetText, fs, t)
 		end
 	end
+	-- sizes measured before the font was there are wrong: the windows lay themselves out again
+	if QL.Fire then pcall(QL.Fire, "TEXTS_REWRITTEN") end
+end
+
+-- A text's full width, whatever width it was given. GetStringWidth on this client is the width as
+-- drawn, so a text measured after SetWidth never grows past it (a longer name came out cut short, or
+-- nearly nothing). -> width in pixels, 0 when unknown
+function T.TextWidth(fs)
+	if type(fs) ~= "table" then return 0 end
+	local w
+	if fs.GetUnboundedStringWidth then
+		local ok, v = pcall(fs.GetUnboundedStringWidth, fs)
+		if ok then w = v end
+	end
+	if type(w) ~= "number" or w <= 0 then
+		if fs.GetStringWidth then
+			-- without the unbounded call: let it go wide, measure, put the width back
+			local old = fs.GetWidth and fs:GetWidth()
+			if fs.SetWidth then pcall(fs.SetWidth, fs, 0) end
+			local ok, v = pcall(fs.GetStringWidth, fs)
+			if ok then w = v end
+			if fs.SetWidth and type(old) == "number" and old > 0 then pcall(fs.SetWidth, fs, old) end
+		end
+	end
+	return (type(w) == "number" and w > 0) and w or 0
 end
 
 local rewroteOnEnter = false

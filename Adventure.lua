@@ -993,16 +993,16 @@ local function fitRow(r, width, reserveRight)
 		r.zone:SetPoint("TOPLEFT", r.title, "BOTTOMLEFT", 0, -6)
 		-- how many lines a text takes: its unwrapped width against the room it has
 		local function lines(fs, room)
-			local w = fs.GetStringWidth and fs:GetStringWidth()
-			if type(w) ~= "number" or w <= 0 or room <= 0 then return 1 end
+			local w = QL.Theme.TextWidth(fs) -- full width: GetStringWidth stops at the width it was given
+			if w <= 0 or room <= 0 then return 1 end
 			return math.max(1, math.min(8, math.ceil(w / room)))
 		end
 		local hasSub = r.sub:GetText() and r.sub:GetText() ~= ""
 		local stacked = false -- the line under the zone, full width, when it does not fit beside it
 		local subLines = 1
 		if r.zone:IsShown() then
-			local zw = r.zone.text.GetStringWidth and r.zone.text:GetStringWidth()
-			if type(zw) ~= "number" or zw <= 0 then zw = 120 end
+			local zw = QL.Theme.TextWidth(r.zone.text)
+			if zw <= 0 then zw = 120 end
 			r.zone:SetWidth(zw + 6); r.zone.text:SetWidth(zw + 6)
 			local room = math.max(60, tw - zw - 14)
 			r.sub:SetWidth(room)
