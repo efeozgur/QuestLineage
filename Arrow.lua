@@ -64,8 +64,17 @@ function QL.ArrowColor(rotation)
 end
 
 -- The arrow's colour for a rotation, by the colour setting.
+local WORK_COLOR = { 0.545, 0.486, 0.965 } -- the default colour while a quest's work is being done
+
 function QL.ArrowTint(rotation)
 	local db, C = QL.DB(), QL.Theme.HUD
+	-- while the quest's work is being done (the arrow leads to its objective) one colour of its own,
+	-- over the colour mode (setting arrowWorkColor, its colour arrowWorkColorValue); handing in or
+	-- picking up, and every place, keep the normal colour
+	if QL.ArrowWorking and QL.ArrowWorking() then
+		local w = type(db.arrowWorkColorValue) == "table" and db.arrowWorkColorValue or WORK_COLOR
+		return w[1] or WORK_COLOR[1], w[2] or WORK_COLOR[2], w[3] or WORK_COLOR[3]
+	end
 	if db.arrowColorMode == "accent" then return C.accent[1], C.accent[2], C.accent[3] end
 	if db.arrowColorMode == "custom" and type(db.arrowColor) == "table" then
 		return db.arrowColor[1] or 1, db.arrowColor[2] or 1, db.arrowColor[3] or 1
@@ -74,6 +83,13 @@ function QL.ArrowTint(rotation)
 end
 
 local preview = false
+
+-- true while the arrow leads to a quest's objective (the work stage) and the setting is on
+function QL.ArrowWorking()
+	if preview or QL.DB().arrowWorkColor == false then return false end
+	if not (questId and target and target.kind == "objective") then return false end
+	return not (target.corpse or target.service or target.waypoint)
+end
 
 -- What the card adds to the distance (pure): the walking time, the objective's counter and the route's next
 -- stop. args = { secs = seconds to go | nil, row = { have, need } | nil, nextTitle = text | nil, showNext = bool }
@@ -115,6 +131,7 @@ end
 local function build()
 	local T, C = QL.Theme, QL.Theme.HUD
 	local f = CreateFrame("Frame", "QuestLineageArrow", UIParent)
+	T.NoScale(f) -- the arrow card keeps its size (the text size setting is for the windows)
 	frame = f
 	f:SetSize(150, 150)
 	local p = QL.DB().arrowPoint

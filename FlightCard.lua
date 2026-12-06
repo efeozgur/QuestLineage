@@ -206,6 +206,7 @@ local function build()
 	local T, C = QL.Theme, QL.Theme.C
 	local world = rawget(_G, "WorldFrame")
 	local f = CreateFrame("Frame", "QuestLineageFlightCard", world or UIParent)
+	if QL.Theme.NoScale then QL.Theme.NoScale(f) end
 	-- on WorldFrame: the interface's scale by hand
 	if world and UIParent.GetEffectiveScale and world.GetEffectiveScale then
 		local a, b = tonumber(UIParent:GetEffectiveScale()), tonumber(world:GetEffectiveScale())

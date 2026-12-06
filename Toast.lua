@@ -45,6 +45,7 @@ end
 
 local function buildAnchor()
 	anchor = CreateFrame("Frame", "QuestLineageToasts", UIParent)
+	T.NoScale(anchor)
 	anchor:SetSize(W, 10)
 	local p = QL.DB().toastPoint
 	if type(p) == "table" and p[1] then

@@ -83,9 +83,38 @@ local function rewriteSoon()
 	C_Timer.After(1.5, function() flushing = false; pcall(rewrite, true) end)
 end
 
-function T.SetFont(fs, size, bold, flags)
+-- The player's text size (setting textSize, percent 90-150): every text made through SetFont is
+-- scaled by it, except the ones that hold a fixed place (the arrow, the "Where?" bar, toasts, the
+-- flight card, labels over the maps and on nameplates): those have `fixed` set on the font string
+-- (SetFont's 5th argument) or sit in a frame marked with T.NoScale(frame) before its texts are made.
+local noScale = setmetatable({}, { __mode = "k" })
+function T.NoScale(frame)
+	if type(frame) == "table" then noScale[frame] = true end
+	return frame
+end
+
+function T.TextScale()
+	local db = QL.DB and QuestLineageDB and QL.DB()
+	local pct = tonumber(db and db.textSize) or 100
+	return math.max(90, math.min(150, pct)) / 100
+end
+
+local function isFixed(fs)
+	local p = fs.GetParent and fs:GetParent()
+	local n = 0
+	while type(p) == "table" and n < 8 do
+		if noScale[p] then return true end
+		p = p.GetParent and p:GetParent() or nil
+		n = n + 1
+	end
+	return false
+end
+
+function T.SetFont(fs, size, bold, flags, fixed)
 	if type(fs) ~= "table" or not fs.SetFont then return end
-	styled[fs] = { size, bold, flags }
+	if fixed == nil then fixed = isFixed(fs) end
+	styled[fs] = { size, bold, flags, fixed }
+	if not fixed then size = (size or 12) * T.TextScale() end
 	size = math.max(8, math.floor((size or 12) * 0.92 + 0.5))
 	flags = flags or ""
 	local list = {}
@@ -173,8 +202,25 @@ end
 
 -- Set the font of every font string again (after the font setting changed).
 function T.ReapplyFonts()
-	for fs, a in pairs(styled) do T.SetFont(fs, a[1], a[2], a[3]) end
+	for fs, a in pairs(styled) do T.SetFont(fs, a[1], a[2], a[3], a[4]) end
 end
+
+-- the text size changed: every text takes it, then the windows lay themselves out again
+function T.ApplyTextSize()
+	T.ReapplyFonts()
+	T.RewriteAllTexts()
+end
+
+-- A- / A+ : the size in steps of 10 within 90..150; returns the new percent
+function QL.TextSizeStep(dir)
+	local pct = math.floor((tonumber(QL.DB().textSize) or 100) / 10 + 0.5) * 10
+	pct = math.max(90, math.min(150, pct + (dir or 0) * 10))
+	QL.Set("textSize", pct)
+	return pct
+end
+
+QL.On("SETTING_CHANGED", function(key) if key == "textSize" then pcall(T.ApplyTextSize) end end)
+QL.On("LOGIN", function() if T.TextScale() ~= 1 then pcall(T.ReapplyFonts) end end)
 
 T.C = {
 	bg        = { 0.051, 0.059, 0.078, 0.97 },

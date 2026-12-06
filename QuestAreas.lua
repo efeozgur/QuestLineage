@@ -508,6 +508,7 @@ local function wmPart(i)
 	p.icon = wm:CreateTexture(nil, "OVERLAY", nil, 2)
 	p.icon:Hide()
 	p.label = T.Text(wm, 11, T.HUD.text, "OVERLAY", true)
+	T.SetFont(p.label, 11, true, nil, true)
 	p.label:SetJustifyH("CENTER")
 	p.label:SetShadowOffset(1, -1)
 	p.label:SetAlpha(0.85)
@@ -559,6 +560,7 @@ local function drawPatrolsOnWorld(mapID, cw, ch, zoom)
 			local t = wmNames[nn]
 			if not t then
 				t = QL.Theme.Text(wm, 11, QL.Theme.HUD.text, "OVERLAY", true)
+				QL.Theme.SetFont(t, 11, true, nil, true)
 				t:SetShadowOffset(1, -1)
 				wmNames[nn] = t
 			end

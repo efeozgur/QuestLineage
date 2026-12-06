@@ -451,6 +451,54 @@ for _, fn in ipairs(QL.events.QUEST_DETAIL) do fn("QUEST_DETAIL") end
 qc.accept.scripts.OnClick(qc.accept)
 Eq(answered[#answered], "accept", "Accept calls AcceptQuest")
 Eq(qc.shown, false, "the card closes")
+-- a quest that is not in the running route: asked first (quest 6 is on offer here)
+do
+	local realActive, realHas, realStop, realAdd = QL.RouteActive, QL.RouteHasQuest, QL.RouteStop, QL.AddRouteQuest
+	local added
+	QL.RouteActive = function() return true end
+	QL.RouteHasQuest = function() return false end
+	QL.RouteStop = function() return nil end
+	QL.AddRouteQuest = function(id) added = id; return true end
+	local function offer()
+		for _, fn in ipairs(QL.events.QUEST_DETAIL) do fn("QUEST_DETAIL") end
+		return #answered
+	end
+	local n0 = offer()
+	qc.accept.scripts.OnClick(qc.accept)
+	Eq(#answered, n0, "off the route: Accept asks first, the quest is not taken yet")
+	local dlg = QL.Theme.confirm
+	Check(dlg and dlg:IsShown(), "the question is open")
+	Check(qc.shown, "and the card stays open behind it")
+	dlg.no.scripts.OnClick(dlg.no)
+	Eq(#answered, n0, "Cancel takes nothing")
+	-- yes: taken
+	qc.accept.scripts.OnClick(qc.accept)
+	dlg = QL.Theme.confirm
+	dlg.yes.scripts.OnClick(dlg.yes)
+	Eq(#answered, n0 + 1, "Yes takes the quest")
+	Eq(added, nil, "and does not add it to the route")
+	-- the other button: taken and added
+	offer()
+	qc.accept.scripts.OnClick(qc.accept)
+	dlg = QL.Theme.confirm
+	dlg.alt.scripts.OnClick(dlg.alt)
+	Eq(#answered, n0 + 2, "the other button takes it too")
+	Eq(added, 6, "and adds it to the route")
+	-- a quest of the route, or the question switched off: no question
+	QL.RouteHasQuest = function() return true end
+	offer()
+	local n1 = #answered
+	qc.accept.scripts.OnClick(qc.accept)
+	Eq(#answered, n1 + 1, "a quest in the route is taken at once")
+	QL.RouteHasQuest = function() return false end
+	QL.DB().acceptAskOffRoute = false
+	offer()
+	n1 = #answered
+	qc.accept.scripts.OnClick(qc.accept)
+	Eq(#answered, n1 + 1, "with the question off it is taken at once")
+	QL.DB().acceptAskOffRoute = nil
+	QL.RouteActive, QL.RouteHasQuest, QL.RouteStop, QL.AddRouteQuest = realActive, realHas, realStop, realAdd
+end
 -- decline, with the game's window hidden
 QL.Set("hideGameQuestFrame", true)
 for _, fn in ipairs(QL.events.QUEST_DETAIL) do fn("QUEST_DETAIL") end
@@ -819,6 +867,44 @@ local cr, cg, cb = QL.ArrowTint(0)
 Eq(cr, 0.9, "custom colour used")
 QL.UpdateArrow()
 Eq(arrow.arrow.vertex[1], 0.9, "the arrow is painted in it")
+-- a colour of its own while the quest's work is being done
+Eq(QuestLineageArrowWork.checked, true, "the work colour is on by default")
+Check(not QL.ArrowWorking(), "no work colour on the settings preview")
+ColorPickerFrame.info = nil
+ColorPickerFrame.GetColorRGB = function() return 0.1, 0.8, 0.3 end
+QuestLineageArrowWorkSwatch.scripts.OnClick(QuestLineageArrowWorkSwatch)
+ColorPickerFrame.info.swatchFunc()
+Eq(QL.DB().arrowWorkColorValue[2], 0.8, "the work colour is saved")
+Eq(QL.DB().arrowColorMode, "custom", "and the colour mode is left as it was")
+Check(QL.defaults.arrowWorkColorValue[2] ~= 0.8, "the defaults stay untouched")
+QuestLineageArrowWorkColor2.scripts.OnClick(QuestLineageArrowWorkColor2)
+Eq(QL.DB().arrowWorkColorValue[3], 1, "a ready colour button sets the work colour")
+Check(QL.DB().arrowWorkColorValue ~= QuestLineageArrowWorkColor2.color, "as a new table")
+QL.DB().arrowWorkColorValue = { 0.1, 0.8, 0.3 }
+panel:Hide()
+do
+	local realCtx = QL.Context
+	local wctx = QL0.TestContext({ log = { [2] = true, [3] = true, [5] = true } })
+	QL.Context = function() return wctx end
+	local objectiveId
+	for _, id in ipairs({ 2, 3, 5 }) do
+		local t = QL.QuestTarget(id, wctx)
+		if t and t.kind == "objective" then objectiveId = id; break end
+	end
+	Check(objectiveId ~= nil, "the fixtures have a quest at its objective stage")
+	if objectiveId then
+		QL.SetArrowTarget(objectiveId, true)
+		Check(QL.ArrowWorking(), "the arrow leads to an objective: working")
+		local wr, wg = QL.ArrowTint(math.pi)
+		Eq(wg, 0.8, "the arrow takes the work colour, whichever way it faces")
+		QL.DB().arrowWorkColor = false
+		Check(not QL.ArrowWorking(), "switched off: the normal colour")
+		QL.DB().arrowWorkColor = true
+		QL.ClearArrow()
+	end
+	QL.Context = realCtx
+end
+panel:Show()
 -- size
 QuestLineageArrowScale.scripts.OnValueChanged(QuestLineageArrowScale, 1.53)
 Eq(QL.DB().arrowScale, 1.55, "size snaps to 5% steps")
@@ -2078,6 +2164,14 @@ do
 	QuestLineagePlateOffset.scripts.OnValueChanged(QuestLineagePlateOffset, 99)
 	Eq(QL.DB().plateOffsetX, 40, "capped at +40")
 	QuestLineagePlateOffset.scripts.OnValueChanged(QuestLineagePlateOffset, 0)
+	local y0 = bob.point and bob.point[5]
+	QuestLineagePlateOffsetY.scripts.OnValueChanged(QuestLineagePlateOffsetY, 9.4)
+	Eq(QL.DB().plateOffsetY, 9, "badge height in whole pixels")
+	Eq(bob.dy, 9, "the whole badge moved up")
+	Eq(bob.point[5], (y0 or 0) + 9, "anchored 9 px higher")
+	QuestLineagePlateOffsetY.scripts.OnValueChanged(QuestLineagePlateOffsetY, -99)
+	Eq(QL.DB().plateOffsetY, -30, "capped at -30")
+	QuestLineagePlateOffsetY.scripts.OnValueChanged(QuestLineagePlateOffsetY, 0)
 	QuestLineagePlateIconY.scripts.OnValueChanged(QuestLineagePlateIconY, -3.4)
 	Eq(QL.DB().plateIconY, -3, "picture height in whole pixels")
 	Eq(bob.icon.point and bob.icon.point[3], -3, "the picture sits 3 px lower")
@@ -4655,6 +4749,18 @@ end)()
 	mine.scripts.OnClick(mine)
 	Check(opened, "it opens the window")
 	QL.ToggleMyQuests = realToggle
+	-- the text size: A+ / A- in the menu step the setting by 10 within 90..150 and keep the menu open
+	Check(w.menu.larger ~= nil and w.menu.smaller ~= nil, "the menu has A- and A+")
+	QL.DB().textSize = 100
+	w.menu.larger.scripts.OnClick(w.menu.larger)
+	Eq(QL.DB().textSize, 110, "A+ makes the text 110%")
+	Check(w.menu.sizeLabel.text:find("110"), "the menu says the size")
+	for _ = 1, 8 do w.menu.larger.scripts.OnClick(w.menu.larger) end
+	Eq(QL.DB().textSize, 150, "capped at 150%")
+	for _ = 1, 9 do w.menu.smaller.scripts.OnClick(w.menu.smaller) end
+	Eq(QL.DB().textSize, 90, "capped at 90%")
+	QL.DB().textSize = 100
+	QL.RefreshSteps()
 	-- and the two windows the old side tabs opened
 	local menuHas = {}
 	for _, b in ipairs(w.menu.items) do menuHas[b.label.text] = b end
@@ -4737,6 +4843,34 @@ end)()
 	QL.DB().stepsWidth = 10
 	Eq(QL.StepsWidth(), 320, "nor narrower than the lower limit")
 	QL.DB().stepsWidth = nil
+	-- the middle scrolls: rows live in the scroll child, a height set by hand fixes the window's height
+	Check(w.scroll ~= nil and w.content ~= nil and w.foot ~= nil, "the window has a scrolling middle and a footer")
+	local setH
+	local realSetHeight = rawget(w, "SetHeight")
+	local inherited = w.SetHeight
+	w.SetHeight = function(self, h) setH = h; if inherited then return inherited(self, h) end end
+	QL.DB().stepsHeight = 0
+	QL.RefreshSteps()
+	local autoH = setH
+	Check(autoH and autoH > 100, "automatic height follows the content: " .. tostring(autoH))
+	QL.DB().stepsHeight = 300
+	QL.RefreshSteps()
+	Eq(setH, 300, "a height set by hand is the window's height")
+	-- the grip's right click gives the height back to the content
+	QL.DB().stepsHeight = 280
+	w.grip.scripts.OnMouseUp(w.grip, "RightButton")
+	Eq(QL.DB().stepsHeight, 0, "right click on the grip: automatic height")
+	Eq(setH, autoH, "and the window is as tall as its content again")
+	w.SetHeight = realSetHeight
+	-- the window's size keeps its top left corner and the side tabs follow
+	QL.DB().stepsScale = 100
+	QL.ApplyStepsScale()
+	QL.DB().stepsScale = 150
+	QL.ApplyStepsScale()
+	Eq(w.scale, 1.5, "the steps window takes its size setting")
+	QL.DB().stepsScale = 100
+	QL.ApplyStepsScale()
+	Eq(w.scale, 1, "and gives it back")
 	QL.StopRoute()
 	QL.RefreshSteps()
 	Check(w:IsShown(), "no route: the new interface keeps its window (the idle one)")

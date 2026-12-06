@@ -166,20 +166,38 @@ end
 -- The badge (the new look): a dark rounded capsule with the objective's picture, the counter and "+n"
 -- when more quests count the creature; its edge in the badge's colour. Shared with the settings page's
 -- sample: QL.NewPlateBadge(parent) -> badge, QL.FillPlateBadge(b, tex, tinted, r, g, b, text, more).
-local NAVY = { 0.059, 0.078, 0.149, 0.92 }
+local NAVY = { 0.059, 0.078, 0.149, 0.97 }
+local ICON = 18 -- the badge picture's side in pixels
+
+-- a colour mixed toward the badge's dark face by (1 - keep): a "faded" badge keeps its picture and
+-- counter at full strength and only its edge and bar lose colour (keep 1 = unchanged)
+function QL.FadeToward(r, g, b, keep)
+	keep = math.max(0, math.min(1, tonumber(keep) or 1))
+	return r * keep + NAVY[1] * (1 - keep), g * keep + NAVY[2] * (1 - keep), b * keep + NAVY[3] * (1 - keep)
+end
 
 function QL.NewPlateBadge(parent)
 	local T = QL.Theme
 	local b = CreateFrame("Frame", nil, parent)
-	b:SetSize(48, 22)
-	b.face = T.RoundCard(b, NAVY, { 1, 1, 1, 1 }, 11)
+	T.NoScale(b) -- a badge in the world: its size is the nameplate setting, not the window text size
+	b:SetSize(56, 26)
+	-- a plate the game fades (not your target) fades its children too: the badge keeps its own light so
+	-- the picture stays readable (placeBadge hides it again when the plate itself is gone)
+	if b.SetIgnoreParentAlpha then pcall(b.SetIgnoreParentAlpha, b, true) end
+	b.face = T.RoundCard(b, NAVY, { 1, 1, 1, 1 }, 13)
+	-- the picture sits on a solid dark tile, so a bright or pale item picture is never lost on the world
+	b.iconBack = b:CreateTexture(nil, "ARTWORK")
+	b.iconBack:SetTexture(T.WHITE)
+	b.iconBack:SetVertexColor(0.02, 0.03, 0.06, 1)
+	b.iconBack:SetSize(ICON + 4, ICON + 4)
 	b.icon = b:CreateTexture(nil, "OVERLAY")
-	b.icon:SetSize(14, 14)
-	b.icon:SetPoint("LEFT", 7, 0) -- the height is the player's setting plateIconY (set in FillPlateBadge)
+	b.icon:SetSize(ICON, ICON)
+	b.icon:SetPoint("LEFT", 5, 0) -- the height is the player's setting plateIconY (set in FillPlateBadge)
+	b.iconBack:SetPoint("CENTER", b.icon, "CENTER", 0, 0)
 	b.text = b:CreateFontString(nil, "OVERLAY")
-	T.SetFont(b.text, 11, true, "OUTLINE")
+	T.SetFont(b.text, 12, true, "OUTLINE")
 	b.text:SetTextColor(1, 1, 1, 1)
-	b.text:SetPoint("LEFT", b, "LEFT", 7 + 14 + 4, 0) -- on the badge, not the icon, so the icon's nudge does not move it
+	b.text:SetPoint("LEFT", b, "LEFT", 5 + ICON + 6, 0) -- on the badge, not the icon, so the icon's nudge does not move it
 	b.more = b:CreateFontString(nil, "OVERLAY")
 	T.SetFont(b.more, 9, true)
 	b.more:SetTextColor(0.75, 0.79, 0.9, 1)
@@ -192,7 +210,7 @@ function QL.FillPlateBadge(b, tex, tinted, r, g, bl, text, more)
 	-- the picture's height against the counter (setting plateIconY; the text sits on the badge, not on it)
 	local iy = tonumber(QL.DB().plateIconY) or 0
 	b.icon:ClearAllPoints()
-	b.icon:SetPoint("LEFT", 7, math.max(-8, math.min(8, iy)))
+	b.icon:SetPoint("LEFT", 5, math.max(-8, math.min(8, iy)))
 	if tinted then
 		b.icon:SetTexCoord(0, 1, 0, 1)
 		b.icon:SetVertexColor(r, g, bl, 1)
@@ -205,7 +223,7 @@ function QL.FillPlateBadge(b, tex, tinted, r, g, bl, text, more)
 	b.more:SetText(more or "")
 	local function w(fs) local v = fs.GetStringWidth and fs:GetStringWidth(); return type(v) == "number" and v or 0 end
 	local tw, mw = (text or "") ~= "" and w(b.text) or 0, (more or "") ~= "" and w(b.more) or 0
-	b:SetWidth(math.floor(7 + 14 + (tw > 0 and (4 + tw) or 0) + (mw > 0 and (4 + mw) or 0) + 8 + 0.5))
+	b:SetWidth(math.floor(5 + ICON + (tw > 0 and (6 + tw) or 0) + (mw > 0 and (4 + mw) or 0) + 9 + 0.5))
 end
 
 local function badgeFor(plate)
@@ -257,25 +275,31 @@ local function placeBadge(b)
 	local db = QL.DB()
 	local side = db.plateSide or "top"
 	local dx = tonumber(db.plateOffsetX) or 0 -- the player's own nudge, left (-) or right (+)
+	local dy = math.max(-30, math.min(30, tonumber(db.plateOffsetY) or 0)) -- and up (+) or down (-), the whole badge
 	local level = ((uf and uf.GetFrameLevel and uf:GetFrameLevel()) or (plate.GetFrameLevel and plate:GetFrameLevel()) or 1) + 15
 	b:SetFrameLevel(level)
 	b.bar:SetFrameLevel(level)
 	b:ClearAllPoints()
 	local kind
 	if (side == "left" or side == "right") and onScreen(bar) then
-		if side == "right" then b:SetPoint("LEFT", bar, "RIGHT", 4 + dx, 0) else b:SetPoint("RIGHT", bar, "LEFT", -4 + dx, 0) end
+		if side == "right" then b:SetPoint("LEFT", bar, "RIGHT", 4 + dx, dy) else b:SetPoint("RIGHT", bar, "LEFT", -4 + dx, dy) end
 		kind = side
 	elseif onScreen(name) and (name.GetText and (name:GetText() or "") ~= "") then
-		b:SetPoint("BOTTOM", name, "TOP", dx, 3)
+		b:SetPoint("BOTTOM", name, "TOP", dx, 3 + dy)
 		kind = "name"
 	elseif onScreen(bar) then
-		b:SetPoint("BOTTOM", bar, "TOP", dx, 4)
+		b:SetPoint("BOTTOM", bar, "TOP", dx, 4 + dy)
 		kind = "bar"
 	else
-		b:SetPoint("BOTTOM", plate, "CENTER", dx, 14)
+		b:SetPoint("BOTTOM", plate, "CENTER", dx, 14 + dy)
 		kind = "plate"
 	end
-	b.side, b.dx, b.anchorKind = side, dx, kind
+	b.side, b.dx, b.dy, b.anchorKind = side, dx, dy, kind
+	-- the badge ignores its plate's fade (so it stays readable): when the game has faded the plate itself
+	-- out, the badge goes with it
+	local ufAlpha = uf and uf.GetAlpha and uf:GetAlpha()
+	b.plateGone = type(ufAlpha) == "number" and ufAlpha < 0.05 or false
+	b:SetAlpha(b.plateGone and 0 or (b.baseAlpha or 1))
 	b:SetScale(tonumber(db.plateScale) or 1)
 	return bar
 end
@@ -326,10 +350,16 @@ function QL.UpdatePlate(unit)
 	local tex, tinted = QL.PlateIcon(npc)
 	local r, g, bl = QL.PlateColor(npc)
 	local row, others = rowOf(npc)
-	QL.FillPlateBadge(b, tex, tinted, r, g, bl, text, others > 0 and ("+" .. others) or nil)
-	b:SetAlpha(QL.PlateAlpha(npc))
-	b.bar:SetAlpha(QL.PlateAlpha(npc))
-	placeBar(b, bar, row, r, g, bl)
+	-- another quest's badge is "faded" (colour modes other than status): only its edge colour and bar go
+	-- toward the badge's dark face; the picture and the counter stay fully readable
+	local fade = QL.PlateAlpha(npc)
+	local er, eg, eb = QL.FadeToward(r, g, bl, fade)
+	QL.FillPlateBadge(b, tex, tinted, er, eg, eb, text, others > 0 and ("+" .. others) or nil)
+	if tinted then b.icon:SetVertexColor(r, g, bl, 1) end
+	b.baseAlpha = 1
+	b:SetAlpha(b.plateGone and 0 or 1)
+	b.bar:SetAlpha(1)
+	placeBar(b, bar, row, er, eg, eb)
 	b:Show()
 	QL.WatchPlates()
 end

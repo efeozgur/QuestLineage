@@ -199,7 +199,7 @@ local ROWS = {
 	{ key = "questAreasOthers", page = "maps", group = "Quests", parent = "questAreas",
 		label = "Other quests' areas too", note = "Softer rings, one colour per quest; the current quest's stay bright on top." },
 	{ key = "cardScale", page = "appearance", group = "Window size", parent = "questCard",
-		slider = { min = 60, max = 160, step = 5, text = "Quest card size: %d%%" }, note = "The window that opens at quest givers." },
+		slider = { min = 60, max = 160, step = 5, text = "Quest window at NPCs: %d%%" }, note = "The window that opens when you talk to a quest giver (not the steps window: its size is the next slider)." },
 	{ key = "quickBar", page = "where", group = "The bar",
 		label = "\"Where?\" bar", note = "Icons that point the arrow at the nearest trainer, vendor or service." },
 	{ key = "nearbyCurrent", page = "nearby", group = "Cards about other quests", parent = "nearbyAreas",
@@ -452,6 +452,12 @@ local ROWS = {
 		label = "Quests well above my level come after easier work", note = "When a route is ordered, a quest 2 or more levels above you counts farther away (+2: 1.5 times, +3: twice, +4 and up: 2.5 times) while easier work is left, so you have gained levels by the time you get there. Turn-ins are not held back by it." },
 	{ key = "arrowCardFolded", page = "arrow", group = "Behaviour",
 		label = "Fold the card under the arrow", note = "Only the distance shows. The small arrow on the card folds and opens it too. (New interface.)" },
+	{ key = "stepsScale", page = "appearance", group = "Window size",
+		slider = { min = 60, max = 160, step = 5, text = "Steps window size: %d%%" }, note = "The size of the steps window (the quest list on your screen). You can also drag its bottom right corner: sideways for the width, down or up for the height; right-click it for automatic height." },
+	{ key = "acceptAskOffRoute", parent = "questCard", page = "npc", group = "At the NPC",
+		label = "Ask before taking a quest that is not in my route", note = "While a route runs, the quest card asks first when you take a quest the route does not have. Yes takes it, or takes it and adds it to the route." },
+	{ key = "textSize", page = "appearance", group = "Window size",
+		slider = { min = 90, max = 150, step = 10, text = "Text size: %d%%" }, note = "Makes the texts of all QuestLineage windows larger or smaller. The arrow, the \"Where?\" bar, cards and nameplate badges keep their size. The steps window's \"...\" menu has the same A- and A+." },
 }
 
 -- Readable rows (the user's call, 2026-12-05: the page was a wall of grey text). Under each setting
@@ -489,6 +495,8 @@ local BRIEF = {
 	nextQuestOffer = "A small card for five seconds",
 	worldMapPins = "! to take, ? to hand in",
 	currentLocked = "No drag moves it",
+	textSize = "Larger or smaller texts in the windows",
+	stepsScale = "The quest list on your screen",
 	creatureSearch = "Creatures by name on the Search tab",
 	quickBarLocked = "The padlock on the bar does the same",
 	quickBarScale = "The whole bar, icons included",
@@ -579,6 +587,7 @@ local BRIEF = {
 	questieIcons = "Read only",
 	quickBarPick = "Off: a click goes to the nearest",
 	arrowShowNext = "\"Then: <quest>\" under the card",
+	acceptAskOffRoute = "A question before an off-route quest",
 	arrowFadeArrived = "Three seconds after you arrive",
 	arrowCombatAlpha = "While you fight",
 	arrowMountAlpha = "While you ride",
@@ -590,7 +599,9 @@ local BRIEF = {
 }
 local SLIDER_NAME = {
 	nearbyCooldown = { "Same quest's card again after", "%d min" },
-	cardScale = { "Quest card size", "%d%%" },
+	cardScale = { "Quest window at NPCs", "%d%%" },
+	stepsScale = { "Steps window size", "%d%%" },
+	textSize = { "Text size", "%d%%" },
 	quickBarScale = { "Bar size", "%d%%" },
 	quickBarAlpha = { "Background opacity", "%d%%" },
 	quickBarTipCount = { "Places in the tip", "%d" },
@@ -990,7 +1001,7 @@ local function swatch(name, beside, colorKey, modeKey, dx)
 	sw:SetScript("OnClick", function()
 		local cur = type(QL.DB()[colorKey]) == "table" and QL.DB()[colorKey] or { 1, 1, 1 }
 		pickColor(cur[1] or 1, cur[2] or 1, cur[3] or 1, function(r, g, b)
-			QL.DB()[modeKey] = "custom"
+			if modeKey then QL.DB()[modeKey] = "custom" end
 			QL.Set(colorKey, { r, g, b }) -- a new table: never write into the defaults
 			QL.RefreshOptions()
 		end)
@@ -1078,6 +1089,11 @@ local function offsetText(v)
 	v = math.floor(v + 0.5)
 	if v == 0 then return L("Horizontal shift: none") end
 	return L("Horizontal shift: %+d px"):format(v)
+end
+local function offsetYText(v)
+	v = math.floor(v + 0.5)
+	if v == 0 then return L("Badge height: standard") end
+	return L("Badge height: %+d px"):format(v)
 end
 local function iconYText(v)
 	v = math.floor(v + 0.5)
@@ -1262,6 +1278,18 @@ local function refresh()
 		end
 		local c = type(db.arrowColor) == "table" and db.arrowColor or { 1, 1, 1 }
 		a.swatch.fill:SetVertexColor(c[1] or 1, c[2] or 1, c[3] or 1, 1)
+		setLabel(a.workOn, L("A different colour while doing a quest"))
+		a.workOn:SetChecked(db.arrowWorkColor ~= false)
+		local wc = type(db.arrowWorkColorValue) == "table" and db.arrowWorkColorValue or { 0.545, 0.486, 0.965 }
+		a.workSwatch.fill:SetVertexColor(wc[1] or 1, wc[2] or 1, wc[3] or 1, 1)
+		a.workSwatch:SetAlpha(db.arrowWorkColor ~= false and 1 or 0.4)
+		for _, d in ipairs(a.workDots or {}) do
+			local same = math.abs(d.color[1] - (wc[1] or 1)) < 0.01 and math.abs(d.color[2] - (wc[2] or 1)) < 0.01
+				and math.abs(d.color[3] - (wc[3] or 1)) < 0.01
+			-- the chosen one has a light ring
+			d.edge:SetVertexColor(1, 1, 1, same and 0.9 or 0)
+			d:SetAlpha(db.arrowWorkColor ~= false and 1 or 0.4)
+		end
 		local scale = tonumber(db.arrowScale) or 1
 		setSlider(a.slider, scale)
 		a.sizeLabel:SetText(L("Size: %d%%"):format(math.floor(scale * 100 + 0.5)))
@@ -1302,6 +1330,9 @@ local function refresh()
 		local dx = tonumber(db.plateOffsetX) or 0
 		setSlider(p.offset, dx)
 		p.offsetLabel:SetText(offsetText(dx))
+		local dyv = tonumber(db.plateOffsetY) or 0
+		setSlider(p.offsetY, dyv)
+		p.offsetYLabel:SetText(offsetYText(dyv))
 		local iy = tonumber(db.plateIconY) or 0
 		setSlider(p.iconY, iy)
 		p.iconYLabel:SetText(iconYText(iy))
@@ -1898,6 +1929,12 @@ local function buildFontBlock(y)
 	return y - 40
 end
 
+-- ready colours for the arrow while a quest's work is being done (violet is the default)
+local WORK_COLORS = {
+	{ 0.545, 0.486, 0.965 }, { 0.30, 0.62, 1.00 }, { 0.20, 0.85, 0.80 },
+	{ 1.00, 0.45, 0.75 }, { 1.00, 0.62, 0.20 }, { 1.00, 1.00, 1.00 },
+}
+
 local function buildArrowPage(y)
 	local a = arrowUI
 	y = groupHeading(y, "Look")
@@ -1911,6 +1948,31 @@ local function buildArrowPage(y)
 	a.modes, y = radios("QuestLineageArrowMode", ARROW_COLORS, "arrowColorMode", y)
 	a.swatch = swatch("QuestLineageArrowSwatch", a.modes[3], "arrowColor", "arrowColorMode")
 	y = y - 8
+	-- its own colour while the quest's work is being done (the arrow leads to an objective)
+	a.workOn = check("QuestLineageArrowWork", 16, y, function(self) QL.Set("arrowWorkColor", self:GetChecked() and true or false); refresh() end)
+	y = y - 34
+	-- ready colours to pick from, then "my own" through the colour picker
+	a.workDots = {}
+	for i, c in ipairs(WORK_COLORS) do
+		local d = CreateFrame("Button", "QuestLineageArrowWorkColor" .. i, root)
+		d:SetSize(22, 22)
+		place(d, 40 + (i - 1) * 30, y)
+		d.edge = QL.Theme.Fill(d, { 1, 1, 1, 0 }, "BACKGROUND")
+		d.fill = d:CreateTexture(nil, "ARTWORK")
+		d.fill:SetTexture(QL.Theme.WHITE)
+		d.fill:SetPoint("TOPLEFT", 3, -3); d.fill:SetPoint("BOTTOMRIGHT", -3, 3)
+		d.fill:SetVertexColor(c[1], c[2], c[3], 1)
+		d.color = c
+		d:SetScript("OnClick", function(self)
+			QL.Set("arrowWorkColorValue", { self.color[1], self.color[2], self.color[3] }) -- a new table
+			QL.RefreshOptions()
+		end)
+		a.workDots[i] = d
+	end
+	a.workSwatch = swatch("QuestLineageArrowWorkSwatch", a.workOn, "arrowWorkColorValue", nil, 40 + #WORK_COLORS * 30 - 16)
+	a.workSwatch:ClearAllPoints()
+	place(a.workSwatch, 40 + #WORK_COLORS * 30, y)
+	y = y - 36
 	a.sizeLabel = label(y); y = y - 22
 	a.slider = slider("QuestLineageArrowScale", "arrowScale", 0.5, 2, y, a.sizeLabel); y = y - 40
 	a.glow = check("QuestLineageArrowGlow", 16, y, function(self) QL.Set("arrowGlow", self:GetChecked() and true or false); refresh() end)
@@ -2262,6 +2324,7 @@ local function buildPlatePreview(y)
 		local mode = db.plateColorMode or "status"
 		local side = db.plateSide or "top"
 		local dx = tonumber(db.plateOffsetX) or 0
+		local dy = math.max(-30, math.min(30, tonumber(db.plateOffsetY) or 0))
 		local scale = tonumber(db.plateScale) or 1
 		box:SetAlpha(db.nameplates ~= false and 1 or 0.4)
 		for _, sm in ipairs(samples) do
@@ -2285,16 +2348,18 @@ local function buildPlatePreview(y)
 			local tex, tinted
 			if look == "item" and itemIcon then tex, tinted = itemIcon, false
 			else tex, tinted = MEDIA .. (look == "mark" and "quest_mark" or ("obj_" .. sm.kind)), true end
-			QL.FillPlateBadge(bd, tex, tinted, r, g, b, db.plateCount ~= false and sm.counter or "", sm.more)
-			bd:SetAlpha(alpha)
+			local er, eg, eb = QL.FadeToward(r, g, b, alpha)
+			QL.FillPlateBadge(bd, tex, tinted, er, eg, eb, db.plateCount ~= false and sm.counter or "", sm.more)
+			if tinted then bd.icon:SetVertexColor(r, g, b, 1) end
+			bd:SetAlpha(1)
 			bd:SetScale(scale)
 			bd:ClearAllPoints()
 			if side == "right" then
-				bd:SetPoint("LEFT", sm.bar, "RIGHT", 4 + dx, 0)
+				bd:SetPoint("LEFT", sm.bar, "RIGHT", 4 + dx, dy)
 			elseif side == "left" then
-				bd:SetPoint("RIGHT", sm.bar, "LEFT", -4 + dx, 0)
+				bd:SetPoint("RIGHT", sm.bar, "LEFT", -4 + dx, dy)
 			else
-				bd:SetPoint("BOTTOM", sm.name, "TOP", dx, 3)
+				bd:SetPoint("BOTTOM", sm.name, "TOP", dx, 3 + dy)
 			end
 			local showBar = db.plateBar ~= false
 			sm.prog:SetShown(showBar); sm.progBg:SetShown(showBar)
@@ -2323,6 +2388,9 @@ local function buildPlatePage(y)
 	y = y - 6
 	p.offsetLabel = label(y); y = y - 22
 	p.offset = slider("QuestLineagePlateOffset", "plateOffsetX", -40, 40, y, p.offsetLabel, { step = 1, text = offsetText, ends = pixels })
+	y = y - 44
+	p.offsetYLabel = label(y); y = y - 22
+	p.offsetY = slider("QuestLineagePlateOffsetY", "plateOffsetY", -30, 30, y, p.offsetYLabel, { step = 1, text = offsetYText, ends = pixels })
 	y = y - 44
 	y = groupHeading(y, "Look")
 	p.colorLabel = text(y, "Colour", 12, C.text, 20)

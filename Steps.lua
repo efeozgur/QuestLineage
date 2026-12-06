@@ -475,6 +475,7 @@ end
 
 local MEDIA = "Interface\\AddOns\\QuestLineage\\Media\\"
 local W_MIN, W_MAX = 320, 560
+local H_MIN = 220 -- the least height a hand-set window has
 local function curW() return math.max(W_MIN, math.min(W_MAX, tonumber(QL.DB().stepsWidth) or 340)) end
 QL.StepsWidth = curW -- the width the window has (setting stepsWidth, 320-560)
 local W = 340 -- the width at build; the window follows curW() on every draw
@@ -511,8 +512,37 @@ local function savePoint()
 	QL.DB().stepsPoint = { point, relPoint, x, y }
 end
 
-local function textRow(parent, size, color, bold)
-	return QL.Theme.Text(parent, size, color, nil, bold)
+-- the window's size (setting stepsScale, percent 60-160)
+local function stepsScaleValue()
+	return math.max(0.6, math.min(1.6, (tonumber(QL.DB().stepsScale) or 100) / 100))
+end
+
+-- a new size keeps the window's top left corner where it stands
+function QL.ApplyStepsScale()
+	if not frame then return end
+	local new = stepsScaleValue()
+	local old = (frame.GetScale and tonumber(frame:GetScale())) or 1
+	if math.abs(new - old) < 0.001 then return end
+	local left, top = frame:GetLeft(), frame:GetTop()
+	frame:SetScale(new)
+	if type(left) == "number" and type(top) == "number" and UIParent then
+		frame:ClearAllPoints()
+		frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left * old / new, top * old / new)
+		savePoint()
+	end
+	if frame.PlaceSideTabs then frame:PlaceSideTabs() end
+end
+QL.On("SETTING_CHANGED", function(key) if key == "stepsScale" then pcall(QL.ApplyStepsScale) end end)
+
+-- The text size is global (setting textSize, Theme.lua): every text made through T.Text takes it.
+-- `fixed` texts (the tab, the tool buttons) keep their size: their frames do not grow.
+-- G(n): room for a line or gap that grows with the text, never shrinks under its base
+local function G(n) return math.floor(n * math.max(1, QL.Theme.TextScale()) + 0.5) end
+
+local function textRow(parent, size, color, bold, fixed)
+	local fs = QL.Theme.Text(parent, size, color, nil, bold)
+	if fixed then QL.Theme.SetFont(fs, size, bold, nil, true) end
+	return fs
 end
 
 local function addTip(b, tipText)
@@ -555,7 +585,7 @@ end
 local function flatButton(parent, label, size, onClick, tipText)
 	local C = QL.Theme.HUD
 	local b = CreateFrame("Button", nil, parent)
-	b.label = textRow(b, size, C.muted, true)
+	b.label = textRow(b, size, C.muted, true, true)
 	b.label:SetPoint("CENTER")
 	b.color = C.muted
 	function b:SetColor(c) self.color = c; self.label:SetTextColor(c[1], c[2], c[3], 1) end
@@ -634,6 +664,7 @@ local function build()
 	frame = CreateFrame("Frame", "QuestLineageSteps", UIParent)
 	frame:SetWidth(curW())
 	frame:SetHeight(200)
+	frame:SetScale(stepsScaleValue())
 	local p = QL.DB().stepsPoint
 	if type(p) == "table" and p[1] then frame:SetPoint(p[1], UIParent, p[2], p[3], p[4]) else frame:SetPoint("RIGHT", UIParent, "RIGHT", -40, 80) end
 	frame:SetFrameStrata("MEDIUM")
@@ -667,11 +698,11 @@ local function build()
 		return (lastModel.title or "") .. "  ·  " .. L("My routes")
 	end)
 	frame.tab = tab
-	frame.title = textRow(tab, 12, C.text, true)
+	frame.title = textRow(tab, 12, C.text, true, true)
 	frame.title:SetPoint("LEFT", 10, 1)
 	frame.title:SetJustifyH("LEFT")
 	if frame.title.SetWordWrap then frame.title:SetWordWrap(false) end
-	frame.band = textRow(tab, 11, C.muted)
+	frame.band = textRow(tab, 11, C.muted, nil, true)
 	frame.band:SetJustifyH("LEFT")
 	frame.close = flatButton(tab, "×", 14, function()
 		if QL.ParkRoute then QL.ParkRoute() end
@@ -764,16 +795,23 @@ local function build()
 	frame.action = textRow(head, 12, C.accent, true)
 	frame.action:SetJustifyH("LEFT")
 
+	-- the middle of the window (the stop's work, the lists) scrolls when it does not fit: its rows live in
+	-- frame.content, whose y positions start at 0 at its top; the footer hangs under it on frame.foot
+	frame.scroll = T.Scroll(frame)
+	frame.content = frame.scroll.child
+	frame.foot = CreateFrame("Frame", nil, frame)
+	frame.foot:SetSize(1, 1)
+
 	frame.steps, frame.lines, frame.thens, frame.todos, frame.nears, frame.outs = {}, {}, {}, {}, {}, {}
 	-- the finished work of the stop, folded on one row
-	frame.doneRow = foldRow(frame, "step_check", T.STATUS.done, function()
+	frame.doneRow = foldRow(frame.content, "step_check", T.STATUS.done, function()
 		QL.Set("stepsDoneOpen", not QL.DB().stepsDoneOpen); QL.RefreshSteps()
 	end)
 	-- a note when the route leaves the zone
 	-- (a row of its own, like every list row: texts made straight on the window did not show in game)
 	frame.notes = {}
 	-- the quests of your log the route does not take
-	frame.outRow = foldRow(frame, "step_cross", C.muted, function()
+	frame.outRow = foldRow(frame.content, "step_cross", C.muted, function()
 		QL.Set("stepsOutsideOpen", not QL.DB().stepsOutsideOpen); QL.RefreshSteps()
 	end)
 	-- open, while a route runs: all of them into the route at once
@@ -788,7 +826,7 @@ local function build()
 	frame.outAll:SetScript("OnClick", function(self) if self.ids then addToRoute(self.ids) end end)
 	frame.outAll:Hide()
 	-- under it, open: only those that fit the route (QL.RouteFit good)
-	frame.outFit = CreateFrame("Button", nil, frame)
+	frame.outFit = CreateFrame("Button", nil, frame.content)
 	frame.outFit:SetSize(200, 18)
 	local green = T.STATUS.done
 	frame.outFit.label = textRow(frame.outFit, 11, { green[1], green[2], green[3], 1 }, true)
@@ -803,13 +841,13 @@ local function build()
 	-- with no route: the way to start one
 	frame.start = toolButton(frame, L("Start a guide"), 130, function() if QL.OpenPlan then QL.OpenPlan() end end, L("Open My adventure to plan a guide and start it"), true)
 	frame.back = toolButton(frame, L("Back to route"), 120, function() if QL.ResumeRoute then QL.ResumeRoute() end; QL.RefreshSteps() end, L("The route waits: the arrow goes to its next stop again"), true)
-	frame.nearHead = textRow(frame, 10, C.accent, true)
+	frame.nearHead = textRow(frame.content, 10, C.accent, true)
 	-- the next stop, then the rest
 	frame.nexts = {}
-	frame.thenHead = textRow(frame, 10, C.dim, true)
-	frame.todoHead = textRow(frame, 10, C.dim, true)
+	frame.thenHead = textRow(frame.content, 10, C.dim, true)
+	frame.todoHead = textRow(frame.content, 10, C.dim, true)
 	-- "Show all (n)" / "Show fewer" under the THEN list
-	frame.expand = toolButton(frame, "", 130, function() QL.Set("stepsThenOpen", not QL.DB().stepsThenOpen); QL.RefreshSteps() end, nil)
+	frame.expand = toolButton(frame.content, "", 130, function() QL.Set("stepsThenOpen", not QL.DB().stepsThenOpen); QL.RefreshSteps() end, nil)
 	-- the footer: the level pace and how far the route is
 	frame.sep2 = hline(frame)
 	frame.paceIcon = frame:CreateTexture(nil, "ARTWORK")
@@ -945,26 +983,44 @@ local function build()
 		bar:SetPoint("BOTTOMRIGHT", -3, 3 + (i - 1) * 4)
 		bar:SetVertexColor(C.dim[1], C.dim[2], C.dim[3], 0.9)
 	end
-	grip:SetScript("OnMouseDown", function(self)
-		if GetCursorPosition then self.startX = GetCursorPosition(); self.startW = curW(); self.sizing = true end
+	grip:RegisterForClicks("LeftButtonDown", "LeftButtonUp", "RightButtonUp")
+	grip:SetScript("OnMouseDown", function(self, button)
+		if button == "RightButton" then return end
+		if GetCursorPosition then
+			self.startX, self.startY = GetCursorPosition()
+			self.startW = curW()
+			self.startH = (frame.GetHeight and frame:GetHeight()) or 300
+			self.sizing = true
+		end
 	end)
-	grip:SetScript("OnMouseUp", function(self) self.sizing = nil end)
+	grip:SetScript("OnMouseUp", function(self, button)
+		self.sizing = nil
+		-- a right click gives the height back to the content (automatic)
+		if button == "RightButton" then QL.Set("stepsHeight", 0); QL.RefreshSteps() end
+	end)
 	grip:SetScript("OnEnter", function(self)
 		local tip = QL.Tip(); tip:SetOwner(self, "ANCHOR_TOP")
-		tip:AddLine(L("Drag to change the width"), 1, 1, 1)
+		tip:AddLine(L("Drag to change the size"), 1, 1, 1)
+		tip:AddLine(L("Right-click: automatic height"), 0.7, 0.7, 0.7)
 		tip:Show()
 	end)
 	grip:SetScript("OnLeave", function() QL.Tip():Hide() end)
 	frame.grip = grip
 	frame:SetScript("OnUpdate", function(self)
 		if not (grip.sizing and GetCursorPosition) then return end
-		local x = GetCursorPosition()
+		local x, y = GetCursorPosition()
 		local scale = self.GetEffectiveScale and self:GetEffectiveScale() or 1
-		local w = math.max(W_MIN, math.min(W_MAX, (grip.startW or 340) + (x - (grip.startX or x)) / (scale > 0 and scale or 1)))
-		if math.abs(w - curW()) >= 1 then
-			QL.DB().stepsWidth = w
-			QL.RefreshSteps()
+		if not (scale > 0) then scale = 1 end
+		local w = math.max(W_MIN, math.min(W_MAX, (grip.startW or 340) + (x - (grip.startX or x)) / scale))
+		-- dragging down makes it taller (the cursor's y falls)
+		local screenH = (UIParent and UIParent.GetHeight and UIParent:GetHeight()) or 1080
+		local h = math.max(H_MIN, math.min(screenH * 0.9, (grip.startH or 300) + ((grip.startY or y) - y) / scale))
+		local changed = false
+		if math.abs(w - curW()) >= 1 then QL.DB().stepsWidth = w; changed = true end
+		if y and math.abs(h - (tonumber(QL.DB().stepsHeight) or 0)) >= 2 and math.abs(h - (grip.startH or h)) >= 2 then
+			QL.DB().stepsHeight = h; changed = true
 		end
+		if changed then QL.RefreshSteps() end
 	end)
 	-- once laid out the window is re-anchored at its top left
 	frame:HookScript("OnShow", function()
@@ -982,7 +1038,7 @@ local function fit(fs, width, minH)
 	if fs.SetWordWrap then fs:SetWordWrap(true) end
 	fs:SetWidth(width)
 	local h = fs.GetStringHeight and fs:GetStringHeight()
-	minH = minH or 14
+	minH = G(minH or 14)
 	if type(h) ~= "number" or h < minH then h = minH end
 	return h
 end
@@ -990,7 +1046,7 @@ end
 local function linePool(pool, i, size, color)
 	local row = pool[i]
 	if not row then
-		row = CreateFrame("Button", nil, frame)
+		row = CreateFrame("Button", nil, frame.content)
 		row:SetWidth(ROW_W)
 		row.mark = row:CreateTexture(nil, "ARTWORK")
 		row.mark:SetTexture(MEDIA .. "ring")
@@ -1071,7 +1127,7 @@ local function removeButton(row)
 	local b = CreateFrame("Button", nil, row)
 	b:SetSize(18, 16)
 	b:SetPoint("TOPRIGHT", 0, 0)
-	b.label = textRow(b, 13, C.muted, true)
+	b.label = textRow(b, 13, C.muted, true, true)
 	b.label:SetPoint("CENTER")
 	b.label:SetText("×")
 	b:SetScript("OnEnter", function(self)
@@ -1095,7 +1151,7 @@ local function addButton(row)
 	local b = CreateFrame("Button", nil, row)
 	b:SetSize(50, 16)
 	b:SetPoint("TOPRIGHT", 0, 0)
-	b.label = textRow(b, 11, C.accent, true)
+	b.label = textRow(b, 11, C.accent, true, true)
 	b.label:SetPoint("RIGHT", 0, 0)
 	b.label:SetJustifyH("RIGHT")
 	b:SetScript("OnEnter", function(self)
@@ -1251,7 +1307,7 @@ local function stepRow(i)
 	local row = frame.steps[i]
 	if row then return row end
 	local T, C = QL.Theme, QL.Theme.HUD
-	row = CreateFrame("Button", nil, frame)
+	row = CreateFrame("Button", nil, frame.content)
 	row.icon = row:CreateTexture(nil, "ARTWORK")
 	row.icon:SetSize(14, 14)
 	row.icon:SetPoint("TOPLEFT", 0, -1)
@@ -1310,7 +1366,7 @@ local function putStep(row, y, s)
 end
 
 -- the parts under the header, hidden together while the window is folded
-local BODY = { "prev", "counter", "next", "more", "search", "map", "skip", "head", "person", "zone", "grip", "sep1" }
+local BODY = { "prev", "counter", "next", "more", "search", "map", "skip", "head", "person", "zone", "grip", "sep1", "scroll" }
 local function showBody(shown)
 	for _, key in ipairs(BODY) do frame[key]:SetShown(shown) end
 	if not shown then
@@ -1321,10 +1377,15 @@ local function showBody(shown)
 	end
 end
 
-local function placeLine(t, y)
+local function placeLine(t, y, rel)
 	t:ClearAllPoints()
-	t:SetPoint("TOPLEFT", 12, y)
-	t:SetPoint("TOPRIGHT", -12, y)
+	if rel then
+		t:SetPoint("TOPLEFT", rel, "TOPLEFT", 12, y)
+		t:SetPoint("TOPRIGHT", rel, "TOPRIGHT", -12, y)
+	else
+		t:SetPoint("TOPLEFT", 12, y)
+		t:SetPoint("TOPRIGHT", -12, y)
+	end
 	t:Show()
 end
 
@@ -1586,6 +1647,9 @@ function QL.RefreshSteps()
 	head:SetHeight(headH)
 	head:Show()
 	y = y - headH - 10
+	-- what is above stays; the stop's work and the lists below scroll (rows sit in frame.content, y from 0)
+	local topY = y
+	y = 0
 	-- the stop's work: what is done folds on one row (open: listed with its ticks); what is left, each
 	-- with its box, and under a work step its objectives with their counters
 	local done = stop and stop.doneCount or 0
@@ -1598,7 +1662,8 @@ function QL.RefreshSteps()
 		frame.doneRow.text:SetText(L("%d done"):format(done))
 		frame.doneRow.text:SetTextColor(C.muted[1], C.muted[2], C.muted[3], 1)
 		frame.doneRow:SetOpen(doneOpen)
-		y = y - 26
+		frame.doneRow:SetHeight(G(20))
+		y = y - G(26)
 	end
 	local n, nl = 0, 0
 	for _, s in ipairs(stop and stop.steps or {}) do
@@ -1643,7 +1708,8 @@ function QL.RefreshSteps()
 		frame.outRow.text:SetText(#outs == 1 and L("1 quest isn't part of your route") or L("%d quests aren't part of your route"):format(#outs))
 		frame.outRow.text:SetTextColor(C.text[1], C.text[2], C.text[3], 1)
 		frame.outRow:SetOpen(open)
-		y = y - 26
+		frame.outRow:SetHeight(G(20))
+		y = y - G(26)
 		local routing = QL.RouteActive and QL.RouteActive()
 		frame.outAll:SetShown(open and routing and true or false)
 		-- the count's words stop before "Add all"
@@ -1664,9 +1730,9 @@ function QL.RefreshSteps()
 			frame.outFit.ids = fits
 			frame.outFit.label:SetText(L("Add the ones that fit (%d)"):format(#fits))
 			frame.outFit:ClearAllPoints()
-			frame.outFit:SetPoint("TOPLEFT", frame, "TOPLEFT", 36, y + 2)
+			frame.outFit:SetPoint("TOPLEFT", frame.content, "TOPLEFT", 36, y + 2)
 			frame.outFit:SetWidth(math.max(120, ROW_W - 40))
-			y = y - 22
+			y = y - G(22)
 		end
 		if open then
 			for _, item in ipairs(outs) do
@@ -1686,7 +1752,7 @@ function QL.RefreshSteps()
 		frame.nearHead:ClearAllPoints()
 		frame.nearHead:SetPoint("TOPLEFT", 14, y)
 		frame.nearHead:SetText(L("CLOSE BY: DO IT WHILE YOU ARE HERE"))
-		y = y - 16
+		y = y - G(16)
 		for _, item in ipairs(model.nearby) do
 			near = near + 1
 			local row = linePool(frame.nears, near, 12, C.text)
@@ -1723,7 +1789,7 @@ function QL.RefreshSteps()
 		frame.thenHead:ClearAllPoints()
 		frame.thenHead:SetPoint("TOPLEFT", 14, y)
 		frame.thenHead:SetText(L("THEN"))
-		y = y - 16
+		y = y - G(16)
 		for _, item in ipairs(rest) do
 			t = t + 1
 			local who = item.person or item.text
@@ -1735,7 +1801,7 @@ function QL.RefreshSteps()
 		frame.expand:SetPoint("TOPLEFT", 14, y)
 		frame.expand:SetLabel(open and L("Show fewer") or L("Show all %d"):format(#model.thenAll))
 		frame.expand:Show()
-		y = y - 28
+		y = y - G(28)
 	else
 		frame.expand:Hide()
 	end
@@ -1751,7 +1817,7 @@ function QL.RefreshSteps()
 		frame.todoHead:ClearAllPoints()
 		frame.todoHead:SetPoint("TOPLEFT", 14, y)
 		frame.todoHead:SetText(L("STILL TO DO"))
-		y = y - 18
+		y = y - G(18)
 		for _, item in ipairs(elsewhere) do
 			d = d + 1
 			y = QL.StepsElsewhereRow(linePool(frame.todos, d, 12, C.text), y, item, QL.RouteActive and QL.RouteActive())
@@ -1770,17 +1836,20 @@ function QL.RefreshSteps()
 		end
 	end
 	hidePool(frame.todos, d + 1)
-	-- the footer: where the route leaves your level, and how far it is
-	y = y - 4
-	placeLine(frame.sep2, y)
+	-- the footer: where the route leaves your level, and how far it is; fixed under the scrolling part
+	-- (laid out on frame.foot, y from 0 at its top)
+	local contentH = -y
+	local foot = frame.foot
+	y = -4
+	placeLine(frame.sep2, y, foot)
 	y = y - 10
 	frame.pace:SetShown(model.pace ~= nil)
 	frame.paceIcon:SetShown(model.pace ~= nil)
 	if model.pace then
 		frame.paceIcon:ClearAllPoints()
-		frame.paceIcon:SetPoint("TOPLEFT", 14, y - 1)
+		frame.paceIcon:SetPoint("TOPLEFT", foot, "TOPLEFT", 14, y - 1)
 		frame.pace:ClearAllPoints()
-		frame.pace:SetPoint("TOPLEFT", 36, y)
+		frame.pace:SetPoint("TOPLEFT", foot, "TOPLEFT", 36, y)
 		frame.pace:SetText(model.pace .. (model.paceNote and ("  " .. hex(C.dim) .. model.paceNote .. "|r") or ""))
 		y = y - (fit(frame.pace, ROW_W - 22, 14) + 8)
 	end
@@ -1791,7 +1860,7 @@ function QL.RefreshSteps()
 	if model.progress then
 		local pr = model.progress
 		frame.barLabel:ClearAllPoints()
-		frame.barLabel:SetPoint("TOPLEFT", 14, y)
+		frame.barLabel:SetPoint("TOPLEFT", foot, "TOPLEFT", 14, y)
 		frame.barLabel:SetPoint("RIGHT", frame.percent, "LEFT", -8, 0)
 		if pr.stops then
 			frame.barLabel:SetText(L("Route  ·  %d/%d stops"):format(pr.stopsDone or 0, pr.stops))
@@ -1799,16 +1868,36 @@ function QL.RefreshSteps()
 			frame.barLabel:SetText(L("This quest  ·  %d/%d"):format(pr.done or 0, pr.total or 0))
 		end
 		frame.percent:ClearAllPoints()
-		frame.percent:SetPoint("TOPRIGHT", -14, y)
+		frame.percent:SetPoint("TOPRIGHT", foot, "TOPRIGHT", -14, y)
 		frame.percent:SetText(("%d%%"):format(math.floor(pr.fraction * 100)))
-		y = y - 18
+		y = y - G(18)
 		frame.bar:ClearAllPoints()
-		frame.bar:SetPoint("TOPLEFT", 14, y)
-		frame.bar:SetPoint("TOPRIGHT", -14, y)
+		frame.bar:SetPoint("TOPLEFT", foot, "TOPLEFT", 14, y)
+		frame.bar:SetPoint("TOPRIGHT", foot, "TOPRIGHT", -14, y)
 		frame.bar:SetValue(pr.fraction, T.STATUS.ready)
 		y = y - 14
 	end
-	frame:SetHeight(-y + 10)
+	local footH = -y + 10
+	-- the scrolling part: as tall as its content, up to what the window may take (a height set by hand
+	-- with the grip, else 85% of the screen); longer content scrolls (wheel and a thin bar)
+	local topH = -topY
+	local screenH = (UIParent and UIParent.GetHeight and UIParent:GetHeight()) or 1080
+	local fixedH = tonumber(db.stepsHeight) or 0
+	local avail
+	if fixedH > 0 then avail = fixedH - topH - footH - 4
+	else avail = screenH * 0.85 - topH - footH - 4 end
+	avail = math.max(40, avail)
+	local view = fixedH > 0 and avail or math.min(contentH, avail)
+	frame.scroll:ClearAllPoints()
+	frame.scroll:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, topY)
+	frame.scroll:SetSize(W, math.max(1, view))
+	frame.scroll:SetContentHeight(contentH)
+	frame.content:SetWidth(W)
+	foot:ClearAllPoints()
+	foot:SetPoint("TOPLEFT", frame.scroll, "BOTTOMLEFT", 0, -4)
+	foot:SetPoint("TOPRIGHT", frame.scroll, "BOTTOMRIGHT", 0, -4)
+	foot:SetHeight(1)
+	frame:SetHeight(topH + view + 4 + footH)
 	frame:Show()
 end
 
@@ -1847,11 +1936,25 @@ function QL.StepsMenu()
 			b:SetScript("OnClick", function() m:Hide(); e[2]() end)
 			m.items[i] = b
 		end
-		m:SetHeight(12 + #entries * 26)
+		-- the text size: A- , the percent, A+ (the menu stays open while it is changed)
+		local sizeY = -6 - #entries * 26
+		m.sizeLabel = textRow(m, 12, C.muted, true, true)
+		m.sizeLabel:SetPoint("TOP", m, "TOP", 0, sizeY - 6)
+		m.sizeLabel:SetSize(80, 14)
+		m.sizeLabel:SetJustifyH("CENTER")
+		local function sizeText() return ("%d%%"):format(tonumber(QL.DB().textSize) or 100) end
+		local function bump(dir) m.sizeLabel:SetText(L("Text") .. " " .. ("%d%%"):format(QL.TextSizeStep(dir))) end
+		m.smaller = toolButton(m, "A-", 40, function() bump(-1) end, L("Smaller text in this window"))
+		m.smaller:SetPoint("TOPLEFT", 6, sizeY)
+		m.larger = toolButton(m, "A+", 40, function() bump(1) end, L("Larger text in this window"))
+		m.larger:SetPoint("TOPRIGHT", -6, sizeY)
+		m.sizeLabel:SetText(L("Text") .. " " .. sizeText())
+		m:SetHeight(12 + #entries * 26 + 28)
 		m:Hide()
 		frame.menu = m
 	end
 	local m = frame.menu
+	m.sizeLabel:SetText(L("Text") .. " " .. ("%d%%"):format(tonumber(QL.DB().textSize) or 100))
 	m:ClearAllPoints()
 	m:SetPoint("TOPRIGHT", frame.more, "BOTTOMRIGHT", 0, -4)
 	m:SetShown(not m:IsShown())

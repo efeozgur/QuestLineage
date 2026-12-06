@@ -36,6 +36,7 @@ function B.Badge(parent)
 	icon:SetSize(14, 14)
 	icon:SetPoint("LEFT")
 	b.icon = icon
+	if T and T.NoScale then T.NoScale(b) end
 	local text = T and T.Text(b, 10, T.C.dim) or b:CreateFontString(nil, "OVERLAY")
 	text:SetPoint("LEFT", icon, "RIGHT", 5, 0)
 	b.text = text

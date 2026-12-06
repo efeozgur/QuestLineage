@@ -708,13 +708,41 @@ end
 local function choiceCount() return tonumber(call(rawget(_G, "GetNumQuestChoices"))) or 0 end
 
 -- The right-hand button: Accept / Continue / Complete quest.
+-- While a route runs: is this offered quest one the route does not take (and not a chain's follow-up the
+-- guide asks about itself after it is taken)? Setting acceptAskOffRoute (on).
+function QL.AcceptOutsideRoute(id)
+	if QL.DB().acceptAskOffRoute == false or not id then return false end
+	if not (QL.RouteActive and QL.RouteActive()) then return false end
+	if QL.QuestExists and not QL.QuestExists(id) then return false end
+	if QL.RouteHasQuest and QL.RouteHasQuest(id) then return false end
+	if QL.RouteStop and QL.RouteStop(id) then return false end
+	if QL.PendingRouteChain and QL.PendingRouteChain(id) then return false end
+	return true
+end
+
 function QL.CardPrimary()
 	local mode = card.mode
 	if mode == "detail" then
-		card.answered = true
-		if QL.Trace then QL.Trace("quest card AcceptQuest") end
-		call(rawget(_G, "AcceptQuest"))
-		QL.HideQuestCard()
+		local function take()
+			card.answered = true
+			if QL.Trace then QL.Trace("quest card AcceptQuest") end
+			call(rawget(_G, "AcceptQuest"))
+			QL.HideQuestCard()
+		end
+		local id = card.questId
+		if QL.AcceptOutsideRoute(id) and QL.Theme.Confirm then
+			-- ask first: the card stays open behind the question (Cancel changes nothing)
+			local token = QL.RouteToken and QL.RouteToken()
+			QL.Theme.Confirm(L("NOT IN YOUR ROUTE"),
+				L("%s is not part of your route. Take it anyway?"):format(QL.QuestTitle(id)),
+				L("Take it"), take,
+				L("Take it and add to the route"), function()
+					if QL.AddRouteQuest then pcall(QL.AddRouteQuest, id, token) end
+					take()
+				end, "accent")
+			return
+		end
+		take()
 	elseif mode == "progress" then
 		if not completable() then return end
 		card.answered = true

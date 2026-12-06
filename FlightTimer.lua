@@ -97,6 +97,7 @@ local function build()
 	if frame or not (CreateFrame and UIParent and QL.Theme) then return end
 	local T, C = QL.Theme, QL.Theme.C
 	frame = CreateFrame('Frame', 'QuestLineageFlightTimer', UIParent)
+	if QL.Theme.NoScale then QL.Theme.NoScale(frame) end
 	-- a slim strip: the flight icon, where you are going, the time left; progress as a thin line under it.
 	-- A second row (next stop, landing mark) shows under it while the flight has something to say
 	frame:SetSize(230, 30)

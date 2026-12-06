@@ -750,6 +750,7 @@ end
 local function build()
 	local T, C = QL.Theme, QL.Theme.HUD
 	bar = CreateFrame("Frame", "QuestLineageQuickBar", UIParent)
+	T.NoScale(bar)
 	bar:SetFrameStrata("DIALOG")
 	bar:SetClampedToScreen(true)
 	bar:SetMovable(true)

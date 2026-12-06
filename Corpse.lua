@@ -440,6 +440,7 @@ local function ensureWorld()
 	if not wmPath.glows then wmPath = nil; return end
 	local T = QL.Theme
 	wmPath.label = T.Text(wmPath, 12, T.HUD.text, "OVERLAY", true)
+	T.SetFont(wmPath.label, 12, true, nil, true)
 	wmPath.label:SetShadowOffset(1, -1)
 	local since = 0
 	wmPath:SetScript("OnUpdate", function(_, elapsed)
