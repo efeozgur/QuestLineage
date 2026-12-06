@@ -66,7 +66,7 @@ function QL.GatherKindsShown(ranks, db)
 		local prof, req = v[1], v[2]
 		local on = (prof == "Mining" and db.gatherMining ~= false) or (prof == "Herbalism" and db.gatherHerbs ~= false)
 		local skill = ranks and ranks[prof]
-		local has = ranks == nil or skill ~= nil
+		local has = ranks == nil or skill ~= nil or (ranks._spell and ranks._spell[prof]) == true
 		if on and (has or db.gatherWithout == true) then
 			local diff = QL.GatherDifficulty(skill, req)
 			local show = true
@@ -175,7 +175,7 @@ local function nearbyNow()
 end
 function QL.GatherForget() near.at = -10 end
 QL.On("SETTING_CHANGED", function(key) if type(key) == "string" and key:sub(1, 6) == "gather" then near.at = -10; pcall(QL.RefreshGatherMap) end end)
-QL.Event("SKILL_LINES_CHANGED", function() near.at = -10 end)
+QL.Event("SKILL_LINES_CHANGED", function() if not QL.readingSkills then near.at = -10 end end)
 QL.On("INDEX_READY", function() near.at = -10 end)
 
 local function tip(owner, s)

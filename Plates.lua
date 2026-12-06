@@ -175,11 +175,11 @@ function QL.NewPlateBadge(parent)
 	b.face = T.RoundCard(b, NAVY, { 1, 1, 1, 1 }, 11)
 	b.icon = b:CreateTexture(nil, "OVERLAY")
 	b.icon:SetSize(14, 14)
-	b.icon:SetPoint("LEFT", 7, 0)
+	b.icon:SetPoint("LEFT", 7, 0) -- the height is the player's setting plateIconY (set in FillPlateBadge)
 	b.text = b:CreateFontString(nil, "OVERLAY")
 	T.SetFont(b.text, 11, true, "OUTLINE")
 	b.text:SetTextColor(1, 1, 1, 1)
-	b.text:SetPoint("LEFT", b.icon, "RIGHT", 4, 0)
+	b.text:SetPoint("LEFT", b, "LEFT", 7 + 14 + 4, 0) -- on the badge, not the icon, so the icon's nudge does not move it
 	b.more = b:CreateFontString(nil, "OVERLAY")
 	T.SetFont(b.more, 9, true)
 	b.more:SetTextColor(0.75, 0.79, 0.9, 1)
@@ -189,6 +189,10 @@ end
 
 function QL.FillPlateBadge(b, tex, tinted, r, g, bl, text, more)
 	b.icon:SetTexture(tex)
+	-- the picture's height against the counter (setting plateIconY; the text sits on the badge, not on it)
+	local iy = tonumber(QL.DB().plateIconY) or 0
+	b.icon:ClearAllPoints()
+	b.icon:SetPoint("LEFT", 7, math.max(-8, math.min(8, iy)))
 	if tinted then
 		b.icon:SetTexCoord(0, 1, 0, 1)
 		b.icon:SetVertexColor(r, g, bl, 1)
@@ -427,6 +431,49 @@ QL.Event("LOOT_OPENED", function()
 	end
 end)
 
+-- The shown pictures under a plate (its frames and regions, a few levels deep, QuestLineage's own badge
+-- left out), one chat line each: where it hangs, its file or atlas and size. Read only, all in pcall.
+function QL.PlatePictures(plate)
+	local seen, n = 0, 0
+	local function name(o)
+		local ok, nm = pcall(function() return o.GetName and o:GetName() end)
+		if ok and nm then return nm end
+		local ok2, pk = pcall(function() return o.GetParent and o:GetParent() end)
+		if ok2 and type(pk) == "table" then
+			for k, v in pairs(pk) do if v == o and type(k) == "string" then return "." .. k end end
+		end
+		return "?"
+	end
+	local function walk(f, path, depth)
+		if seen > 200 or depth > 4 then return end
+		seen = seen + 1
+		local ok, regions = pcall(function() return { f:GetRegions() } end)
+		for _, r in ipairs(ok and regions or {}) do
+			local good, line = pcall(function()
+				if not (r.GetObjectType and r:GetObjectType() == "Texture" and r:IsShown()) then return nil end
+				local tex = r.GetTexture and r:GetTexture()
+				local atlas = r.GetAtlas and r:GetAtlas()
+				if tex == nil and atlas == nil then return nil end
+				local w, h = r:GetSize()
+				local p, rel, rp, x, y = r:GetPoint(1)
+				return ("  picture %s/%s: %s  %dx%d  %s %s %s %+d %+d"):format(path, name(r), tostring(atlas or tex), w or 0, h or 0,
+					tostring(p), (rel and rel.GetName and rel:GetName()) or "-", tostring(rp), x or 0, y or 0)
+			end)
+			if good and line then QL.Chat(line); n = n + 1 end
+		end
+		local ok2, kids = pcall(function() return { f:GetChildren() } end)
+		for _, c in ipairs(ok2 and kids or {}) do
+			if type(c) == "table" and c ~= badges[plate] then
+				local fok, forbidden = pcall(function() return c.IsForbidden and c:IsForbidden() end)
+				if fok and not forbidden then walk(c, path .. "/" .. name(c), depth + 1) end
+			end
+		end
+	end
+	QL.Chat("  pictures on the plate:")
+	walk(plate, "plate", 0)
+	if n == 0 then QL.Chat("  (none found)") end
+end
+
 -- /ql plate: why the target has (or has not) a badge: its npc id, what it counts for, and every
 -- item objective of the log with whether the target drops it.
 function QL.PlateDebug()
@@ -443,6 +490,8 @@ function QL.PlateDebug()
 	elseif tp then
 		QL.Chat("  " .. L("No badge on the target's nameplate."))
 	end
+	-- every picture the game (or another addon) shows on the target's plate: who draws that stray bag
+	if tp then QL.PlatePictures(tp) end
 	local list = npc and QL.PlateIndex()[npc]
 	if list then
 		for _, e in ipairs(list) do QL.Chat("  + " .. QL.QuestTitle(e[1]) .. ": " .. tostring(e[2].text)) end

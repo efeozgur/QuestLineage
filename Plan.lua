@@ -277,6 +277,8 @@ end
 -- QL.BuildGuidePlan(ctx, opts) -> plan
 --   opts.limit (quests, 6), opts.radius (yards, 1500), opts.available (take unaccepted quests of your
 --   zone too; default: setting adventureAvailable), opts.exclude = { [id] = true }, opts.area (zone),
+--   opts.only = { [id] = true }: plan these quests and no others (chosen by hand on a region's page:
+--   no level, grey, creature or filter checks; creatures too high are said in info[id].mobHigh),
 --   opts.filter (nil | "class" | "chain": quests not in your log must be class quests / part of a
 --   chain; default: setting planFilter), opts.include = { [id] = true } (taken in beyond the limit).
 --   plan.spare = { {id, d (yards), logged, why = "limit" | "filter"} }: candidates within the radius
@@ -304,8 +306,9 @@ function QL.BuildGuidePlan(ctx, opts)
 	local exclude = opts.exclude or {}
 	local takeAvailable = opts.available
 	if takeAvailable == nil then takeAvailable = QL.DB().adventureAvailable ~= false end
+	local only = type(opts.only) == "table" and opts.only or nil
 	local filter = opts.filter
-	if filter == nil then filter = db.planFilter end
+	if filter == nil and not only then filter = db.planFilter end
 	if filter ~= "class" and filter ~= "chain" then filter = nil end
 	local include = opts.include or {}
 	local classSet = {}
@@ -319,12 +322,15 @@ function QL.BuildGuidePlan(ctx, opts)
 	local tooHard = {} -- creatures far above you (setting mobLevelAbove): left out, offered apart
 	local function consider(id, logged)
 		if seen[id] or exclude[id] then return end
+		if only and not only[id] then return end
 		seen[id] = true
 		local lv = QL.QuestLevel and QL.QuestLevel(id)
 		local known = type(lv) == "number" and lv > 0
-		if known and lv > level + above then return end -- setting planLevelAbove (3)
-		-- an unaccepted quest needs a known level, and a useful one unless grey quests are asked for
-		if not logged and (not known or (lv < grey and not withGrey)) then return end
+		if not only then
+			if known and lv > level + above then return end -- setting planLevelAbove (3)
+			-- an unaccepted quest needs a known level, and a useful one unless grey quests are asked for
+			if not logged and (not known or (lv < grey and not withGrey)) then return end
+		end
 		local ahead = stagesAhead(id, ctx)
 		if #ahead == 0 then return end
 		-- how far its first stage is: the nearest known spot
@@ -342,7 +348,7 @@ function QL.BuildGuidePlan(ctx, opts)
 		if d and d <= radius then
 			-- (only quests not taken yet: one in your log stays in the plan, with a warning; the user's
 			-- call, 2026-12-05)
-			if not logged and not include[id] and QL.MobTooHigh then
+			if not logged and not include[id] and not only and QL.MobTooHigh then
 				local high, mob = QL.MobTooHigh(id, ctx)
 				if high then
 					tooHard[#tooHard + 1] = { id = id, d = d, logged = logged, why = "mobs", mob = mob }
@@ -356,7 +362,12 @@ function QL.BuildGuidePlan(ctx, opts)
 		local st = QL.NodeStatus(id, ctx)
 		if (st == "active" or st == "ready") and (not QL.QuestExists or QL.QuestExists(id)) then consider(id, true) end
 	end
-	if takeAvailable and QL.ZoneQuestList then
+	if only then
+		-- chosen by hand: just these (the ones not taken yet start at their giver)
+		for id in pairs(only) do
+			if not (ctx.log and ctx.log[id]) then consider(id, false) end
+		end
+	elseif takeAvailable and QL.ZoneQuestList then
 		local area = opts.area or QL.PlayerZone()
 		if area then
 			for _, q in ipairs(QL.ZoneQuestList(area, ctx, { noChains = false })) do
@@ -398,7 +409,7 @@ function QL.BuildGuidePlan(ctx, opts)
 		local c = chosen[i]
 		plan.info[c.id] = reasonsFor(c.id, ctx, classSet)
 		-- a quest in your log whose creatures are far above you: planned all the same, said so
-		if c.logged and QL.MobTooHigh then
+		if (c.logged or only) and QL.MobTooHigh then
 			local ok, high, mob = pcall(QL.MobTooHigh, c.id, ctx)
 			if ok and high then plan.info[c.id].mobHigh = mob end
 		end

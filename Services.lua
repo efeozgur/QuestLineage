@@ -206,6 +206,46 @@ function QL.GatherDebug(arg)
 		if sa ~= sb then return sa < sb end
 		return a < b
 	end)
+	-- what the game gives of your skills, and what we make of it (the first lines to look at when nothing shows)
+	do
+		local rows = QL.SkillLinesList()
+		if rows then
+			local names = {}
+			for _, r in ipairs(rows) do
+				names[#names + 1] = (r.header and ("[" .. tostring(r.name) .. (r.expanded == false and " (folded)" or "") .. "]") or (tostring(r.name) .. " " .. tostring(r.rank)))
+			end
+			QL.Chat("  skill list: " .. table.concat(names, ", "))
+		else
+			QL.Chat("  skill list: the client gives none (GetNumSkillLines missing)")
+		end
+		QL.Chat("  GetProfessions: " .. tostring(rawget(_G, "GetProfessions") ~= nil))
+		local ranks = QL.ProfessionRanks()
+		local parts = {}
+		for _, p in ipairs({ "Herbalism", "Mining" }) do
+			parts[#parts + 1] = p .. " " .. (ranks and ranks[p] and tostring(ranks[p]) or ((ranks and ranks._spell and ranks._spell[p]) and "by spell (skill unknown)" or "not found"))
+			parts[#parts] = parts[#parts] .. " · spell " .. tostring(QL.ProfessionBySpell(p))
+		end
+		QL.Chat("  read as: " .. table.concat(parts, "  |  "))
+		local db = QL.DB()
+		QL.Chat(("  settings: herbs %s · mining %s · above my skill %s · grey %s · without the profession %s · radius %s yd · map %s · minimap %s"):format(
+			tostring(db.gatherHerbs ~= false), tostring(db.gatherMining ~= false), tostring(db.gatherAbove == true), tostring(db.gatherGrey ~= false),
+			tostring(db.gatherWithout == true), tostring(db.gatherRadius or 300), tostring(db.gatherMap ~= false), tostring(db.gatherMinimap ~= false)))
+		-- what shows now: kinds, spots within the radius, the nearest
+		if QL.GatherKindsShown and QL.GatherNearby and QL.PlayerPosition then
+			local kinds = QL.GatherKindsShown(ranks)
+			local kn = 0
+			for _ in pairs(kinds) do kn = kn + 1 end
+			local map, px, py = QL.PlayerPosition()
+			if map and px then
+				local list = QL.GatherNearby(map, px, py, tonumber(db.gatherRadius) or 300, kinds)
+				local first = list[1]
+				QL.Chat(("  shown now: %d kinds · %d spots within %s yd%s"):format(kn, #list, tostring(db.gatherRadius or 300),
+					first and (" · nearest: " .. first.name .. ", " .. QL.FormatDistance(first.dist)) or ""))
+			else
+				QL.Chat(("  shown now: %d kinds · your position is not known here"):format(kn))
+			end
+		end
+	end
 	QL.Chat(L("Gathering nodes in the database (%s) · your zone: %s"):format(L(prof), tostring(zoneName or "?")))
 	local found, spots, spotsHere = 0, 0, 0
 	for _, name in ipairs(names) do
@@ -271,8 +311,78 @@ function QL.KnownProfessions()
 	return out
 end
 
+-- The skill list as the client gives it (a plain read): { {name, header, expanded, rank} }; nil without
+-- the API. A folded header hides the lines under it.
+function QL.SkillLinesList()
+	if not (GetNumSkillLines and GetSkillLineInfo) then return nil end
+	local ok, n = pcall(GetNumSkillLines)
+	if not (ok and type(n) == "number") then return nil end
+	local out = {}
+	for i = 1, n do
+		local good, name, isHeader, isExpanded, rank = pcall(GetSkillLineInfo, i)
+		if good then out[#out + 1] = { name = name, header = isHeader and true or false, expanded = isExpanded, rank = rank } end
+	end
+	return out
+end
+
+-- Spells that only a gatherer knows (any rank): the profession is there although the skill list may not
+-- show it (a folded header, a name in another language)
+local PROFESSION_SPELLS = {
+	Herbalism = { 2366, 2368, 3570, 11993 },
+	Mining = { 2575, 2576, 3564, 10248 },
+}
+local function spellKnown(id)
+	local fn = rawget(_G, "IsPlayerSpell") or rawget(_G, "IsSpellKnown")
+	if not fn then return false end
+	local ok, v = pcall(fn, id)
+	return ok and v == true
+end
+function QL.ProfessionBySpell(prof)
+	for _, id in ipairs(PROFESSION_SPELLS[prof] or {}) do if spellKnown(id) then return true end end
+	return false
+end
+
+-- Folded headers of the skill list are opened for a moment (and folded again) when a gathering
+-- profession is not found otherwise: the lines under a folded header are not listed. At most once a
+-- minute, never in combat; the events this causes are ours (QL.readingSkills).
+local lastOpened = -1000
+local function readOpened(put)
+	if not (ExpandSkillHeader and CollapseSkillHeader and GetNumSkillLines and GetSkillLineInfo) then return end
+	if InCombatLockdown and InCombatLockdown() then return end
+	local t = GetTime and GetTime() or 0
+	if t - lastOpened < 60 then return end
+	lastOpened = t
+	QL.readingSkills = true
+	local folded = {}
+	local ok, n = pcall(GetNumSkillLines)
+	for i = (ok and n or 0), 1, -1 do
+		local good, name, isHeader, isExpanded = pcall(GetSkillLineInfo, i)
+		if good and isHeader and not isExpanded then
+			folded[#folded + 1] = name
+			pcall(ExpandSkillHeader, i)
+		end
+	end
+	if #folded > 0 then
+		local ok2, n2 = pcall(GetNumSkillLines)
+		for i = 1, (ok2 and n2 or 0) do
+			local good, name, isHeader, _, rank = pcall(GetSkillLineInfo, i)
+			if good and not isHeader then put(name, rank) end
+		end
+		-- fold them again, bottom up
+		local ok3, n3 = pcall(GetNumSkillLines)
+		for i = (ok3 and n3 or 0), 1, -1 do
+			local good, name, isHeader = pcall(GetSkillLineInfo, i)
+			if good and isHeader then
+				for _, f in ipairs(folded) do if f == name then pcall(CollapseSkillHeader, i); break end end
+			end
+		end
+	end
+	QL.readingSkills = nil
+end
+
 -- Skill of every profession the character has: { Mining = 75, ... } (English names); nil when the
--- client gives no skill list at all (then nothing is judged by skill).
+-- client gives no skill list at all (then nothing is judged by skill). A gathering profession the
+-- list does not show but a spell proves is in ranks._spell[name] (its skill unknown: shown unjudged).
 function QL.ProfessionRanks()
 	local ranks, listed = {}, false
 	local function put(name, rank)
@@ -303,7 +413,16 @@ function QL.ProfessionRanks()
 			end
 		end
 	end
-	return listed and ranks or nil
+	if not listed then return nil end
+	-- a gathering profession the list lacks: the folded headers first, then the spell it teaches
+	if not ranks.Herbalism or not ranks.Mining then readOpened(put) end
+	for _, prof in ipairs({ "Herbalism", "Mining" }) do
+		if not ranks[prof] and QL.ProfessionBySpell(prof) then
+			ranks._spell = ranks._spell or {}
+			ranks._spell[prof] = true
+		end
+	end
+	return ranks
 end
 
 -- Nearest ------------------------------------------------------------------------------------------

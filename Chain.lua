@@ -55,6 +55,7 @@ function QL.SkillGap(id, ctx)
 	if ctx.skills == false then return nil end
 	local rank = ctx.skills[name]
 	if rank and rank >= min then return nil end
+	if not rank and ctx.skills._spell and ctx.skills._spell[name] then return nil end -- known by its spell, skill not read: no guess
 	return name, min, rank
 end
 

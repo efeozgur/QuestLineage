@@ -198,4 +198,22 @@ Eq(QL.RouteFit(6, ctx).verdict, "warn", "no known place: look first")
 QL.QuestTarget = realTarget
 QL.StopRoute()
 
+-- quests of the route that need a removed quest go with it (they could not be taken): "all" and "parent"
+-- links, through others in turn, not those already in your log, not "any" (one of several)
+do
+	local EDGES = { [1] = { { 2, "all" }, { 3, "any" } }, [2] = { { 4, "parent" } }, [4] = { { 5, "all" } } }
+	QL.Dependents = function(id) return EDGES[id] or {} end
+	QL.StopRoute()
+	local c2 = QL.TestContext({ level = 10, log = { [5] = true } }) -- 5 is held already
+	QL.Context = function() return c2 end
+	QL.StartRoute({ 1, 2, 3, 4, 5 }, true, true)
+	local dep = QL.RouteDependents(1, c2)
+	table.sort(dep)
+	Eq(table.concat(dep, ","), "2,4", "2 needs 1, 4 needs 2 (a parent link): both; 3 (any) and the held 5 stay")
+	Eq(#QL.RouteDependents(3, c2), 0, "nothing needs 3")
+	QL.StopRoute()
+	Eq(#QL.RouteDependents(1, c2), 0, "no route: nothing")
+	QL.Context = function() return ctx end
+end
+
 print("routeinsert: ok")

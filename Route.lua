@@ -831,6 +831,15 @@ function QL.RemoveRouteQuest(id)
 	if not found then return false end
 	table.remove(route.ids, found)
 	route.startCount = math.max(#route.ids, route.startCount - 1)
+	-- its steps and its place in your own order go too (the Steps window builds its stops from them)
+	local function without(list)
+		if type(list) ~= "table" or list == route.ids then return end
+		for i = #list, 1, -1 do
+			local v = list[i]
+			if v == id or (type(v) == "table" and v.id == id) then table.remove(list, i) end
+		end
+	end
+	without(route.steps); without(route.manualOrder)
 	selected[id] = nil
 	for i, questId in ipairs(selOrder) do
 		if questId == id then table.remove(selOrder, i); break end
@@ -912,6 +921,39 @@ function QL.RecalculateRoute()
 end
 
 function QL.RouteActive() return route ~= nil end
+-- The quests of the running route that cannot be taken without `id` (it needs it done first, or on): the
+-- ones QuestieDB says need it ("all" and "parent" links; "any" = one of several, left alone), through
+-- quests that need those in turn, not yet in your log (a quest you hold can be done anyway). Quests of
+-- the route only, nearest link first. -> { ids }
+function QL.RouteDependents(id, ctx)
+	if not route or not QL.Dependents then return {} end
+	ctx = ctx or QL.Context()
+	local inRoute = {}
+	for _, q in ipairs(route.ids) do inRoute[q] = true end
+	local out, seen, queue = {}, { [id] = true }, { id }
+	local head = 1
+	while queue[head] and head < 200 do
+		local cur = queue[head]; head = head + 1
+		for _, edge in ipairs(QL.Dependents(cur) or {}) do
+			local q, kind = edge[1], edge[2]
+			if (kind == "all" or kind == "parent") and not seen[q] then
+				seen[q] = true
+				if not (ctx.log and ctx.log[q]) and not (ctx.done and ctx.done[q]) then
+					queue[#queue + 1] = q
+					if inRoute[q] then out[#out + 1] = q end
+				end
+			end
+		end
+	end
+	return out
+end
+
+-- is this quest one the running route takes? (a quest with no place is in it though not in its plan)
+function QL.RouteHasQuest(id)
+	if not route then return false end
+	for _, q in ipairs(route.ids) do if q == id then return true end end
+	return false
+end
 function QL.RouteOff() return route ~= nil and route.off == true end
 function QL.RouteSteering() return route and route.steering or false end
 function QL.RouteToken() return route end

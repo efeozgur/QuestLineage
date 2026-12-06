@@ -724,6 +724,26 @@ local function build()
 	end)
 	addTip(head, function() local s = shownStop(); return s and s.verb and L("Click: point the arrow here") or nil end)
 	frame.head = head
+	-- an x at the head's right: take this quest out of the route (it stays in your log)
+	do
+		local rb = CreateFrame("Button", nil, head)
+		rb:SetSize(22, 22)
+		rb:SetPoint("TOPRIGHT", -8, -6)
+		rb:SetFrameLevel((head:GetFrameLevel() or 1) + 2)
+		rb.label = T.Text(rb, 15, C.muted, nil, true)
+		rb.label:SetPoint("CENTER")
+		rb.label:SetText("×")
+		rb:SetScript("OnEnter", function(self)
+			self.label:SetTextColor(1, 0.45, 0.45, 1)
+			local tip = QL.Tip(); tip:SetOwner(self, "ANCHOR_BOTTOM")
+			tip:AddLine(L("Take this quest out of the route"), 1, 1, 1)
+			tip:AddLine(L("It stays in your quest log; plans leave it out. Plan > Can be added brings it back."), 0.7, 0.7, 0.7, true)
+			tip:Show()
+		end)
+		rb:SetScript("OnLeave", function(self) self.label:SetTextColor(C.muted[1], C.muted[2], C.muted[3], 1); QL.Tip():Hide() end)
+		rb:SetScript("OnClick", function(self) if self.questId then QL.StepsRemoveFromRoute(self.questId) end end)
+		head.remove = rb
+	end
 	local link = T.STATUS.active
 	frame.person = textRow(head, 15, { link[1], link[2], link[3], 1 }, true)
 	frame.person:SetJustifyH("LEFT")
@@ -1011,6 +1031,53 @@ function addToRoute(ids)
 	if QL.AskDungeonQuests then QL.AskDungeonQuests(ids, go) else go(ids) end
 end
 
+-- Take a quest out of the running route: it stays in your log (not abandoned, not counted as done); the
+-- plans leave it out from now on (Plan > Can be added brings it back).
+function QL.StepsRemoveFromRoute(id)
+	if not (id and QL.RemoveRouteQuest) then return false end
+	local title = QL.QuestTitle(id)
+	-- the quests of the route that need this one done first go with it (they could not be taken)
+	local follow = QL.RouteDependents and QL.RouteDependents(id) or {}
+	if not QL.RemoveRouteQuest(id) then return false end
+	if QL.AdventureRemoveQuest then pcall(QL.AdventureRemoveQuest, id) end
+	local names = {}
+	for _, q in ipairs(follow) do
+		if QL.RemoveRouteQuest(q) then
+			names[#names + 1] = tostring(QL.QuestTitle(q))
+			if QL.AdventureRemoveQuest then pcall(QL.AdventureRemoveQuest, q) end
+		end
+	end
+	local text = L("Taken out of the route: %s (it stays in your quest log)"):format(tostring(title))
+	if #names > 0 then text = text .. " " .. L("Taken out with it, they need it first: %s"):format(table.concat(names, ", ")) end
+	QL.Print(text, "info")
+	QL.RefreshSteps()
+	return true
+end
+
+-- a small "x" at the right of a row of work the route could not do (made once per row)
+local function removeButton(row)
+	if row.rem then return row.rem end
+	local C = QL.Theme.HUD
+	local b = CreateFrame("Button", nil, row)
+	b:SetSize(18, 16)
+	b:SetPoint("TOPRIGHT", 0, 0)
+	b.label = textRow(b, 13, C.muted, true)
+	b.label:SetPoint("CENTER")
+	b.label:SetText("×")
+	b:SetScript("OnEnter", function(self)
+		self.label:SetTextColor(1, 0.45, 0.45, 1)
+		local tip = QL.Tip(); tip:SetOwner(self, "ANCHOR_BOTTOM")
+		tip:AddLine(L("Take this quest out of the route"), 1, 1, 1)
+		tip:AddLine(L("It stays in your quest log; plans leave it out. Plan > Can be added brings it back."), 0.7, 0.7, 0.7, true)
+		tip:Show()
+	end)
+	b:SetScript("OnLeave", function(self) self.label:SetTextColor(C.muted[1], C.muted[2], C.muted[3], 1); QL.Tip():Hide() end)
+	b:SetScript("OnClick", function(self) if self.questId then QL.StepsRemoveFromRoute(self.questId) end end)
+	b:Hide()
+	row.rem = b
+	return b
+end
+
 -- a small "+ Add" on the right of a row of the quests the route does not take (made once per row)
 local function addButton(row)
 	if row.add then return row.add end
@@ -1049,6 +1116,7 @@ local function putRow(row, y, text, color, alpha, markFile, markColor, questId, 
 	row.action = nil
 	row.tip = nil
 	if row.add then row.add:Hide() end
+	if row.rem then row.rem:Hide() end
 	row:ClearAllPoints()
 	row:SetPoint("TOPLEFT", 14 + indent, y)
 	row:SetWidth(ROW_W - indent)
@@ -1478,7 +1546,12 @@ function QL.RefreshSteps()
 	head.icon:SetTexture(MEDIA .. (work and "obj_slay" or "obj_talk"))
 	tint(head.icon, C.muted)
 	frame.person:SetText(stop and (stop.person or QL.QuestTitle(stop.steps[1].id)) or L("No quest is open right now"))
-	local ph = fit(frame.person, ROW_W - 30, 18)
+	-- the x: only while a route runs and this stop has a quest that is part of it
+	local leadId = stop and stop.lead and stop.lead.id or (stop and stop.steps[1] and stop.steps[1].id)
+	local canRemove = not model.idle and leadId ~= nil and QL.RouteHasQuest and QL.RouteHasQuest(leadId) or false
+	frame.head.remove.questId = canRemove and leadId or nil
+	frame.head.remove:SetShown(canRemove)
+	local ph = fit(frame.person, ROW_W - (canRemove and 56 or 30), 18)
 	frame.zone:ClearAllPoints()
 	frame.zone:SetPoint("TOPLEFT", frame.person, "BOTTOMLEFT", 0, -2)
 	frame.zone:SetText(stop and (stop.zone or L("place not known")) or L("Take a quest, or start a guide from My adventure."))
@@ -1671,7 +1744,15 @@ function QL.RefreshSteps()
 		end
 		for _, item in ipairs(model.todo) do
 			d = d + 1
-			y = putRow(linePool(frame.todos, d, 12, C.text), y, item.text .. "  " .. hex(C.dim) .. "· " .. L("place not known") .. "|r", C.text, 1, "ring", T.STATUS.toolow, item.id)
+			local row = linePool(frame.todos, d, 12, C.text)
+			row.wantAdd = QL.RouteHasQuest and QL.RouteHasQuest(item.id) or false
+			y = putRow(row, y, item.text .. "  " .. hex(C.dim) .. "· " .. L("place not known") .. "|r", C.text, 1, "ring", T.STATUS.toolow, item.id)
+			row.wantAdd = nil
+			if QL.RouteHasQuest and QL.RouteHasQuest(item.id) then
+				local rb = removeButton(row)
+				rb.questId = item.id
+				rb:Show()
+			end
 		end
 	end
 	hidePool(frame.todos, d + 1)

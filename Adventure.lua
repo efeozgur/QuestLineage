@@ -284,12 +284,14 @@ end
 
 -- A stop of a plan is done when every step of it is: its quest is past that stage (or finished), or the
 -- step was ticked by hand in the Steps window. (Same rule as Steps.lua's gameDone.)
-function QL.AdventureStopDone(stop, ctx)
+function QL.AdventureStopDone(stop, ctx, running)
 	if not stop or not stop.steps or #stop.steps == 0 then return false end
 	local rank = QL.PLAN_RANK or { pickup = 1, objective = 2, turnin = 3 }
 	for _, st in ipairs(stop.steps) do
 		local now = QL.QuestStage and QL.QuestStage(st.id, ctx)
 		local done = now == nil or (rank[now] or 0) > (rank[st.stage] or 0)
+		-- a quest taken out of the running route (the x in the Steps window) no longer waits here
+		if not done and running and QL.RouteHasQuest and not QL.RouteHasQuest(st.id) then done = true end
 		if not done and QL.StepTicked and QL.StepTicked(st.id, st.stage) then done = true end
 		if not done then return false end
 	end
@@ -737,7 +739,22 @@ function QL.AdventureCheckMove()
 	QL.RenderWindow(false)
 end
 
+-- A plan made elsewhere (a region's page: the quests picked by hand) shown here, to be started with
+-- "Start guide". It is not made again by itself (like a hand-edited plan); `label` heads its tags.
+function QL.AdventureShowPlan(plan, label)
+	if not page or type(plan) ~= "table" then return false end
+	page.plan, page.edited, page.updateAvailable = plan, true, false
+	page.runPlan, page.runToken, page.running = nil, nil, false
+	page.customLabel, page.customPlan = label, plan
+	page.planStamp = stamp(QL.Context())
+	page.builtAt, page.builtPos = now(), worldHere()
+	page.moved, page.dirty, page.hot = false, false, nil
+	QL.ShowPage("adventure")
+	return true
+end
+
 local function buildPlan(ctx)
+	page.customLabel, page.customPlan = nil, nil
 	page.plan = QL.BuildGuidePlan(ctx, { exclude = page.excluded, include = page.included })
 	page.planStamp = stamp(ctx)
 	page.builtAt = now()
@@ -1107,7 +1124,7 @@ local function drawTimeline(plan, ctx)
 	page.stopDone, page.nextStop = {}, nil
 	if page.running then
 		for i, stop in ipairs(plan.stops) do
-			page.stopDone[i] = QL.AdventureStopDone(stop, ctx)
+			page.stopDone[i] = QL.AdventureStopDone(stop, ctx, true)
 			if not page.stopDone[i] and not page.nextStop then page.nextStop = i end
 		end
 	end
@@ -1365,10 +1382,10 @@ function QL.RenderAdventure()
 	do
 		page.tags = page.tags or {}
 		local words = {
-			L("%d quests"):format(nq), (function()
+			((page.customLabel and page.customPlan == plan) and (page.customLabel .. "  ·  ") or "") .. L("%d quests"):format(nq), (function()
 				if not page.running then return L("%d stops"):format(#plan.stops) end
 				local done = 0
-				for _, stop in ipairs(plan.stops) do if QL.AdventureStopDone(stop, ctx) then done = done + 1 end end
+				for _, stop in ipairs(plan.stops) do if QL.AdventureStopDone(stop, ctx, true) then done = done + 1 end end
 				return L("%d/%d stops done"):format(done, #plan.stops)
 			end)(),
 			(#plan.stops > 0) and ("~" .. QL.FormatDistance(plan.total or 0) .. " " .. L("straight line")) or nil,

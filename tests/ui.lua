@@ -2042,6 +2042,12 @@ do
 	QuestLineagePlateOffset.scripts.OnValueChanged(QuestLineagePlateOffset, 99)
 	Eq(QL.DB().plateOffsetX, 40, "capped at +40")
 	QuestLineagePlateOffset.scripts.OnValueChanged(QuestLineagePlateOffset, 0)
+	QuestLineagePlateIconY.scripts.OnValueChanged(QuestLineagePlateIconY, -3.4)
+	Eq(QL.DB().plateIconY, -3, "picture height in whole pixels")
+	Eq(bob.icon.point and bob.icon.point[3], -3, "the picture sits 3 px lower")
+	QuestLineagePlateIconY.scripts.OnValueChanged(QuestLineagePlateIconY, 99)
+	Eq(QL.DB().plateIconY, 8, "capped at +8")
+	QuestLineagePlateIconY.scripts.OnValueChanged(QuestLineagePlateIconY, -2)
 	QuestLineagePlateColor3.scripts.OnClick(QuestLineagePlateColor3)
 	local _, dc = QL.QuestDifficulty(5, 5)
 	Eq(bob.icon.vertex[1], dc[1], "difficulty colour (The Gathering, level 5: normal)")
@@ -2772,6 +2778,19 @@ do
 	f.adventurePage.plan = nil
 	f:Show(); QL.ShowPage('adventure')
 	Eq(f.adventurePage.running, false, "no route: the preview page")
+	-- a plan made on a region's page: shown here, kept, headed by the region's name
+	do
+		local ap = f.adventurePage
+		local mine = { stops = { { steps = { { id = 2, stage = 'objective' } }, dist = 10 } }, unplaced = {}, quests = { 2 }, info = { [2] = { logged = true } }, total = 10 }
+		Check(QL.AdventureShowPlan(mine, "Elwynn Forest"), "the Plan page takes a plan from elsewhere")
+		Eq(QL.DB().page, "adventure", "and opens")
+		Check(ap.plan == mine and ap.edited == true, "that plan is the one shown, not made again by itself")
+		local tagText = type(ap.tags[1].text) == "table" and ap.tags[1].text.text or ap.tags[1].text
+		Check(tostring(tagText):find("Elwynn Forest", 1, true), "headed by the region: " .. tostring(tagText))
+		ap.generate.scripts.OnClick(ap.generate)
+		Check(ap.plan ~= mine, "Refresh makes the usual plan again")
+		Eq(ap.customLabel, nil, "and the region's name goes")
+	end
 	QL.BuildGuidePlan, QL.Context = oldBuild, oldCtx
 end
 
@@ -4754,6 +4773,58 @@ end)()
 	QL.RefreshSteps()
 end)()
 
+-- taking a quest out of the running route (a quest that cannot be done, e.g. "raise your skill to 20")
+;(function()
+	local w = rawget(_G, "QuestLineageSteps")
+	QL.StopRoute()
+	QL.DismissFinishedRoute()
+	QL.StartRoute({ 5, 2 }, true)
+	QL.RefreshSteps()
+	Check(w.head.remove:IsShown(), "an x on the stop's head while a route runs")
+	local id = w.head.remove.questId
+	Check(id ~= nil and QL.RouteHasQuest(id), "it is for a quest of the route: " .. tostring(id))
+	local said = {}
+	local realPrint = QL.Print
+	QL.Print = function(m) said[#said + 1] = tostring(m) end
+	w.head.remove.scripts.OnClick(w.head.remove)
+	QL.Print = realPrint
+	Check(not QL.RouteHasQuest(id), "the quest left the route")
+	Check(QL.RouteActive(), "the route goes on with the others")
+	Check(table.concat(said, " | "):find("Taken out of the route", 1, true), "it says so: " .. table.concat(said, " | "))
+	-- a plan page running this route: the removed quest's stop is done (it no longer waits)
+	Check(QL.AdventureStopDone({ steps = { { id = id, stage = "objective" } } }, QL.Context(), true), "its stop on the Plan page counts as done")
+	Check(not QL.AdventureStopDone({ steps = { { id = id, stage = "objective" } } }, QL.Context(), false), "(only while the plan runs a route)")
+	-- the last one: the route ends
+	local left = QL.RouteInfo().order[1]
+	Check(QL.StepsRemoveFromRoute(left), "the last quest too")
+	Check(not QL.RouteActive(), "no quests left: the route stops")
+	Eq(QL.StepsRemoveFromRoute(12345), false, "a quest that is not in a route: nothing to do")
+	-- the quests that need it go too, and the message names them
+	do
+		local realDep, realCtx3 = QL.Dependents, QL.Context
+		QL.Dependents = function(q) if q == 5 then return { { 2, "all" } } end return {} end
+		local c3 = QL0.TestContext({ level = 10, log = { [5] = true } }) -- 2 is not in the log: it cannot be taken without 5
+		QL.Context = function() return c3 end
+		QL.StartRoute({ 5, 2 }, true)
+		local said2 = {}
+		local rp = QL.Print
+		QL.Print = function(m) said2[#said2 + 1] = tostring(m) end
+		QL.StepsRemoveFromRoute(5)
+		QL.Print = rp
+		Check(not QL.RouteHasQuest(5) and not QL.RouteHasQuest(2), "the quest that needs it went with it")
+		Check(table.concat(said2, " "):find("they need it first", 1, true), "and it says so: " .. table.concat(said2, " | "))
+		QL.Dependents, QL.Context = realDep, realCtx3
+		QL.StopRoute()
+	end
+	-- a stop with its steps: they go with the quest
+	QL.StartRoute({ 5, 2 }, true, nil, { { id = 5, stage = "objective", stop = 1 }, { id = 2, stage = "objective", stop = 2 } })
+	QL.RemoveRouteQuest(5)
+	local steps = QL.RouteSteps() or {}
+	for _, st in ipairs(steps) do Check(st.id ~= 5, "the removed quest's step is gone from the window's list") end
+	QL.StopRoute()
+	QL.RefreshSteps()
+end)()
+
 -- the Steps window, clearer (PoleFoto/onizleme-adimlar.png): what to do at the stop and how far, a
 -- quest to hand in elsewhere with who and where, the bar labelled, the tab without "Route 9 ·", and
 -- a card once the route is finished
@@ -5226,6 +5297,48 @@ end)()
 		QL.RenderWindow()
 		local rd = QL.RegionPageData(QL.Context(), 14, "open")
 		Check(rd.counts.open >= 0 and rd.rows ~= nil, "the region's data")
+		-- the boxes and the action bar of the "To take" tab (PoleFoto/onizleme-bolge-rota.png)
+		do
+			local rv = w.regionView
+			print("region 14, quests to take: " .. tostring(#rd.rows))
+			Check(rv.bar:IsShown(), "the action bar shows on the To take tab")
+			Eq(rv.planBtn.enabled, false, "nothing picked: Add to the plan is off")
+			if #rd.rows > 0 then
+				local first = rv.rows[1]
+				Check(first.pick and first.pick:IsShown(), "a box on the card")
+				first.pick.scripts.OnClick(first.pick)
+				Check(rv.picked[rd.rows[1].id] == true, "a click picks the quest")
+				Check(first.pick.tick:IsShown(), "and ticks the box")
+				Eq(rv.planBtn.enabled, true, "something picked: Add to the plan is on")
+				Check(rv.planBtn.label.text:find("(1)", 1, true), "it counts them: " .. tostring(rv.planBtn.label.text))
+				rv.clearBtn.scripts.OnClick(rv.clearBtn)
+				Eq(next(rv.picked), nil, "Clear empties the pick")
+				rv.fitBtn.scripts.OnClick(rv.fitBtn)
+				local fits = QL.RegionFittingIds(rd.rows, QL.Context())
+				local n = 0
+				for _ in pairs(rv.picked) do n = n + 1 end
+				Eq(n, #fits, "Select the fitting ones picks those that fit")
+				-- Add to the plan: the Plan page opens with the picked quests' plan
+				local realShow, shown = QL.AdventureShowPlan, nil
+				QL.AdventureShowPlan = function(plan, label) shown = { plan = plan, label = label }; return true end
+				local realBuild, built = QL.BuildGuidePlan, nil
+				QL.BuildGuidePlan = function(c, o) built = o; return { stops = { { steps = { { id = rd.rows[1].id, stage = "pickup" } } } }, unplaced = {}, quests = { rd.rows[1].id }, info = {}, total = 0 } end
+				rv.picked = { [rd.rows[1].id] = true }
+				QL.RenderRegionPage()
+				rv.planBtn.scripts.OnClick(rv.planBtn)
+				Check(built and built.only[rd.rows[1].id], "the plan is built from the picked quests only")
+				Eq(built.area, 14, "of this region")
+				Check(shown and shown.label ~= nil, "and shown on the Plan page with the region's name")
+				QL.AdventureShowPlan, QL.BuildGuidePlan = realShow, realBuild
+				rv.picked = {}
+			end
+			-- the boxes are for the To take tab only
+			QL.DB().regionTab = "later"
+			QL.RenderWindow()
+			Check(not rv.bar:IsShown(), "no action bar on the other tabs")
+			QL.DB().regionTab = "open"
+			QL.RenderWindow()
+		end
 		w.regionView.back.scripts.OnClick(w.regionView.back)
 		Eq(QL.DB().page, "home", "back goes to Home")
 		Eq(QL.DB().homeTab, "browse", "on Browse")

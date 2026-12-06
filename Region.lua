@@ -11,6 +11,7 @@ QL = QL or {}
 
 local function L(s) return QL.L and QL.L(s) or s end
 
+local MEDIA = "Interface\\AddOns\\QuestLineage\\Media\\"
 local SIDE = 344
 local HERO_H = 150
 local ROW_H, ROW_GAP = 66, 8
@@ -56,9 +57,52 @@ function QL.RegionPageData(ctx, area, tab, recommended)
 	return data
 end
 
--- the page ------------------------------------------------------------------------------------------
+-- the quests picked by hand (the boxes on the cards of the "To take" tab) become a plan --------------
 
 local page, selected
+
+-- "Select the fitting ones": open quests at your level (planLevelAbove) whose creatures are not too high
+function QL.RegionFittingIds(rows, ctx)
+	local out = {}
+	local level = tonumber(ctx.level)
+	local above = tonumber(QL.DB().planLevelAbove) or 3
+	for _, q in ipairs(rows or {}) do
+		local lv = q.level
+		local ok = level == nil or (lv ~= nil and lv <= level + above)
+		if ok and QL.MobTooHigh then
+			local good, high = pcall(QL.MobTooHigh, q.id, ctx)
+			if good and high then ok = false end
+		end
+		if ok then out[#out + 1] = q.id end
+	end
+	return out
+end
+
+-- Build a staged plan from the picked quests and show it on the Plan page (started there with "Start
+-- guide": the dungeon question and the running route's question come with it). -> plan | nil
+function QL.RegionAddToPlan(area, picked, name)
+	local ctx = QL.Context()
+	local ids, only = {}, {}
+	for id in pairs(picked or {}) do ids[#ids + 1] = id; only[id] = true end
+	if #ids == 0 then return nil end
+	local plan = QL.BuildGuidePlan(ctx, { only = only, area = area, radius = math.huge, limit = #ids })
+	if plan.reason == "no position" then
+		QL.Print(L("Your position is not known here (an instance?)."), "warn")
+		return nil
+	end
+	local placed = {}
+	for _, id in ipairs(plan.quests or {}) do placed[id] = true end
+	for _, u in ipairs(plan.unplaced or {}) do placed[u.id] = true end
+	local missing = 0
+	for _, id in ipairs(ids) do if not placed[id] then missing = missing + 1 end end
+	if #plan.stops == 0 and #plan.unplaced == 0 then
+		QL.Print(L("None of the chosen quests has a place to go to on this continent."), "warn")
+		return nil
+	end
+	if missing > 0 then QL.Print(L("%d chosen quests have no known place on this continent and are left out."):format(missing), "warn") end
+	if QL.AdventureShowPlan then QL.AdventureShowPlan(plan, name) end
+	return plan
+end
 
 local function pickQuest(id, point)
 	selected = id
@@ -122,6 +166,34 @@ function QL.BuildRegionPage(f, left, top)
 		page.tabs[i] = b
 		x = x + 136
 	end
+	-- the action bar of the "To take" tab: how many are picked, select the fitting ones, clear, make a plan
+	page.bar = CreateFrame("Frame", nil, page)
+	page.bar:SetHeight(30)
+	page.bar:SetPoint("TOPLEFT", 32, -(HERO_H + 48))
+	page.bar:SetPoint("TOPRIGHT", page, "TOPRIGHT", -(SIDE + 24), -(HERO_H + 48))
+	page.bar:SetFrameLevel(base + 6)
+	page.picked = {}
+	page.pickInfo = T.Text(page.bar, 12, C.text, nil, true)
+	page.pickInfo:SetPoint("LEFT", 2, 0)
+	page.planBtn = T.ModernButton(page.bar, 130, 30, true)
+	page.planBtn:SetPoint("RIGHT", 0, 0)
+	page.clearBtn = T.ModernButton(page.bar, 90, 30)
+	page.clearBtn:SetPoint("RIGHT", page.planBtn, "LEFT", -8, 0)
+	page.fitBtn = T.ModernButton(page.bar, 140, 30)
+	page.fitBtn:SetPoint("RIGHT", page.clearBtn, "LEFT", -8, 0)
+	page.fitBtn:SetScript("OnClick", function()
+		page.picked = {}
+		for _, id in ipairs(QL.RegionFittingIds(page.openRows, QL.Context())) do page.picked[id] = true end
+		QL.RenderRegionPage()
+	end)
+	page.clearBtn:SetScript("OnClick", function() page.picked = {}; QL.RenderRegionPage() end)
+	page.planBtn:SetScript("OnClick", function()
+		local open = {}
+		for _, q in ipairs(page.openRows or {}) do if page.picked[q.id] then open[q.id] = true end end
+		local z = QL.AreaName and QL.AreaName(page.area)
+		QL.RegionAddToPlan(page.area, open, z)
+	end)
+	page.bar:Hide()
 	-- the cards, or the map
 	page.list = T.Scroll(page)
 	page.list:SetPoint("TOPLEFT", 32, -(HERO_H + 52))
@@ -172,6 +244,7 @@ function QL.RenderRegionPage()
 	local recommended = zs and zs.recommendedArea == area and zs.recommendedQuests or nil
 	if page.area ~= area then
 		page.area = area
+		page.picked = {}
 		selected = nil
 		if page.hero then page.hero.area = nil end
 	end
@@ -179,6 +252,7 @@ function QL.RenderRegionPage()
 	local focus = QL.WindowFocus and QL.WindowFocus()
 	if focus and focus ~= page.lastFocus then page.lastFocus = focus; selected = focus end
 	local data = QL.RegionPageData(ctx, area, tab, recommended)
+	page.openRows = tab == "open" and data.rows or QL.RegionPageData(ctx, area, "open", recommended).rows
 	local z
 	for _, e in ipairs(QL.ZoneOverview and QL.ZoneOverview(ctx) or {}) do if e.area == area then z = e; break end end
 	local name = z and z.name or (QL.AreaName and QL.AreaName(area)) or ("#" .. area)
@@ -213,6 +287,25 @@ function QL.RenderRegionPage()
 	elseif page.map then
 		page.map:Hide()
 	end
+	-- the action bar and the list under it ("To take" only)
+	local showBar = tab == "open"
+	page.bar:SetShown(showBar)
+	page.list:ClearAllPoints()
+	page.list:SetPoint("TOPLEFT", 32, -(HERO_H + (showBar and 92 or 52)))
+	page.list:SetPoint("BOTTOMRIGHT", page, "BOTTOMRIGHT", -(SIDE + 24), 16)
+	if showBar then
+		local n, valid = 0, {}
+		for _, q in ipairs(page.openRows) do valid[q.id] = true end
+		for id in pairs(page.picked) do if valid[id] then n = n + 1 else page.picked[id] = nil end end
+		page.pickInfo:SetText(n > 0 and L("%d picked"):format(n) or L("Tick the quests to plan"))
+		page.fitBtn:SetLabel(L("Select the fitting ones"))
+		page.clearBtn:SetLabel(L("Clear"))
+		page.planBtn:SetLabel(L("Add to the plan (%d)"):format(n))
+		page.planBtn:SetEnabled(n > 0)
+		page.planBtn:SetAlpha(n > 0 and 1 or 0.5)
+		page.clearBtn:SetEnabled(n > 0)
+		page.clearBtn:SetAlpha(n > 0 and 1 or 0.5)
+	end
 	-- the cards
 	local found
 	for _, r in ipairs(data.rows) do if r.id == selected then found = true end end
@@ -227,11 +320,36 @@ function QL.RenderRegionPage()
 		r:SetPoint("TOPLEFT", page.list.child, "TOPLEFT", 0, -(i - 1) * (ROW_H + ROW_GAP))
 		r:SetPoint("RIGHT", page.list, "RIGHT", -10, 0)
 		QL.QuestCardFill(r, q, ctx, q.id == selected)
+		-- a box to tick (the "To take" tab only)
+		if not r.pick then
+			local b = CreateFrame("Button", nil, r)
+			b:SetSize(14, 14)
+			b:SetPoint("LEFT", 3, 0)
+			local lvl = r:GetFrameLevel()
+			b:SetFrameLevel((type(lvl) == "number" and lvl or 1) + 4)
+			b.face = T.RoundCard(b, { 0.04, 0.05, 0.1, 1 }, C.dim, 4)
+			b.tick = b:CreateTexture(nil, "OVERLAY")
+			b.tick:SetTexture(MEDIA .. "step_check")
+			b.tick:SetSize(12, 12)
+			b.tick:SetPoint("CENTER")
+			b.tick:SetVertexColor(C.accent[1], C.accent[2], C.accent[3], 1)
+			b:SetScript("OnClick", function(self)
+				local id = self.questId
+				if not id then return end
+				if page.picked[id] then page.picked[id] = nil else page.picked[id] = true end
+				QL.RenderRegionPage()
+			end)
+			r.pick = b
+		end
+		r.pick.questId = q.id
+		r.pick:SetShown(showBar)
+		r.pick.tick:SetShown(page.picked[q.id] == true)
+		r.pick.face:SetLine(page.picked[q.id] and C.accent or C.dim)
 		-- a suggestion from Home says so
 		if data.suggested[q.id] then r.pill:SetText(L("Suggested"), C.accent) end
 		r:Show()
 	end
-	for i = #data.rows + 1, #page.rows do page.rows[i]:Hide(); page.rows[i].questId = nil end
+	for i = #data.rows + 1, #page.rows do page.rows[i]:Hide(); page.rows[i].questId = nil; if page.rows[i].pick then page.rows[i].pick.questId = nil end end
 	page.empty:SetShown(not showMap and #data.rows == 0)
 	if #data.rows == 0 then
 		page.empty:SetText(tab == "open" and L("No quests to take here right now.") or L("No quests here right now."))

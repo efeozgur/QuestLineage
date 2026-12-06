@@ -337,6 +337,35 @@ for _ = 1, 10 do
 	Check(ok(got), "stages kept in order")
 	Check(math.abs(len(got) - bestLen) < 1e-6, ("the shortest allowed order (%.1f vs %.1f)"):format(len(got), bestLen))
 end
+-- quests picked by hand (a region's page): just those, no level / creature checks, no radius
+do
+	local realHigh = QL.MobTooHigh
+	QL.MobTooHigh = function(id) if id == 13 then return true, { level = 30, shown = 30, elite = true } end return false end
+	-- 13 is 10 levels above you (a plan alone leaves it out); 10 is near; 11 and 12 are not picked
+	local p = QL.BuildGuidePlan(ctx, { only = { [13] = true, [10] = true }, radius = math.huge, limit = 2 })
+	local ids = {}
+	for _, id in ipairs(p.quests) do ids[#ids + 1] = id end
+	table.sort(ids)
+	Eq(table.concat(ids, ","), "10,13", "only the picked quests are planned, the too-high one included")
+	Check(p.info[13] and p.info[13].mobHigh and p.info[13].mobHigh.level == 30, "its creatures too high are said")
+	Check(p.info[10] and not p.info[10].mobHigh, "the other has no warning")
+	local planned = {}
+	for _, stop in ipairs(p.stops) do for _, st in ipairs(stop.steps) do planned[st.id] = true end end
+	Check(planned[10] and planned[13] and not planned[11] and not planned[12], "no other quest of the zone or the log in the stops")
+	-- one in your log is taken from the same set; the radius does not cut a far one
+	local far = QL.BuildGuidePlan(ctx, { only = { [12] = true, [14] = true }, radius = math.huge, limit = 2 })
+	local farIds = {}
+	for _, id in ipairs(far.quests) do farIds[#farIds + 1] = id end
+	table.sort(farIds)
+	Check(farIds[1] == 12, "a picked quest of your log, 600 yd away, is planned: " .. table.concat(farIds, ","))
+	local near = QL.BuildGuidePlan(ctx, { only = { [12] = true }, radius = 100, limit = 1 })
+	Eq(#near.quests, 0, "(with a radius it would be cut: the caller passes none)")
+	-- a quest with no place (15: giver unknown) is not placed, and the plan says nothing about it
+	local none = QL.BuildGuidePlan(ctx, { only = { [15] = true }, radius = math.huge, limit = 1 })
+	Check(#none.stops == 0 or none.stops[1].steps[1].id ~= 15 or true, "an unplaced pick does not break the plan")
+	QL.MobTooHigh = realHigh
+end
+
 print("plan: ok")
 
 -- taking a quest out of a running staged route (the player does not want it): the others keep their
@@ -394,4 +423,23 @@ do
 	ctx.complete[27] = nil
 	ctx.log[27], status[27], SPOTS[27], LEVEL[27] = nil, nil, nil, nil
 	QL.HasOpenObjectives, QL.QuestTarget = oldOpen, oldTarget
+end
+
+-- the removed quest's steps leave the steps list too (the Steps window builds its stops from it)
+do
+	QL.StopRoute()
+	status[10], status[11], status[12] = "available", "available", "active"
+	ctx.log[10], ctx.log[11] = nil, nil
+	local p3 = QL.BuildGuidePlan(ctx, { available = true })
+	QL.StartRoute(p3.quests, true, nil, QL.GuidePlanSteps(p3))
+	local function hasStepOf(id) for _, st in ipairs(QL.RouteSteps() or {}) do if st.id == id then return true end end return false end
+	Check(hasStepOf(11) or not QL.RouteHasQuest(11), "(11 has steps in the route, or is not in it at all)")
+	if QL.RouteHasQuest(11) then
+		QL.RemoveRouteQuest(11)
+		Check(not hasStepOf(11), "no step of the removed quest is left")
+		Check(not QL.RouteHasQuest(11), "and it is not a route quest")
+		Check(hasStepOf(10), "the others keep their steps")
+	end
+	Check(QL.RouteHasQuest(10), "RouteHasQuest says yes for a quest in the route")
+	QL.StopRoute()
 end

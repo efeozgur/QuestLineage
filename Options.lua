@@ -267,7 +267,7 @@ local ROWS = {
 	{ key = "gatherGrey", page = "gather", group = "What to mark",
 		label = "Also those that no longer raise my skill", note = "Grey ones: still worth gathering for the materials." },
 	{ key = "gatherAbove", page = "gather", group = "What to mark",
-		label = "Also those above my skill", note = "Red ones: you cannot gather them yet." },
+		label = "Also those above my skill", note = "Red ones: you cannot gather them yet. With a low skill most herbs and veins are red and hidden: turn this on to see them." },
 	{ key = "gatherWithout", page = "gather", group = "What to mark",
 		label = "Even without the profession", note = "To look before you learn it. Off: only the professions this character has." },
 	-- level up: the class trainer (page "trainer")
@@ -1079,6 +1079,11 @@ local function offsetText(v)
 	if v == 0 then return L("Horizontal shift: none") end
 	return L("Horizontal shift: %+d px"):format(v)
 end
+local function iconYText(v)
+	v = math.floor(v + 0.5)
+	if v == 0 then return L("Picture height: level") end
+	return L("Picture height: %+d px"):format(v)
+end
 local function pixels(v) return ("%+d"):format(v) end
 
 local function setSlider(s, value)
@@ -1297,6 +1302,9 @@ local function refresh()
 		local dx = tonumber(db.plateOffsetX) or 0
 		setSlider(p.offset, dx)
 		p.offsetLabel:SetText(offsetText(dx))
+		local iy = tonumber(db.plateIconY) or 0
+		setSlider(p.iconY, iy)
+		p.iconYLabel:SetText(iconYText(iy))
 		setLabel(p.count, L("Show the counter (3/8)"))
 		p.count:SetChecked(db.plateCount ~= false)
 		p.count:SetEnabled(on)
@@ -2307,6 +2315,9 @@ local function buildPlatePage(y)
 	y = groupHeading(y, "Badge")
 	p.icons, y = radios("QuestLineagePlateIcon", PLATE_ICONS, "plateIcon", y)
 	y = y - 6
+	p.iconYLabel = label(y); y = y - 22
+	p.iconY = slider("QuestLineagePlateIconY", "plateIconY", -8, 8, y, p.iconYLabel, { step = 1, text = iconYText, ends = pixels })
+	y = y - 44
 	y = groupHeading(y, "Position")
 	p.sides, y = radios("QuestLineagePlateSide", PLATE_SIDES, "plateSide", y)
 	y = y - 6

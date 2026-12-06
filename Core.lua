@@ -175,6 +175,7 @@ QL.defaults = {
 	plateColor = { 0.984, 0.749, 0.141 }, -- the custom colour
 	plateScale = 1,
 	plateOffsetX = 0,      -- the badge nudged left (-) or right (+), in pixels
+	plateIconY = -2,      -- the badge's picture nudged up (+) or down (-) against its counter, in pixels (-8..8)
 	plateBar = true,      -- the objective's progress as a thin bar under the health bar
 	plateCount = true,    -- the "3/8" counter beside the badge
 	plateDroppers = true, -- also creatures that drop an item an objective collects
