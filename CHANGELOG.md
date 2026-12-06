@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### New
+- **Share a quest with your party.** In a group, the "Quest accepted" card stays until you close it and has two buttons, "Share with party" and "Details" (alone it is the usual card that fades). A logged quest's detail panel has a "Share with party" button too. Only for quests the game lets you push.
+- **Timed quests warn you.** A quest with a clock says so when you take it, and again with two minutes and thirty seconds left (a click turns the arrow to it).
+- **Chain complete.** Handing in the last quest of a chain of three or more shows a "CHAIN COMPLETE" card.
+
+### Fixed
+- The steps window's stop counter ("3 / 8" between the arrows) and the level band on its tab were not drawn on some clients (their text came out 1 x 0 pixels); both are sized now.
+- Shift-click on a reward tile in the detail panel put no link in the chat on clients where `GetItemInfo` moved into `C_Item`.
+
 ## 0.3.2 (2026-12-05)
 
 A clearer steps window, a fit check for the quests your route leaves out, a richer Home page and a settings page you can read.

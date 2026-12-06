@@ -214,6 +214,54 @@ function QL.ConfirmAbandon(id)
 		L("Abandon"), function() QL.AbandonQuest(id) end)
 end
 
+-- Sharing a quest with the party ------------------------------------------------------------------------
+
+-- true when the client lets this quest be pushed to the party (the game decides: some quests are not
+-- shareable). Where the client cannot tell, a logged quest is offered and the push itself answers.
+function QL.CanShareQuest(id)
+	id = tonumber(id)
+	if not id or not rawget(_G, "QuestLogPushQuest") then return false end
+	local Q = C_QuestLog
+	if Q and Q.IsPushableQuest then
+		local r = call(Q.IsPushableQuest, id)
+		if r ~= nil then return r == true end
+	end
+	return true
+end
+
+-- Pushes a logged quest to the party, as the quest log's own Share button does: select the line, push,
+-- put the selection back (the same dance as QL.AbandonQuest). true when it was sent.
+function QL.ShareQuest(id)
+	id = tonumber(id)
+	if not id then return false end
+	local L = QL.L
+	if not call(IsInGroup) then
+		QL.Print(L("You are not in a group."), "warn")
+		return false
+	end
+	if not QL.CanShareQuest(id) then
+		QL.Print(L("This quest cannot be shared."), "warn")
+		return false
+	end
+	local index = QL.QuestLogIndex(id)
+	if index and SelectQuestLogEntry then
+		local before = call(GetQuestLogSelection)
+		call(SelectQuestLogEntry, index)
+		call(QuestLogPushQuest)
+		if type(before) == "number" and before > 0 and before ~= index then call(SelectQuestLogEntry, before) end
+	else
+		local Q = C_QuestLog
+		if not (Q and Q.SetSelectedQuest) then return false end
+		local before = call(Q.GetSelectedQuest)
+		call(Q.SetSelectedQuest, id)
+		call(QuestLogPushQuest)
+		if type(before) == "number" and before > 0 and before ~= id then call(Q.SetSelectedQuest, before) end
+	end
+	QL.sharedQuest = id -- test hook
+	QL.Print(L("Shared with your party: ") .. QL.QuestTitle(id), "success")
+	return true
+end
+
 -- The context is dropped at once on every quest-log event, but STATE_CHANGED (which makes plates,
 -- the current quest window, quest areas, routes and the window recompute) fires once per burst:
 -- QUEST_LOG_UPDATE comes several times a second in combat (every kill and loot), and each one

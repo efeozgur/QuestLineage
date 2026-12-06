@@ -560,9 +560,17 @@ local function flatButton(parent, label, size, onClick, tipText)
 	b.color = C.muted
 	function b:SetColor(c) self.color = c; self.label:SetTextColor(c[1], c[2], c[3], 1) end
 	function b:SetLabel(text)
+		-- `rewrite`: a text set while the font was not ready stays invisible on this client until it is
+		-- written again (T.RewriteAllTexts); a label that keeps the same words for many refreshes (the stop
+		-- counter) would never be, so it is cleared and written every time
+		if self.rewrite then self.label:SetText(" ") end
 		self.label:SetText(text)
 		local w = QL.Theme.TextWidth(self.label)
-		self:SetSize(math.max(18, (w > 0 and w or #text * 7) + 8), size + 10)
+		local wide = w > 0 and w or #text * 7
+		-- an unsized text that was first set empty comes out 1 x 0 on this client (/ql steps text: "width=1
+		-- height=0") and is not drawn: give it the size it measured, every time the words change
+		self.label:SetSize(wide + 2, size + 4)
+		self:SetSize(math.max(18, wide + 8), size + 10)
 	end
 	function b:SetUsable(on)
 		self:SetEnabled(on)
@@ -679,6 +687,8 @@ local function build()
 	-- the stop counter between ‹ ›, and the tools as glyphs
 	frame.prev = flatButton(frame, "‹", 18, function() QL.StepsBrowse(-1) end, L("Previous stop"))
 	frame.counter = flatButton(frame, "", 14, function() QL.StepsBrowse(nil) end, L("Back to the current stop"))
+	frame.counter.rewrite = true
+	if type(frame.counter.label.SetDrawLayer) == "function" then frame.counter.label:SetDrawLayer("OVERLAY", 7) end
 	frame.counter:SetPoint("LEFT", frame.prev, "RIGHT", 0, 0)
 	frame.next = flatButton(frame, "›", 18, function() QL.StepsBrowse(1) end, L("Next stop"))
 	frame.next:SetPoint("LEFT", frame.counter, "RIGHT", 0, 0)
@@ -1481,6 +1491,8 @@ function QL.RefreshSteps()
 	frame.title:SetWidth(natural > 0 and math.min(natural + 2, room) or room)
 	frame.band:ClearAllPoints()
 	frame.band:SetPoint("LEFT", frame.title, "RIGHT", 6, 0)
+	-- as the counter: a text with no size of its own came out 1 x 0 and was not drawn
+	frame.band:SetSize(bandW > 0 and bandW + 2 or 1, 14)
 	showBody(not minimized)
 	showFinished(false)
 	-- the route just finished: its card instead of the stops
@@ -1519,6 +1531,8 @@ function QL.RefreshSteps()
 	frame.more:ClearAllPoints(); frame.more:SetPoint("TOPRIGHT", -12, navY)
 	frame.counter:SetLabel(("%d / %d"):format(shownIndex, model.total))
 	frame.counter:SetColor(current and C.text or C.accent)
+	frame.counter.label:SetAlpha(1)
+	frame.counter.label:Show()
 	frame.prev:SetUsable(shownIndex > 1)
 	frame.next:SetUsable(shownIndex < model.total)
 	frame.map:SetUsable(stop ~= nil and stop.point ~= nil)

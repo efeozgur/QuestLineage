@@ -563,9 +563,10 @@ function Inspector:Tiles(itemIds)
 			end)
 			b:SetScript("OnLeave", function() GameTooltip:Hide() end)
 			b:SetScript("OnClick", function(btn)
-				if IsShiftKeyDown and IsShiftKeyDown() and ChatEdit_InsertLink and GetItemInfo then
-					local _, link = GetItemInfo(btn.itemId)
-					if link then ChatEdit_InsertLink(link) end
+				local getInfo = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+				if IsShiftKeyDown and IsShiftKeyDown() and ChatEdit_InsertLink and getInfo then
+					local ok, _, link = pcall(getInfo, btn.itemId)
+					if ok and link then ChatEdit_InsertLink(link) end
 				end
 			end)
 			return b
@@ -914,6 +915,9 @@ function Inspector:Show(id, chain)
 	actions[#actions + 1] = { label = L("Link in chat"), click = function() QL.InsertQuestLink(id) end }
 	if ctx.log[id] and QuestMapFrame_OpenToQuestDetails then
 		actions[#actions + 1] = { label = L("Open in quest log"), click = function() pcall(QuestMapFrame_OpenToQuestDetails, id) end }
+	end
+	if ctx.log[id] and QL.ShareQuest and QL.CanShareQuest and QL.CanShareQuest(id) then
+		actions[#actions + 1] = { label = L("Share with party"), click = function() QL.ShareQuest(id) end }
 	end
 	if ctx.log[id] and QL.ConfirmAbandon then
 		actions[#actions + 1] = { label = L("Abandon quest"), danger = true, click = function() QL.ConfirmAbandon(id) end }

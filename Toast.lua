@@ -11,6 +11,9 @@
 --   QL.Toast(text, kind, opts)   opts = { head = "header text", onClick = function, life = seconds,
 --                                         icon = texture path or id, crop = true (an item icon) }
 --   kind "quest" (violet) is for the other-quest hints (Nearby.lua): a click runs onClick.
+--   opts.sticky = true: the card never closes by itself (a click on its x, a right click or a button
+--   closes it). opts.buttons = { { label, onClick, primary, keep }, ... } (two at most) puts buttons along
+--   the bottom; a card with buttons ignores a left click on its body (the buttons act) and gets a real x.
 --   opts.rows = { { icon, crop, title, sub, color = {r,g,b} }, ... } puts one line per entry instead of
 --   the text: a picture, the title (in its colour) and a muted line under it; opts.foot = a last small
 --   line under the rows.
@@ -103,8 +106,16 @@ local function newCard()
 	card.icon:Hide()
 	card.rowList = {}
 	if card.text.SetWordWrap then card.text:SetWordWrap(true) end
+	card.btns = {}
+	-- a card with buttons closes by its own x (a real button) or a right click, not by a left click on its body
+	card.closeBtn = CreateFrame("Button", nil, card)
+	card.closeBtn:SetSize(26, 22)
+	card.closeBtn:SetPoint("TOPRIGHT", 0, 0)
+	card.closeBtn:SetScript("OnClick", function() remove(card) end)
+	card.closeBtn:Hide()
 	card:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 	card:SetScript("OnClick", function(self, button)
+		if self.hasButtons and button ~= "RightButton" then return end
 		local fn = self.onClick
 		remove(self)
 		if fn and button ~= "RightButton" then pcall(fn) end -- right-click only closes
@@ -192,9 +203,50 @@ function QL.Toast(text, kind, opts)
 		card.text:SetText(text)
 		card:SetHeight(math.max(hasIcon and 74 or 48, (card.text:GetStringHeight() or 14) + 40))
 	end
+	-- buttons along the bottom (up to two); a click runs onClick and, unless keep, closes the card
+	local nb = 0
+	for i, b in ipairs(opts.buttons or {}) do
+		if i > 2 then break end
+		nb = i
+		local btn = card.btns[i]
+		if not btn then
+			btn = QL.Theme.ModernButton(card, 100, 28, false)
+			card.btns[i] = btn
+		end
+		btn.primary = b.primary and true or false
+		btn.qlAction = b
+		btn:SetLabel(b.label or "")
+		btn:SetScript("OnClick", function(self)
+			local a = self.qlAction
+			if not (a and a.keep) then remove(card) end
+			if a and a.onClick then pcall(a.onClick) end
+		end)
+		local half = (W - 36) / 2
+		btn:SetSize(half, 28)
+		btn:ClearAllPoints()
+		btn:SetPoint("BOTTOMLEFT", card, "BOTTOMLEFT", 14 + (i - 1) * (half + 8), 10)
+		btn:SetActive(false)
+		btn:Show()
+	end
+	for i = nb + 1, #card.btns do card.btns[i]:Hide() end
+	card.hasButtons = nb > 0
+	if nb > 0 then
+		card:SetHeight(card:GetHeight() + 38)
+		card.closeBtn:Show()
+	else
+		card.closeBtn:Hide()
+	end
+	card.sticky = opts.sticky == true
 	card.life, card.age, card.hold = opts.life or LIFE[kind], 0, false
 	table.insert(cards, 1, card)
-	while #cards > MAX do remove(cards[#cards]) end
+	while #cards > MAX do
+		-- the oldest card that closes by itself goes first; a card kept open goes only when nothing else can
+		local victim = cards[#cards]
+		for i = #cards, 2, -1 do
+			if not cards[i].sticky then victim = cards[i]; break end
+		end
+		remove(victim)
+	end
 	layout()
 	card.y = card.targetY
 	card:SetAlpha(0)
@@ -211,7 +263,7 @@ function QL.Toast(text, kind, opts)
 		self:ClearAllPoints()
 		self:SetPoint("TOPRIGHT", anchor, "TOPRIGHT", x, self.y)
 		local alpha = inT
-		local left = self.life - self.age
+		local left = self.sticky and math.huge or (self.life - self.age)
 		if left < FADE then alpha = math.max(0, left / FADE) end
 		self:SetAlpha(alpha)
 		if left <= 0 then remove(self) end

@@ -435,16 +435,130 @@ function QL.OfferChainQuest(doneId)
 	return true
 end
 
+-- The last quest of a chain is handed in: a card says the chain is complete. Only a chain of three
+-- or more quests whose every quest is done now (a chain that goes on has its own card above, and a
+-- chain with a closed side branch never counts as complete). -> true when a card was shown.
+function QL.OfferChainComplete(doneId)
+	if QL.DB().nextQuestOffer == false then return false end
+	-- the cached context may not know the hand-in yet: ask on a copy that does, never change the shared one
+	local real = QL.Context()
+	local ctx = setmetatable({ done = {}, log = {} }, { __index = real })
+	for k, v in pairs(real.done or {}) do ctx.done[k] = v end
+	for k, v in pairs(real.log or {}) do ctx.log[k] = v end
+	ctx.done[doneId] = true
+	ctx.log[doneId] = nil
+	if QL.ClearChainCache then QL.ClearChainCache() end
+	local sum = QL.ChainSummary(doneId, ctx)
+	if QL.ClearChainCache then QL.ClearChainCache() end -- the answer came from a copy: keep none of it
+	if not sum or (sum.size or 0) < 3 or (sum.doneCount or 0) < sum.size then return false end
+	local T, C = QL.Theme, QL.Theme.HUD
+	local title = QL.QuestTitle(doneId)
+	QL.lastChainDone = doneId -- test hook
+	if QL.DB().toasts ~= false and QL.Toast then
+		local icon, crop = QL.QuestPicture(doneId)
+		local text = T.Hex(C.text) .. title .. "|r\n" .. T.Hex(C.dim) .. L("%d quests done in this chain"):format(sum.size) .. "|r"
+		QL.Toast(text, "success", { head = L("CHAIN COMPLETE"), icon = icon, crop = crop, life = NEXT_LIFE })
+	else
+		QL.Chat(L("Chain complete: ") .. title)
+	end
+	return true
+end
+
 QL.Event("QUEST_TURNED_IN", function(_, questId)
 	questId = tonumber(questId)
 	if not questId then return end
 	local wasCurrent = recent[1] == questId or recent[2] == questId
 	if wasCurrent then recent = {} end
 	local function go()
+		pcall(QL.OfferChainComplete, questId)
 		local ok, shownChain = pcall(QL.OfferChainQuest, questId)
 		if wasCurrent and not (ok and shownChain) then pcall(QL.OfferNextQuest, questId) end
 	end
 	if C_Timer and C_Timer.After then C_Timer.After(0.8, go) else go() end
+end)
+
+-- Timed quests ------------------------------------------------------------------------------------------
+-- A quest with a clock (an escort, a race) says so when it is taken, and again with two minutes and
+-- thirty seconds left: a card (a chat line with toasts off), a click turns the arrow to the quest.
+-- The client's own list is the only source (C_QuestLog.GetQuestTimers: { questID, questTimer } with
+-- the seconds left); a client that gives nothing leaves this silent. Polled every 5 s, and the poll
+-- touches no quest-log context. Test hooks QL.lastTimerCard, QL.ResetQuestTimers.
+local timerTold = {} -- id -> { stage = 0 told at start | 1 two minutes | 2 thirty seconds }
+local timerNew -- the quest just taken: its first sight gets the "TIMED QUEST" card
+
+-- id -> seconds left, for the quests that have a clock; nil when none
+function QL.TimedQuests()
+	local Q = C_QuestLog
+	if not (Q and Q.GetQuestTimers) then return nil end
+	local ok, list = pcall(Q.GetQuestTimers)
+	if not ok or type(list) ~= "table" then return nil end
+	local out
+	for _, t in ipairs(list) do
+		if type(t) == "table" and tonumber(t.questID) and tonumber(t.questTimer) then
+			out = out or {}
+			out[tonumber(t.questID)] = tonumber(t.questTimer)
+		end
+	end
+	return out
+end
+
+local function clockText(sec)
+	sec = math.max(0, math.floor((tonumber(sec) or 0) + 0.5))
+	return ("%d:%02d"):format(math.floor(sec / 60), sec % 60)
+end
+
+local function timerCard(id, left, kind, head)
+	QL.lastTimerCard = { id = id, kind = kind, left = left }
+	local T, C = QL.Theme, QL.Theme.HUD
+	local title = QL.QuestTitle(id)
+	local line = L("Time left: %s"):format(clockText(left))
+	if QL.DB().toasts ~= false and QL.Toast then
+		local icon, crop = QL.QuestPicture(id)
+		QL.Toast(T.Hex(C.text) .. title .. "|r\n" .. T.Hex(C.dim) .. line .. "|r", kind, {
+			head = head, icon = icon, crop = crop, life = kind == "info" and 6 or 8,
+			onClick = function() if QL.SetArrowTarget then QL.SetArrowTarget(id) end end,
+		})
+	else
+		QL.Chat(title .. ": " .. line)
+	end
+end
+
+function QL.CheckQuestTimers()
+	local timed = QL.TimedQuests()
+	if not timed then timerTold = {}; return end
+	for id in pairs(timerTold) do
+		if not timed[id] then timerTold[id] = nil end -- handed in, abandoned or failed
+	end
+	for id, left in pairs(timed) do
+		local t = timerTold[id]
+		if not t then
+			t = { stage = 0 }
+			timerTold[id] = t
+			if id == timerNew then
+				timerNew = nil
+				timerCard(id, left, "info", L("TIMED QUEST"))
+			end
+		end
+		if left <= 30 and t.stage < 2 then
+			t.stage = 2
+			timerCard(id, left, "error", L("TIME IS RUNNING OUT"))
+		elseif left <= 120 and t.stage < 1 then
+			t.stage = 1
+			timerCard(id, left, "warn", L("TIME IS RUNNING OUT"))
+		end
+	end
+end
+
+function QL.ResetQuestTimers() timerTold = {}; timerNew = nil; QL.lastTimerCard = nil end
+
+QL.Event("QUEST_ACCEPTED", function(_, a, b)
+	-- this client sends (log index, quest id); a plain id comes alone elsewhere (as Current.lua reads it)
+	timerNew = tonumber(type(b) == "number" and b or a)
+	if C_Timer and C_Timer.After then C_Timer.After(0.6, function() pcall(QL.CheckQuestTimers) end) end
+end)
+
+QL.On("LOGIN", function()
+	if C_Timer and C_Timer.NewTicker then C_Timer.NewTicker(5, function() pcall(QL.CheckQuestTimers) end) end
 end)
 
 -- Quest accepted ---------------------------------------------------------------------------------------
@@ -501,7 +615,11 @@ function QL.ShowAcceptedCard(id)
 		local stage = QL.QuestStage and QL.QuestStage(nextId, ctx)
 		lines[#lines + 1] = T.Hex(C.dim) .. L("Next: ") .. "|r" .. (stage and (L(STAGE_WORD[stage]) .. ": ") or "") .. QL.QuestTitle(nextId)
 	end
-	lines[#lines + 1] = T.Hex(C.dim) .. L("Click: details") .. "|r"
+	-- in a group, and the game lets this quest be pushed: the card stays until you close it and carries
+	-- the two buttons (Share with party | Details); alone it is the plain 9 s card, a click = details
+	local inGroup = type(rawget(_G, "IsInGroup")) == "function" and select(2, pcall(IsInGroup)) == true
+	local canShare = inGroup and QL.ShareQuest and QL.CanShareQuest and QL.CanShareQuest(id) or false
+	if not canShare then lines[#lines + 1] = T.Hex(C.dim) .. L("Click: details") .. "|r" end
 	local text = table.concat(lines, "\n")
 	local function details()
 		if QL.ShowQuestPreview then
@@ -509,10 +627,17 @@ function QL.ShowAcceptedCard(id)
 				note = L("In your log now: what it asks, where it is done and what it gives.") })
 		end
 	end
-	QL.lastAcceptedCard = { id = id, head = head, text = text, onClick = details }
+	QL.lastAcceptedCard = { id = id, head = head, text = text, onClick = details, sticky = canShare or nil }
 	if QL.DB().toasts ~= false and QL.Toast then
 		local icon, crop = QL.QuestPicture(id)
-		QL.Toast(text, "quest", { head = head, icon = icon, crop = crop, life = ACCEPT_LIFE, onClick = details })
+		if canShare then
+			QL.Toast(text, "quest", { head = head, icon = icon, crop = crop, sticky = true, buttons = {
+				{ label = L("Share with party"), primary = true, onClick = function() QL.ShareQuest(id) end },
+				{ label = L("Details"), onClick = details },
+			} })
+		else
+			QL.Toast(text, "quest", { head = head, icon = icon, crop = crop, life = ACCEPT_LIFE, onClick = details })
+		end
 	else
 		QL.Chat(L("Quest accepted: ") .. title)
 	end

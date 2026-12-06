@@ -1455,6 +1455,42 @@ Eq(#chat, 0, "nothing in the chat")
 -- it fades away by itself
 for _ = 1, 400 do if card.shown and card.scripts.OnUpdate then card.scripts.OnUpdate(card, 0.05) end end
 Eq(card.shown, false, "gone after a few seconds")
+-- a card kept open with two buttons (the accepted-quest card of a group): stays until it is closed
+do
+	QL.ClearToasts()
+	local clicked = {}
+	local kept = QL.Toast("Body", "quest", { head = "T", sticky = true, buttons = {
+		{ label = "Share", primary = true, onClick = function() clicked[#clicked + 1] = "share" end },
+		{ label = "Details", onClick = function() clicked[#clicked + 1] = "details" end },
+	} })
+	for _ = 1, 800 do if kept.shown and kept.scripts.OnUpdate then kept.scripts.OnUpdate(kept, 0.05) end end
+	Eq(kept.shown, true, "a sticky card is still there after 40 s")
+	Eq(kept.hasButtons, true, "it has buttons")
+	kept.scripts.OnClick(kept, "LeftButton")
+	Eq(kept.shown, true, "a left click on its body does not close it (the buttons act)")
+	-- more cards than the stack holds: the sticky one is not the one pushed out
+	for i = 1, 5 do QL.Toast("Plain " .. i, "info") end
+	Eq(kept.shown, true, "the stack's limit takes plain cards first")
+	kept.btns[2].scripts.OnClick(kept.btns[2])
+	Eq(clicked[1], "details", "the second button runs its action")
+	Eq(kept.shown, false, "and closes the card")
+	QL.ClearToasts()
+	local again = QL.Toast("Body", "quest", { sticky = true, buttons = { { label = "Share", onClick = function() clicked[#clicked + 1] = "share" end } } })
+	again.btns[1].scripts.OnClick(again.btns[1])
+	Eq(clicked[2], "share", "the first button runs its action")
+	local third = QL.Toast("Body", "quest", { sticky = true, buttons = { { label = "Share" } } })
+	third.scripts.OnClick(third, "RightButton")
+	Eq(third.shown, false, "a right click closes a card that has buttons")
+	local fourth = QL.Toast("Body", "quest", { sticky = true, buttons = { { label = "Share" } } })
+	fourth.closeBtn.scripts.OnClick(fourth.closeBtn)
+	Eq(fourth.shown, false, "so does its x")
+	-- a plain card is as it was: it has no buttons and fades by itself
+	local plainCard = QL.Toast("Plain", "info")
+	Eq(plainCard.hasButtons, false, "a plain card has no buttons")
+	for _ = 1, 400 do if plainCard.shown and plainCard.scripts.OnUpdate then plainCard.scripts.OnUpdate(plainCard, 0.05) end end
+	Eq(plainCard.shown, false, "and still fades")
+	QL.ClearToasts()
+end
 -- answers to slash commands stay in the chat
 QL.Command("status")
 Check(#chat >= 3, "status in the chat")
@@ -4632,6 +4668,11 @@ end)()
 	Check(w.close:IsShown(), "a route: × puts it aside")
 	Check(w.add:IsShown() and w.head:IsShown(), "the + button and the stop's head")
 	Check(w.counter.label.text:find(" / ", 1, true), "the stop counter: " .. tostring(w.counter.label.text))
+	Check(w.counter:IsShown() and w.counter.label:IsShown(), "the counter and its text are shown")
+	Check(w.counter.rewrite == true, "the counter is written afresh on every refresh")
+	Check((w.counter.label.testWidth or 0) > 2 and (w.counter.label.testHeight or 0) > 2,
+		"the counter's text has a real size, not 1 x 0: " .. tostring(w.counter.label.testWidth) .. " x " .. tostring(w.counter.label.testHeight))
+	Check(w.counter.label.vertex == nil or (w.counter.label.vertex[4] or 1) == 1, "its colour has full alpha")
 	Check(w.head.point ~= nil and w.sep1.point ~= nil, "the head and the line are placed")
 	local openRow
 	for _, row in ipairs(w.steps) do if row:IsShown() then openRow = row; break end end
