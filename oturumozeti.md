@@ -1,3 +1,48 @@
+# Oturum özeti (2026-12-06 / 07) - QuestLineage
+
+Dal: `redesign` (GitHub: efeozgur/QuestLineage). Sürüm: **0.3.5** hazır, CurseForge'a **henüz yüklenmedi**.
+0.3.4 yüklendi (kullanıcı yükledi). Yapay zekâ ile çalışırken önce bu dosyayı, sonra `CLAUDE.md` ve ilgili `.claude/rules/*.md` dosyalarını oku.
+
+## Yarın işyerinde nasıl devam edilir
+1. `git pull` (dal `redesign`). `QuestLineage_Nav*` klasörleri ayrı eklenti klasörleridir, AddOns'a junction ile bağlanır (`tools/link_nav_addons.ps1`).
+2. Testler: `python tests/run.py` (Python 3 + `pip install lupa`). Bu bilgisayarda Python yolu `C:\Users\ahmet\AppData\Local\Programs\Python\Python311\python.exe`; işyerinde başka olabilir. Son durum: 34 süit geçiyor, 0 hata.
+3. Paket: `python tools/package.py` -> `dist/QuestLineage-0.3.5.zip` (`dist` git'te yok, yeniden üretilir). Sürüm notları: `CHANGELOG.md` en üst bölüm; `dist/QuestLineage-0.3.5-changelog.md` (İngilizce) ve `...-tr.md` (Türkçe) bundan türetildi (bunlar da `dist`'te, yeniden yazılabilir).
+4. Yeni dosya eklenince oyunu tam kapat-aç gerekir (`/reload` yetmez). 0.3.5'te yeni dosya: `QuestDetail.lua`.
+
+## Bu oturumda yapılanlar
+- **0.3.3 / 0.3.4** hazırlandı ve kullanıcı CurseForge'a yükledi (yazı boyutu, adımlar penceresi boyut/kaydırma, isim plakası rozeti, ok iş rengi, rota dışı görev sorusu, güncelleme kartı, uçuşta düşen bloklar oyunu).
+- **0.3.5** (hazır, yüklenmedi):
+  - **Seviyenin üstündeki bölgede kırmızı, titreyen ok** (`Arrow.lua`: `QL.ArrowDanger`; ayarlar `arrowDanger`, `arrowDangerAbove`; Ayarlar > Ok > Davranış). Bölge seviyesi bölgenin görevlerinden hesaplanır (3'ten az görev = uyarı yok).
+  - **Görev detay kartı** (`QuestDetail.lua`, yeni dosya): adımlar penceresinde görev adının yanındaki küçük "i" düğmesi ya da sağ tık açar. Bölümler: veren NPC yüzü + etiketler + zorluk cümlesi, NE YAPILACAK, NEREDE, HİKÂYE, ÖDÜLLER, ZİNCİRİN. Zindan/baskın/savaş alanı görevi açıkça yazılır; zindan adına (etiket ya da bağlantı) tıklayınca `QL.OpenDungeons(area)` o zindanın görevler sayfasını açar. Kart uzunsa kayar, sürüklenir, Esc kapatır.
+  - Adım satırına **sol tık** artık oku o göreve çevirir (eskiden ana pencereyi açıyordu).
+  - Yenilikler sayfaları 4 sayfa: görev kartı, uyarı oku, düşen bloklar, güncelleme kartı.
+- Ara bir fikir (görev satırının listede açılması, akordeon) denendi ve kullanıcı isteğiyle **kaldırıldı**; yalnızca ayrı detay kartı kaldı.
+- Mock-up'lar: `C:\Users\ahmet\Desktop\PoleFoto\onizleme-gorev-karti*.png`, `onizleme-gorev-detay.png` (repoda değil, ev bilgisayarında).
+
+## Oyunda henüz doğrulanmayanlar (sırayla bak)
+- Görev detay kartı: 3D yüz geliyor mu, uzun hikâyede kaydırma, %150 yazı boyutu, Türkçe (WoWTR), hedeflerin altındaki "Bulunduğu yer" notları, hap etiketlerinin sarması (taşma düzeltildi, oyunda bakılmadı).
+- Zindan adına tıklayınca Zindanlar sayfasının o zindanın görev sekmesiyle açılması. Not: "Excavation Site: Wetlands" tespitinin doğruluğu görev verisine bağlı ("Değişen Damak Tatları").
+- "i" düğmesinin yeri (görev adından sonra; uzun adda sol kenarda), tick kutusuna yanlışlıkla basılmaması.
+- Kırmızı ok: seviyenin 3+ üstündeki bir bölgede kırmızı + titreme, geri dönünce normal.
+- Önceki oturumlardan açık kalanlar: yazı boyutu %150, adımlar penceresi kaydırma/boyut, isim plakası rozeti, rota dışı görev sorusu, güncelleme kartı, düşen bloklar sayfası ve yalnız-oyun uçuşu, görev paylaşma düğmesi, zamanlı görev uyarıları, zincir bitti kartı, bölge sahibi etiketleri.
+
+## Bilinen eksikler / yapılacaklar
+- 0.3.5 Yenilikler sayfalarının ve yeni dizelerin bir kısmının **Türkçesi yok** (`Locale.lua` `TR`): Yenilikler'deki dört sayfa metni. Eklenmeli.
+- Detay kartında **para ödülü** ve NPC'nin **bölge adı** yok (veri çağrısı bulunamadı). "Grup gerekir" gibi bilgiler oyunda yok, uydurulmadı.
+- Rotada olmayan / yakındaki / başka yerde teslim satırlarında "i" düğmesi yok (sağda "+ Ekle" var); orada kart için sağ tık kullanılır.
+- Bitmiş rota görünümündeki (fin) satırlara sağ tık/i bağlanmadı.
+- Sonraki özellik fikirleri (kullanıcıya hatırlat, paylaş/zamanlayıcı/zincir kartı oyunda onaylanınca): 4) görev eşyası düşme ipucu, 5) oyunun görev işareti (`C_SuperTrack`), 6) grup görev ilerlemesi (`QuestSession`). Yetenek (talent) sayfası ertelendi (yedek: `C:\Users\ahmet\Desktop\QuestLineage-talent-yedek\`).
+
+## Kurallar (kullanıcı tercihleri)
+- Kullanıcı Türkçe yazar, basit anlatım ister; büyük arayüz işinde önce önizleme (mock-up PNG) ister, onay vermeden koda geçilmez.
+- Commit/push/merge/etiket kararlarını kullanıcı verir; bu oturumda "commit ve push yap" dediği için `redesign`'a push edildi. CurseForge'a yüklemeyi kullanıcı yapar.
+- Her WoW eklentisinde OzgurX markası (Brand.lua, `Media/ozgurx.tga`, toc `[OX]`) bulunur.
+- Repoda olmayan, dokunulmayan dosyalar: `AGENTS.md`, `QuestLineage-Proje-Promptu.md` (kullanıcının kendi notları; commit'e alınmadı).
+
+---
+
+# Önceki oturum notları (değiştirilmedi)
+
 # QuestLineage — oturum özeti (27 Kasım 2026)
 
 Kaldığımız yerden devam etmek için kısa özet. Modüllerin teknik ayrıntıları `CLAUDE.md`'de.
