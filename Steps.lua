@@ -556,6 +556,32 @@ local function addTip(b, tipText)
 	b:HookScript("OnLeave", function() QL.Tip():Hide() end)
 end
 
+-- a small round "i" that unfolds the quest's card (the right click does the same; the button is for
+-- those who do not know it): set button.questId, then show it
+local function infoButton(parent)
+	local T, C = QL.Theme, QL.Theme.HUD
+	local b = CreateFrame("Button", nil, parent)
+	b:SetSize(17, 17)
+	b.face = T.RoundCard(b, { 0, 0, 0, 0 }, C.muted, 8)
+	b.label = textRow(b, 11, C.muted, true, true)
+	b.label:SetPoint("CENTER")
+	b.label:SetText("i")
+	b:SetFrameLevel((parent:GetFrameLevel() or 1) + 2)
+	b:SetScript("OnEnter", function(self)
+		self.face:SetLine(C.accent); self.label:SetTextColor(C.accent[1], C.accent[2], C.accent[3], 1)
+		local tip = QL.Tip(); tip:SetOwner(self, "ANCHOR_BOTTOM")
+		tip:AddLine(L("Quest details"), 1, 1, 1)
+		tip:Show()
+	end)
+	b:SetScript("OnLeave", function(self)
+		self.face:SetLine(C.muted); self.label:SetTextColor(C.muted[1], C.muted[2], C.muted[3], 1)
+		QL.Tip():Hide()
+	end)
+	b:SetScript("OnClick", function(self) if self.questId then QL.StepsToggleInfo(self.questId) end end)
+	b:Hide()
+	return b
+end
+
 local function toolButton(parent, label, w, onClick, tipText, primary)
 	local b = QL.Theme.ModernButton(parent, w, 24, primary)
 	b:SetLabel(label)
@@ -753,9 +779,17 @@ local function build()
 	head.icon:SetPoint("TOPLEFT", 14, -9)
 	-- a click points the arrow at the stop (the pin button shows it on the map); the current stop while
 	-- off route = back to the route
-	head:SetScript("OnClick", function()
+	head:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+	head:SetScript("OnClick", function(self, button)
 		local stop = shownStop()
 		if not stop then return end
+		-- a right click: the card of the stop's quest (it unfolds under its row in the list)
+		if button == "RightButton" then
+			local step = stop.lead
+			if not step then for _, s in ipairs(stop.steps) do if not s.done then step = s; break end end end
+			if step and step.id then QL.StepsToggleInfo(step.id) end
+			return
+		end
 		local isCurrent = lastModel and lastModel.stops[lastModel.current] == stop
 		if isCurrent and QL.RouteOff and QL.RouteOff() and QL.ResumeRoute then QL.ResumeRoute(); QL.RefreshSteps(); return end
 		local step = stop.lead
@@ -763,7 +797,7 @@ local function build()
 		if step and QL.SetArrowTarget then QL.SetArrowTarget(step.id) end
 		QL.RefreshSteps()
 	end)
-	addTip(head, function() local s = shownStop(); return s and s.verb and L("Click: point the arrow here") or nil end)
+	addTip(head, function() local s = shownStop(); return s and s.verb and L("Click: point the arrow here  ·  Right-click: quest info") or nil end)
 	frame.head = head
 	-- an x at the head's right: take this quest out of the route (it stays in your log)
 	do
@@ -785,6 +819,7 @@ local function build()
 		rb:SetScript("OnClick", function(self) if self.questId then QL.StepsRemoveFromRoute(self.questId) end end)
 		head.remove = rb
 	end
+	head.info = infoButton(head)
 	local link = T.STATUS.active
 	frame.person = textRow(head, 15, { link[1], link[2], link[3], 1 }, true)
 	frame.person:SetJustifyH("LEFT")
@@ -1063,8 +1098,11 @@ local function linePool(pool, i, size, color)
 		row.bar = QL.Theme.Bar(row, 2)
 		row.bar:SetPoint("BOTTOMLEFT", 16, 0)
 		row.bar:SetPoint("BOTTOMRIGHT", 0, 0)
-		row:SetScript("OnClick", function(self)
-			if self.action then self.action() elseif self.questId then QL.Open(self.questId) end
+		row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+		row:SetScript("OnClick", function(self, button)
+			if button == "RightButton" then
+				if self.questId then QL.StepsToggleInfo(self.questId) end
+			elseif self.action then self.action() elseif self.questId then QL.Open(self.questId) end
 		end)
 		-- a row may carry a tooltip (row.tip = function(tip) ... end; putRow clears it)
 		row:SetScript("OnEnter", function(self)
@@ -1332,7 +1370,18 @@ local function stepRow(i)
 		return self.step and (self.step.ticked and L("Done by hand: click to undo") or L("Mark as done by hand (the route lets it go)")) or nil
 	end)
 	row.box = box
-	row:SetScript("OnClick", function(self) if self.questId then QL.Open(self.questId) end end)
+	row.info = infoButton(row)
+	row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+	row:SetScript("OnClick", function(self, button)
+		if not self.questId then return end
+		if button == "RightButton" then
+			QL.StepsToggleInfo(self.questId)
+		else
+			if QL.SetArrowTarget then QL.SetArrowTarget(self.questId) end
+			QL.RefreshSteps()
+		end
+	end)
+	addTip(row, L("Click: point the arrow  ·  Right-click: quest info"))
 	frame.steps[i] = row
 	return row
 end
@@ -1359,11 +1408,37 @@ local function putStep(row, y, s)
 	end
 	-- the box: open work and work ticked by hand; work the game counted as done has none
 	row.box:SetShown(not (s.done and not s.ticked))
+	row.info.questId = s.id
+	-- the details button sits right after the name (a long name: in the left margin under the sign), never
+	-- beside the box that ticks the step
+	row.info:ClearAllPoints()
+	local tw = QL.Theme.TextWidth and QL.Theme.TextWidth(row.text) or 0
+	if h <= G(18) and 22 + tw + 8 + 17 <= ROW_W - 28 then
+		row.info:SetPoint("TOPLEFT", row, "TOPLEFT", 22 + tw + 8, 0)
+	else
+		row.info:SetPoint("TOPLEFT", row, "TOPLEFT", 0, -18)
+	end
+	row.info:Show()
 	row.box.check:SetShown(s.ticked == true)
 	row:SetHeight(h + 2)
 	row:Show()
 	return y - (h + 8)
 end
+
+-- A quest's details: the "i" button after a quest's name and a right click on it open the quest detail card
+-- (QuestDetail.lua); the same again closes it.
+function QL.StepsToggleInfo(id)
+	if not id then return end
+	if QL.QuestDetailShown and QL.QuestDetailShown() == id then
+		QL.HideQuestDetail()
+	elseif QL.ShowQuestDetail then
+		QL.ShowQuestDetail(id)
+	elseif QL.Open then
+		QL.Open(id)
+	end
+end
+
+function QL.StepsInfoShown() return QL.QuestDetailShown and QL.QuestDetailShown() or nil end
 
 -- the parts under the header, hidden together while the window is folded
 local BODY = { "prev", "counter", "next", "more", "search", "map", "skip", "head", "person", "zone", "grip", "sep1", "scroll" }
@@ -1626,7 +1701,17 @@ function QL.RefreshSteps()
 	local canRemove = not model.idle and leadId ~= nil and QL.RouteHasQuest and QL.RouteHasQuest(leadId) or false
 	frame.head.remove.questId = canRemove and leadId or nil
 	frame.head.remove:SetShown(canRemove)
+	frame.head.info.questId = leadId
+	frame.head.info:SetShown(leadId ~= nil)
 	local ph = fit(frame.person, ROW_W - (canRemove and 56 or 30), 18)
+	-- the button sits after the person's name (a long name: under the sign), away from the x
+	frame.head.info:ClearAllPoints()
+	local ptw = QL.Theme.TextWidth and QL.Theme.TextWidth(frame.person) or 0
+	if ph <= G(22) and 40 + ptw + 8 + 17 <= ROW_W - (canRemove and 56 or 30) then
+		frame.head.info:SetPoint("TOPLEFT", frame.head, "TOPLEFT", 40 + ptw + 8, -8)
+	else
+		frame.head.info:SetPoint("TOPLEFT", frame.head, "TOPLEFT", 16, -32)
+	end
 	frame.zone:ClearAllPoints()
 	frame.zone:SetPoint("TOPLEFT", frame.person, "BOTTOMLEFT", 0, -2)
 	frame.zone:SetText(stop and (stop.zone or L("place not known")) or L("Take a quest, or start a guide from My adventure."))

@@ -156,7 +156,7 @@ Settings = { RegisterCanvasLayoutCategory = function() return { GetID = function
 -- Load ------------------------------------------------------------------------------
 QuestLineageDB = nil
 local QL = {}
-for _, file in ipairs({ "Core.lua", "Locale.lua", "Data.lua", "Zone.lua", "State.lua", "Chain.lua", "Details.lua", "Nav.lua", "Theme.lua", "Brand.lua", "Tree.lua", "Inspector.lua", "ZoneMap.lua", "Window.lua", "Adventure.lua", "Home.lua", "Quests.lua", "Region.lua", "Dungeons.lua", "Dungeon.lua", "Chains.lua", "Loot.lua", "Search.lua", "Spots.lua", "Arrow.lua", "Route.lua", "Plan.lua", "RouteGeom.lua", "WalkPath.lua", "MapRoute.lua", "Services.lua", "Travel.lua", "FlightTimer.lua", "Blocks.lua", "FlightCard.lua", "QuickBar.lua", "Toast.lua", "Current.lua", "Steps.lua", "ZoneProgress.lua", "TurnIns.lua", "Spells.lua", "QuestActions.lua", "Plates.lua", "QuestAreas.lua", "Corpse.lua", "QuestIcons.lua", "Waypoint.lua", "FDRDungeons.lua", "FDRFloors.lua", "FDREncounters.lua", "FDRTaxiNodes.lua", "DungeonLocator.lua", "DungeonMap.lua", "DungeonRoute.lua", "Nearby.lua", "MyQuests.lua", "Trainer.lua", "Gather.lua", "Gear.lua", "Auction.lua", "QuestCard.lua", "MinimapButton.lua", "Hooks.lua", "Items.lua", "Options.lua", "Setup.lua", "WhatsNew.lua", "Tour.lua" }) do
+for _, file in ipairs({ "Core.lua", "Locale.lua", "Data.lua", "Zone.lua", "State.lua", "Chain.lua", "Details.lua", "Nav.lua", "Theme.lua", "Brand.lua", "Tree.lua", "Inspector.lua", "ZoneMap.lua", "Window.lua", "Adventure.lua", "Home.lua", "Quests.lua", "Region.lua", "Dungeons.lua", "Dungeon.lua", "Chains.lua", "Loot.lua", "Search.lua", "Spots.lua", "Arrow.lua", "Route.lua", "Plan.lua", "RouteGeom.lua", "WalkPath.lua", "MapRoute.lua", "Services.lua", "Travel.lua", "FlightTimer.lua", "Blocks.lua", "FlightCard.lua", "QuickBar.lua", "Toast.lua", "Current.lua", "Steps.lua", "QuestDetail.lua", "ZoneProgress.lua", "TurnIns.lua", "Spells.lua", "QuestActions.lua", "Plates.lua", "QuestAreas.lua", "Corpse.lua", "QuestIcons.lua", "Waypoint.lua", "FDRDungeons.lua", "FDRFloors.lua", "FDREncounters.lua", "FDRTaxiNodes.lua", "DungeonLocator.lua", "DungeonMap.lua", "DungeonRoute.lua", "Nearby.lua", "MyQuests.lua", "Trainer.lua", "Gather.lua", "Gear.lua", "Auction.lua", "QuestCard.lua", "MinimapButton.lua", "Hooks.lua", "Items.lua", "Options.lua", "Setup.lua", "WhatsNew.lua", "Tour.lua" }) do
 	assert(loadfile(file))("QuestLineage", QL)
 	if file == "Core.lua" then QL0.UseTestBaseline(QL) end -- the settings the tests were written against
 end
@@ -4918,6 +4918,66 @@ end)()
 	Check(openRow and openRow.box:IsShown(), "an open step has its box to tick by hand")
 	Check(openRow.text.text:find("\226\128\156", 1, true), "the quest's name in quotes: " .. tostring(openRow.text.text))
 	Check(w.nexts[1] and w.nexts[1]:IsShown() and w.nexts[1].point ~= nil, "the next stop is a placed row")
+	-- a quest's details: the small "i" button and a right click open the quest detail card (again: closes);
+	-- a left click turns the arrow
+	do
+		local errs = #QL.errors
+		local id = openRow.questId
+		Check(w.head.info:IsShown() and openRow.info:IsShown(), "the head and the step have a details button")
+		openRow.info.scripts.OnClick(openRow.info)
+		local dw = QL.questDetail
+		Check(dw and dw:IsShown(), "the details button opens the detail card: " .. tostring(QL.errors[#QL.errors]))
+		Eq(QL.QuestDetailShown(), id, "for that quest")
+		Eq(QL.StepsInfoShown(), id, "and the steps window knows it")
+		Eq(dw.hero.title.text, QL.QuestTitle(id), "with its name")
+		Eq(#QL.errors, errs, "drawn without an error: " .. tostring(QL.errors[#QL.errors]))
+		openRow.info.scripts.OnClick(openRow.info)
+		Eq(QL.QuestDetailShown(), nil, "the same button again closes it")
+		openRow.scripts.OnClick(openRow, "RightButton")
+		Eq(QL.QuestDetailShown(), id, "a right click on the quest opens it too")
+		-- a right click on the stop's head: the card of its quest
+		w.head.scripts.OnClick(w.head, "RightButton")
+		Check(QL.QuestDetailShown() ~= nil or w.head.info.questId == id, "a right click on the head opens its quest's card")
+		QL.HideQuestDetail()
+		-- a left click on a step turns the arrow to it
+		local pointed
+		local realSet = QL.SetArrowTarget
+		QL.SetArrowTarget = function(q) pointed = q end
+		openRow.scripts.OnClick(openRow, "LeftButton")
+		Eq(pointed, id, "a left click on the quest turns the arrow")
+		-- the card's own button does the same
+		pointed = nil
+		QL.ShowQuestDetail(id)
+		dw.arrow.scripts.OnClick(dw.arrow)
+		Eq(pointed, id, "Show the arrow on the card turns the arrow")
+		QL.SetArrowTarget = realSet
+		-- a dungeon quest says so, on the pill
+		local realDg = QL.QuestDungeon
+		QL.QuestDungeon = function() return { area = 1, name = "Deadmines", kind = "dungeon" } end
+		QL.ShowQuestDetail(id)
+		local said = false
+		for _, pill in ipairs(dw.hero.pills) do
+			if pill:IsShown() and tostring(pill.text.text):find("Deadmines", 1, true) and tostring(pill.text.text):find("Dungeon", 1, true) then said = true end
+		end
+		Check(said, "a dungeon quest says so on its pill")
+		-- the pill and the name under the first sentence open that dungeon's page
+		local opened, realOpen, realSetting = nil, QL.OpenDungeons, QL.Set
+		QL.OpenDungeons = function(area) opened = area end
+		Check(dw.hero.dgHit:IsShown() and dw.dgLink and dw.dgLink:IsShown(), "the pill and the name are clickable")
+		dw.dgLink.scripts.OnClick(dw.dgLink)
+		Eq(opened, 1, "the dungeon's name opens the dungeons page on that dungeon")
+		Check(not dw:IsShown(), "and the card steps aside")
+		QL.ShowQuestDetail(id)
+		opened = nil
+		dw.hero.dgHit.scripts.OnClick(dw.hero.dgHit)
+		Eq(opened, 1, "the pill opens it too")
+		QL.OpenDungeons = realOpen
+		QL.ShowQuestDetail(id)
+		QL.QuestDungeon = realDg
+		Eq(#QL.errors, errs, "drawn with a dungeon without an error: " .. tostring(QL.errors[#QL.errors]))
+		QL.HideQuestDetail()
+		Eq(QL.QuestDetailShown(), nil, "closed")
+	end
 	Check(w.nexts[1].text.text:find("Next:", 1, true), "it names the next stop: " .. tostring(w.nexts[1].text.text))
 	Check(w.pace.text == nil or w.pace.text == "" or w.pace.text:find("estimate", 1, true), "the pace says it is an estimate: " .. tostring(w.pace.text))
 	-- the quests of your log the route does not take: "+ Add" on each, "Add all" on the header

@@ -62,6 +62,7 @@ QuickBar.lua
 Toast.lua
 Current.lua
 Steps.lua
+QuestDetail.lua
 ZoneProgress.lua
 TurnIns.lua
 QuestActions.lua
