@@ -18,33 +18,27 @@ local L = QL.L
 local MEDIA = "Interface\\AddOns\\QuestLineage\\Media\\"
 
 QL.WHATS_NEW = {
-	version = "0.3.4",
-	teaser = "Text size for every window, a steps window you can resize and scroll, a violet arrow while you do a quest",
+	version = "0.3.5",
+	teaser = "A red, trembling arrow in a zone above your level, falling blocks in the air",
 	slides = {
-		{ tag = "new", title = "Text size and a window you can resize", icon = "nav_plan", chips = { "Appearance", "Steps" },
+		{ tag = "new", title = "A warning arrow", icon = "arrow", chips = { "Arrow" },
 			points = {
-				"One setting makes the text of every window 90% to 150%; A- and A+ are in the steps window's menu.",
-				"Drag the steps window's corner sideways for the width and down for the height; what does not fit scrolls.",
-			},
-			try = function() if QL.OpenOptions then QL.OpenOptions("appearance") end end },
-		{ tag = "new", title = "The arrow knows when you work", icon = "arrow", chips = { "Arrow" },
-			points = {
-				"While the arrow leads you to a quest's objective it is violet; at the pick-up and the hand-in it has its usual colour again.",
-				"Pick another colour, or switch it off, in the Arrow settings.",
+				"In a zone whose quests start 3 or more levels above you, the arrow turns red and trembles.",
+				"Switch it off, or change how many levels above, in the Arrow settings.",
 			},
 			try = function() if QL.OpenOptions then QL.OpenOptions("arrow") end end },
-		{ tag = "new", title = "Not in your route?", icon = "nav_chains", chips = { "Quest card" },
+		{ tag = "new", title = "Falling blocks in the air", icon = "nav_plan", chips = { "Flights" },
 			points = {
-				"While a route runs, taking a quest the route does not have asks first: take it, take it and add it to the route, or cancel.",
-				"You can switch the question off in the settings.",
+				"A flight opens a small falling-blocks game: A and D move, W turns, S speeds up, Space drops.",
+				"The information pages come back when you switch off \"Open only the game when I fly\" in the Route settings.",
 			},
-			try = function() if QL.OpenOptions then QL.OpenOptions("npc") end end },
-		{ tag = "better", title = "A badge you can read", icon = "nav_zones", chips = { "Nameplates" },
+			try = function() if QL.OpenOptions then QL.OpenOptions("route") end end },
+		{ tag = "better", title = "A card after an update", icon = "nav_chains", chips = { "General" },
 			points = {
-				"The picture sits on a solid dark tile and stays clear on nameplates the game fades.",
-				"A new slider moves the whole badge up or down.",
+				"After an update a card tells you what changed, with a What's new button; the pages no longer open by themselves.",
+				"You can switch the card off in the General settings.",
 			},
-			try = function() if QL.OpenOptions then QL.OpenOptions("plates") end end },
+			try = function() if QL.OpenOptions then QL.OpenOptions("general") end end },
 	},
 }
 

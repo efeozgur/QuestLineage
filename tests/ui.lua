@@ -4054,7 +4054,7 @@ do
 	Check(w and w.shown, "the window shows")
 	Eq(QL.whatsNewShown.index, 1, "on the first page")
 	Eq(w.title.text, "QuestLineage has been updated", "its heading")
-	Eq(w.slideTitle.text, "Text size and a window you can resize", "the first page's title: the release's headline")
+	Eq(w.slideTitle.text, "A warning arrow", "the first page's title: the release's headline")
 	Check(n <= 4, "four pages at most")
 	for _, sl in ipairs(QL.WHATS_NEW.slides) do Check(#sl.points >= 2 and #sl.points <= 3, "two or three short points: " .. sl.title) end
 	Check(w.points[1].text.text ~= "", "with its points")
@@ -4076,7 +4076,7 @@ do
 	QL.OpenOptions = function(page) opened = page end
 	Eq(w.try.shown, true, "this page can be tried")
 	w.try.scripts.OnClick(w.try)
-	Eq(opened, "plates", "Try it opens the nameplates settings")
+	Eq(opened, "general", "Try it opens the general settings")
 	Eq(w.shown, false, "the pages step aside")
 	Eq(QuestLineageDB.whatsNewSeen, QL.WHATS_NEW.version, "seen")
 	QL.OpenOptions = realShowPage

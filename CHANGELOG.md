@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.5 (2026-12-07)
+
+An arrow that warns you when a zone is too hard for you.
+
+### New
+- **Red, trembling arrow in a zone above your level.** While you stand in a zone whose quests start 3 or more levels above you, the arrow turns red and trembles, over every other arrow colour. Settings > Arrow > Behaviour: on/off and how many levels above. The zone's level comes from its quests (a zone with fewer than 3 quests gives no warning).
+
 ## 0.3.4 (2026-12-06)
 
 A small falling-blocks game for the time in the air, and a card that tells you when QuestLineage has been updated.
@@ -7,7 +14,6 @@ A small falling-blocks game for the time in the air, and a card that tells you w
 ### New
 - **Falling blocks on the flight card.** A new page, "Game", with a small falling-blocks game for the time in the air: A and D move, W turns, S speeds up, Space drops (and starts or resumes), P pauses. Keys are taken only while that page shows; the best score is kept. By default a flight opens this game straight away and none of the information pages (arrival, session, tips), even when the information card is off; "Open only the game when I fly" (Settings > Route > In flight) brings the pages back, and the game page can be turned off too. (A new file: restart the game fully once.)
 - **A card after an update.** The first time you log in after QuestLineage has been updated, a card says so ("0.3.3 → 0.3.4") with a What's new button, and the chat gets one line. The What's new pages no longer open by themselves; they open from the card, from `/ql news` and from the main window's NEW badge. Switch the card off in Settings > General.
-- **Red, trembling arrow in a zone above your level.** While you stand in a zone whose quests start 3 or more levels above you, the arrow turns red and trembles, over every other arrow colour. Settings > Arrow > Behaviour: on/off and how many levels above. The zone's level comes from its quests (a zone with fewer than 3 quests gives no warning).
 - The What's new pages now tell about 0.3.3's changes: text size, the resizable steps window, the arrow's work colour, the off-route question and the clearer badge.
 
 ## 0.3.3 (2026-12-06)
