@@ -2,7 +2,7 @@
 
 ## 0.3.5 (2026-12-07)
 
-An arrow that warns you when a zone is too hard for you.
+A card that tells you everything about a quest, and an arrow that warns you when a zone is too hard for you.
 
 ### New
 - **A quest detail card.** A small "i" after a quest's name in the steps window (or a right click on it) opens a card of its own, made to be read: the giver's face, the name, level, state, a dungeon, raid or battleground quest said so, and how hard it is for you in words; WHAT TO DO (a sentence, the objectives with where they are); WHERE (who gives it and takes it, the place and the distance); the whole STORY; REWARDS (XP and what it adds to your level, items, reputation); YOUR CHAIN. It scrolls when long, moves by drag and closes with Escape. A dungeon, raid or battleground quest says so, and its place (on the tag and under the first sentence) opens that dungeon's page with its quests, map and route. A left click on a step now turns the arrow to that quest. (A new file: restart the game fully once.)

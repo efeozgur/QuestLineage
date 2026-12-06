@@ -19,8 +19,14 @@ local MEDIA = "Interface\\AddOns\\QuestLineage\\Media\\"
 
 QL.WHATS_NEW = {
 	version = "0.3.5",
-	teaser = "A red, trembling arrow in a zone above your level, falling blocks in the air",
+	teaser = "A detail card for every quest, a red trembling arrow in a zone above your level",
 	slides = {
+		{ tag = "new", title = "A card for every quest", icon = "nav_chains", chips = { "Steps" },
+			points = {
+				"A small i after a quest's name in the steps window opens its card: what to do, where, the story, the rewards and the chain.",
+				"A dungeon quest says so, and its dungeon's name opens that dungeon's page.",
+			},
+			try = function() if QL.OpenPlan then QL.OpenPlan() end end },
 		{ tag = "new", title = "A warning arrow", icon = "arrow", chips = { "Arrow" },
 			points = {
 				"In a zone whose quests start 3 or more levels above you, the arrow turns red and trembles.",
