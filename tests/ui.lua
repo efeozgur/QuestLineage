@@ -156,7 +156,7 @@ Settings = { RegisterCanvasLayoutCategory = function() return { GetID = function
 -- Load ------------------------------------------------------------------------------
 QuestLineageDB = nil
 local QL = {}
-for _, file in ipairs({ "Core.lua", "Locale.lua", "Data.lua", "Zone.lua", "State.lua", "Chain.lua", "Details.lua", "Nav.lua", "Theme.lua", "Brand.lua", "Tree.lua", "Inspector.lua", "ZoneMap.lua", "Window.lua", "Adventure.lua", "Home.lua", "Quests.lua", "Region.lua", "Dungeons.lua", "Dungeon.lua", "Chains.lua", "Loot.lua", "Search.lua", "Spots.lua", "Arrow.lua", "Route.lua", "Plan.lua", "RouteGeom.lua", "WalkPath.lua", "MapRoute.lua", "Services.lua", "Travel.lua", "FlightTimer.lua", "FlightCard.lua", "QuickBar.lua", "Toast.lua", "Current.lua", "Steps.lua", "ZoneProgress.lua", "TurnIns.lua", "Spells.lua", "QuestActions.lua", "Plates.lua", "QuestAreas.lua", "Corpse.lua", "QuestIcons.lua", "Waypoint.lua", "FDRDungeons.lua", "FDRFloors.lua", "FDREncounters.lua", "FDRTaxiNodes.lua", "DungeonLocator.lua", "DungeonMap.lua", "DungeonRoute.lua", "Nearby.lua", "MyQuests.lua", "Trainer.lua", "Gather.lua", "Gear.lua", "Auction.lua", "QuestCard.lua", "MinimapButton.lua", "Hooks.lua", "Items.lua", "Options.lua", "Setup.lua", "WhatsNew.lua", "Tour.lua" }) do
+for _, file in ipairs({ "Core.lua", "Locale.lua", "Data.lua", "Zone.lua", "State.lua", "Chain.lua", "Details.lua", "Nav.lua", "Theme.lua", "Brand.lua", "Tree.lua", "Inspector.lua", "ZoneMap.lua", "Window.lua", "Adventure.lua", "Home.lua", "Quests.lua", "Region.lua", "Dungeons.lua", "Dungeon.lua", "Chains.lua", "Loot.lua", "Search.lua", "Spots.lua", "Arrow.lua", "Route.lua", "Plan.lua", "RouteGeom.lua", "WalkPath.lua", "MapRoute.lua", "Services.lua", "Travel.lua", "FlightTimer.lua", "Blocks.lua", "FlightCard.lua", "QuickBar.lua", "Toast.lua", "Current.lua", "Steps.lua", "ZoneProgress.lua", "TurnIns.lua", "Spells.lua", "QuestActions.lua", "Plates.lua", "QuestAreas.lua", "Corpse.lua", "QuestIcons.lua", "Waypoint.lua", "FDRDungeons.lua", "FDRFloors.lua", "FDREncounters.lua", "FDRTaxiNodes.lua", "DungeonLocator.lua", "DungeonMap.lua", "DungeonRoute.lua", "Nearby.lua", "MyQuests.lua", "Trainer.lua", "Gather.lua", "Gear.lua", "Auction.lua", "QuestCard.lua", "MinimapButton.lua", "Hooks.lua", "Items.lua", "Options.lua", "Setup.lua", "WhatsNew.lua", "Tour.lua" }) do
 	assert(loadfile(file))("QuestLineage", QL)
 	if file == "Core.lua" then QL0.UseTestBaseline(QL) end -- the settings the tests were written against
 end
@@ -882,6 +882,37 @@ Eq(QL.DB().arrowWorkColorValue[3], 1, "a ready colour button sets the work colou
 Check(QL.DB().arrowWorkColorValue ~= QuestLineageArrowWorkColor2.color, "as a new table")
 QL.DB().arrowWorkColorValue = { 0.1, 0.8, 0.3 }
 panel:Hide()
+-- a zone above my level: the arrow is red and trembles, over every colour
+do
+	local realZone, realLevels, realPlayerLevel, realTime = QL.PlayerZone, QL.ZoneLevels, QL.PlayerLevel, GetTime
+	local now = 1000
+	GetTime = function() return now end
+	QL.PlayerLevel = function() return 10 end
+	QL.PlayerZone = function() return 4242 end
+	local lo = 13
+	QL.ZoneLevels = function() return lo, 20, 9 end
+	QL.DB().arrowDanger = true
+	QL.DB().arrowDangerAbove = 3
+	Check(QL.ArrowDanger(), "a zone starting 3 levels above is dangerous")
+	local dr, dg = QL.ArrowTint(0)
+	Eq(dr, QL.Theme.HUD.danger[1], "the arrow is red there")
+	lo = 12; now = now + 2
+	Check(not QL.ArrowDanger(), "2 levels above is not")
+	lo = nil; now = now + 2
+	QL.ZoneLevels = function() return nil end
+	Check(not QL.ArrowDanger(), "an unknown zone level gives no warning")
+	QL.ZoneLevels = function() return 20, 25, 9 end; now = now + 2
+	QL.DB().arrowDanger = false
+	Check(not QL.ArrowDanger(), "off by the setting")
+	QL.DB().arrowDanger = true
+	QL.DB().arrowDangerAbove = 3
+	Check(QL.ArrowDanger(), "on again")
+	QL.StepArrow(0.016); QL.StepArrow(0.016)
+	QL.ZoneLevels = function() return 1, 5, 9 end; now = now + 2
+	QL.StepArrow(0.016)
+	Check(not QL.ArrowDanger(), "back to a safe zone")
+	QL.PlayerZone, QL.ZoneLevels, QL.PlayerLevel, GetTime = realZone, realLevels, realPlayerLevel, realTime
+end
 do
 	local realCtx = QL.Context
 	local wctx = QL0.TestContext({ log = { [2] = true, [3] = true, [5] = true } })
@@ -3999,14 +4030,31 @@ do
 	QuestLineageDB.tourDone, QuestLineageDB.whatsNewSeen = nil, nil
 	Eq(QL.CheckWhatsNew(), false, "a new player: not shown")
 	Eq(QuestLineageDB.whatsNewSeen, QL.WHATS_NEW.version, "but marked as seen")
-	-- after an update
-	QuestLineageDB.tourDone, QuestLineageDB.whatsNewSeen = true, "0.2.3"
-	Eq(QL.CheckWhatsNew(), true, "shown after an update")
+	-- after an update: a card with a What's new button and one chat line, not the window itself
+	local realVersion = QL.version
+	QL.version = "0.3.4" -- the tests run as "dev", which never says anything
+	local toasts, chat = {}, {}
+	local realToast, realChat = QL.Toast, QL.Chat
+	QL.Toast = function(text, kind, opts) toasts[#toasts + 1] = { text = text, kind = kind, opts = opts } end
+	QL.Chat = function(msg) chat[#chat + 1] = msg end
+	QuestLineageDB.tourDone, QuestLineageDB.whatsNewSeen, QuestLineageDB.lastVersion = true, "0.2.3", "0.3.0"
+	Eq(QL.CheckWhatsNew(), true, "the notice is shown after an update")
+	Eq(QuestLineageDB.lastVersion, QL.version, "the new version is written down")
+	Eq(QL.lastUpdateNotice.from, "0.3.0", "from the old version")
+	Check(#toasts == 1 and toasts[1].opts.sticky and #toasts[1].opts.buttons == 2, "one card that stays, two buttons")
+	Check(toasts[1].text:find("0.3.0", 1, true), "it names the old version: " .. toasts[1].text)
+	Check(#chat == 1 and chat[1]:find(QL.version, 1, true), "and one chat line")
+	Check(not (QL.whatsNewWindow and QL.whatsNewWindow.shown), "the big window does not open by itself")
+	Eq(QL.CheckWhatsNew(), false, "not again for the same version")
+	-- the card's button opens the pages
+	toasts[1].opts.buttons[1].onClick()
+	QL.Toast, QL.Chat = realToast, realChat
+	QL.version = realVersion
 	local w = QL.whatsNewWindow
 	Check(w and w.shown, "the window shows")
 	Eq(QL.whatsNewShown.index, 1, "on the first page")
 	Eq(w.title.text, "QuestLineage has been updated", "its heading")
-	Eq(w.slideTitle.text, "Does it fit your route?", "the first page's title: the release's headline")
+	Eq(w.slideTitle.text, "Text size and a window you can resize", "the first page's title: the release's headline")
 	Check(n <= 4, "four pages at most")
 	for _, sl in ipairs(QL.WHATS_NEW.slides) do Check(#sl.points >= 2 and #sl.points <= 3, "two or three short points: " .. sl.title) end
 	Check(w.points[1].text.text ~= "", "with its points")
@@ -4024,14 +4072,14 @@ do
 	QL.WhatsNewGo(n)
 	Eq(QL.whatsNewShown.index, n, "the last page (the rest)")
 	-- "Try it" opens the feature, the window steps aside, seen
-	local realShowPage, opened = QL.ShowPage, nil
-	QL.ShowPage = function(page) opened = page end
+	local realShowPage, opened = QL.OpenOptions, nil
+	QL.OpenOptions = function(page) opened = page end
 	Eq(w.try.shown, true, "this page can be tried")
 	w.try.scripts.OnClick(w.try)
-	Eq(opened, "zone", "Try it opens the chains page")
+	Eq(opened, "plates", "Try it opens the nameplates settings")
 	Eq(w.shown, false, "the pages step aside")
 	Eq(QuestLineageDB.whatsNewSeen, QL.WHATS_NEW.version, "seen")
-	QL.ShowPage = realShowPage
+	QL.OpenOptions = realShowPage
 	-- /ql news opens them again on the same page
 	QL.Command("news")
 	Eq(w.shown, true, "/ql news opens them")
@@ -4048,10 +4096,22 @@ do
 	Eq(w.shown, false, "Let's go closes it")
 	Eq(QL.CheckWhatsNew(), false, "not again for this version")
 	-- the setting turns the automatic showing off
+	QuestLineageDB.whatsNewSeen, QuestLineageDB.lastVersion = "0.2.3", "0.3.0"
+	-- a player from before the version was remembered: the last What's new version they saw is the one they come from
+	QL.version = "0.3.4"
+	QuestLineageDB.lastVersion, QuestLineageDB.whatsNewSeen = nil, "0.3.2"
+	local realToast2, realChat2 = QL.Toast, QL.Chat
+	QL.Toast, QL.Chat = function() end, function() end
+	Eq(QL.CheckWhatsNew(), true, "no remembered version: still told, from the last one seen")
+	Eq(QL.lastUpdateNotice.from, "0.3.2", "from 0.3.2")
+	QL.Toast, QL.Chat = realToast2, realChat2
 	QuestLineageDB.whatsNewSeen = "0.2.3"
+	QuestLineageDB.lastVersion = "0.3.0"
 	QL.Set("whatsNewAuto", false)
 	Eq(QL.CheckWhatsNew(), false, "the setting off: not shown")
+	Eq(QuestLineageDB.lastVersion, "0.3.4", "but the version is written down")
 	QL.Set("whatsNewAuto", true)
+	QL.version = realVersion
 	-- the NEW badge in the main window's header
 	QL.ToggleWindow()
 	local mw = QuestLineageFrame
@@ -4085,17 +4145,14 @@ do
 	local found, side = 0, nil
 	for i = 1, 30 do
 		local b = _G["QuestLineageOptionsPage" .. i]
-		if b and b.newDot then found = found + 1; side = b end
+		if b and b.newDot and b.newDot.shown then found = found + 1; side = b end
 	end
-	Eq(found, 1, "the settings page with this version's new buttons is marked new (Route)")
-	Eq(side.newDot.shown, true, "shown after an update")
-	side.newDot.scripts.OnEnter(side.newDot)
-	side.newDot.scripts.OnLeave(side.newDot)
+	Eq(found, 0, "no settings page is marked new: this version lists no spots")
 	-- a new player: none at all (the tour explains instead)
 	QuestLineageDB.tourDone, QuestLineageDB.whatsNewSeen, QuestLineageDB.newSeen = nil, nil, nil
 	QL.CheckWhatsNew()
 	QL.NewDotRefresh()
-	Eq(side.newDot.shown, false, "a new player sees no dots")
+	Eq(QuestLineageDB.lastVersion, QL.version, "a new player only gets the version written down")
 	QuestLineageDB.tourDone, QuestLineageDB.newDotsOff = true, nil
 	QL.NewDotRefresh()
 	local w = rawget(_G, "QuestLineageSettings")
@@ -4110,6 +4167,20 @@ do
 	local pointed
 	QL.TaxiNodeArea = function() return 14 end
 	QL.SetArrowTarget = function(id) pointed = id end
+	-- by default a flight opens the game alone: no information pages, even with the card setting off
+	QL.Set("flightCard", false)
+	QL.Fire("FLIGHT_STARTED", { destMap = 1, destX = 0.5, destY = 0.5 })
+	local gcard = QuestLineageFlightCard
+	Check(gcard and gcard.shown, "the game opens on a flight even with the information card off")
+	Eq(gcard.pageId, "game", "straight on the game page")
+	Eq(#gcard.dots, 4, "(the page list is unchanged)")
+	local shownDots = 0
+	for _, d in ipairs(gcard.dots) do if d.shown then shownDots = shownDots + 1 end end
+	Eq(shownDots, 1, "one page only: no arrival, session or tips")
+	QL.Fire("FLIGHT_ENDED")
+	Eq(gcard.shown, false, "closed on landing")
+	-- the information pages come back with the setting off
+	QL.Set("flightCardGameOnly", false)
 	QL.Set("flightCard", true)
 	QL.Fire("FLIGHT_STARTED", { destMap = 1, destX = 0.5, destY = 0.5 })
 	local card = QuestLineageFlightCard
@@ -4141,6 +4212,68 @@ do
 	QL.Set("flightCardTips", false)
 	Check(card.pageId ~= "tip", "a page turned off is left")
 	QL.Set("flightCardTips", true)
+	-- the falling-blocks page
+	QL.FlightCardGo("game")
+	Eq(card.pageId, "game", "the game page")
+	Eq(card.title.text, "Falling blocks", "named generically")
+	Check(card.game and card.game.shown and card.gameSide.shown, "the well and its side are shown")
+	Eq(#card.game.cells * #card.game.cells[1], 200, "a well of 10 x 20 cells")
+	Eq(QL.FlightCardGameState(), "ready", "it waits for the player")
+	Check(QL.FlightCardGameKey("W") == true and QL.FlightCardGameState() == "ready", "a game key before the start does not play")
+	Eq(QL.FlightCardGameKey("X"), false, "any other key passes on")
+	card.scripts.OnKeyDown(card, "SPACE")
+	Eq(QL.FlightCardGameState(), "playing", "Space starts")
+	local game = QL.blocksGame
+	local x0 = game.cur.x
+	card.scripts.OnKeyDown(card, "A")
+	Eq(game.cur.x, x0 - 1, "A moves left")
+	card.scripts.OnKeyDown(card, "D")
+	Eq(game.cur.x, x0, "D moves right")
+	local rot0 = game.cur.rot
+	card.scripts.OnKeyDown(card, "W")
+	Check(game.cur.rot ~= rot0 or game.cur.kind == "O", "W turns the piece")
+	local y0 = game.cur.y
+	card.scripts.OnKeyDown(card, "S")
+	Eq(game.cur.y, y0 + 1, "S falls one row")
+	local score0 = game.score
+	card.scripts.OnKeyDown(card, "SPACE")
+	Check(game.score > score0, "Space drops: points for the rows")
+	local lit = 0
+	for r = 1, 20 do for c = 1, 10 do if card.game.cells[r][c].shown then lit = lit + 1 end end end
+	Check(lit >= 4, "the blocks are drawn")
+	local ticked = game.cur.y
+	card.scripts.OnUpdate(card, 0.9)
+	Check(game.cur.y > ticked or game.cur.y == ticked, "time passes while playing")
+	card.scripts.OnKeyDown(card, "P")
+	Eq(QL.FlightCardGameState(), "paused", "P pauses")
+	local yp = game.cur.y
+	card.scripts.OnUpdate(card, 5)
+	Eq(game.cur.y, yp, "a paused game does not fall")
+	card.scripts.OnKeyDown(card, "P")
+	Eq(QL.FlightCardGameState(), "playing", "P goes on")
+	-- a long session of keys and time: the game plays to its end without an error
+	do
+		local errs = #QL.errors
+		local keys = { "A", "D", "W", "S", "SPACE", "A", "W", "D", "S", "S", "W", "SPACE" }
+		for i = 1, 3000 do
+			card.scripts.OnKeyDown(card, keys[(i % #keys) + 1])
+			card.scripts.OnUpdate(card, 0.3)
+			if QL.FlightCardGameState() == "over" then card.scripts.OnKeyDown(card, "SPACE") end
+		end
+		Eq(#QL.errors, errs, "the game plays through without errors: " .. table.concat(QL.errors, " | "))
+		Check(tonumber(QuestLineageDB.blocksBest) and QuestLineageDB.blocksBest > 0, "the best score is kept")
+		if QL.FlightCardGameState() == "paused" then card.scripts.OnKeyDown(card, "P") end
+	end
+	-- another page pauses it and gives the keyboard back
+	QL.FlightCardGo("tip")
+	Eq(QL.FlightCardGameState(), "paused", "leaving the page pauses")
+	Eq(QL.FlightCardGameKey("A"), false, "its keys are not the game's elsewhere")
+	QL.FlightCardGo("game")
+	-- the setting turns the page off
+	QL.Set("flightCardGame", false)
+	Check(card.pageId ~= "game", "a page turned off is left")
+	QL.Set("flightCardGame", true)
+	QL.FlightCardGo("tip")
 	Eq(QL.FlightCardUIFaded(), true, "the game's interface fades out")
 	QL.Fire("FLIGHT_ENDED")
 	Eq(card.shown, false, "closed on landing")

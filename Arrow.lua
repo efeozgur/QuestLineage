@@ -66,8 +66,31 @@ end
 -- The arrow's colour for a rotation, by the colour setting.
 local WORK_COLOR = { 0.545, 0.486, 0.965 } -- the default colour while a quest's work is being done
 
+-- true while you stand in a zone whose quests start `arrowDangerAbove` or more levels above you (setting
+-- arrowDanger): the zone's level band comes from its quests (QL.ZoneLevels), nil = unknown = no warning.
+-- Asked every frame, so the answer is kept for a second per zone, level and setting.
+local preview = false
+local dangerKey, dangerAt, dangerVal
+function QL.ArrowDanger()
+	if preview then return false end
+	local db = QL.DB()
+	if db.arrowDanger == false then return false end
+	local level = QL.PlayerLevel and tonumber(QL.PlayerLevel())
+	local ok, area = pcall(QL.PlayerZone)
+	if not level or not ok or not area then return false end
+	local above = tonumber(db.arrowDangerAbove) or 3
+	local key = area .. ":" .. level .. ":" .. above
+	local now = GetTime and GetTime() or 0
+	if dangerKey == key and dangerAt and now - dangerAt < 1 then return dangerVal end
+	local okL, lo = pcall(QL.ZoneLevels, area)
+	dangerKey, dangerAt = key, now
+	dangerVal = okL and type(lo) == "number" and lo >= level + above or false
+	return dangerVal
+end
+
 function QL.ArrowTint(rotation)
 	local db, C = QL.DB(), QL.Theme.HUD
+	if QL.ArrowDanger() then return C.danger[1], C.danger[2], C.danger[3] end
 	-- while the quest's work is being done (the arrow leads to its objective) one colour of its own,
 	-- over the colour mode (setting arrowWorkColor, its colour arrowWorkColorValue); handing in or
 	-- picking up, and every place, keep the normal colour
@@ -82,7 +105,6 @@ function QL.ArrowTint(rotation)
 	return QL.ArrowColor(rotation or 0)
 end
 
-local preview = false
 
 -- true while the arrow leads to a quest's objective (the work stage) and the setting is on
 function QL.ArrowWorking()
@@ -501,7 +523,22 @@ function QL.StepArrow(dt)
 	-- ease the turn: a fast, damped approach, no snapping on every position update
 	local d = angleDiff(goalRot, curRot)
 	if math.abs(d) < 0.002 then curRot = goalRot else curRot = curRot + d * (1 - math.exp(-dt * 12)) end
-	applyRotation(curRot)
+	-- a red zone: the arrow trembles (a quick turn to and fro and a little sideways)
+	local shake = QL.ArrowDanger()
+	if shake then
+		local w = math.sin(animClock * 41)
+		applyRotation(curRot + w * 0.12)
+		f.arrow:ClearAllPoints()
+		f.arrow:SetPoint("CENTER", f.core, "CENTER", w * 1.8, 0)
+		f.shaking = true
+	else
+		applyRotation(curRot)
+		if f.shaking then
+			f.shaking = nil
+			f.arrow:ClearAllPoints()
+			f.arrow:SetPoint("CENTER", f.core, "CENTER", 0, 0)
+		end
+	end
 	-- size: a slow breath when close, a pop on arrival
 	local scale = 1
 	if mode == "go" and nearness > 0 then

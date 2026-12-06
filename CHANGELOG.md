@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.3.4 (2026-12-06)
+
+A small falling-blocks game for the time in the air, and a card that tells you when QuestLineage has been updated.
+
+### New
+- **Falling blocks on the flight card.** A new page, "Game", with a small falling-blocks game for the time in the air: A and D move, W turns, S speeds up, Space drops (and starts or resumes), P pauses. Keys are taken only while that page shows; the best score is kept. By default a flight opens this game straight away and none of the information pages (arrival, session, tips), even when the information card is off; "Open only the game when I fly" (Settings > Route > In flight) brings the pages back, and the game page can be turned off too. (A new file: restart the game fully once.)
+- **A card after an update.** The first time you log in after QuestLineage has been updated, a card says so ("0.3.3 → 0.3.4") with a What's new button, and the chat gets one line. The What's new pages no longer open by themselves; they open from the card, from `/ql news` and from the main window's NEW badge. Switch the card off in Settings > General.
+- **Red, trembling arrow in a zone above your level.** While you stand in a zone whose quests start 3 or more levels above you, the arrow turns red and trembles, over every other arrow colour. Settings > Arrow > Behaviour: on/off and how many levels above. The zone's level comes from its quests (a zone with fewer than 3 quests gives no warning).
+- The What's new pages now tell about 0.3.3's changes: text size, the resizable steps window, the arrow's work colour, the off-route question and the clearer badge.
+
+## 0.3.3 (2026-12-06)
+
+Text size for every window, a steps window you can resize and scroll, a clearer nameplate badge, an arrow that changes colour while you do a quest, and a question before taking a quest that is not in your route.
+
+### New
+- **Text size for every window.** One setting (Settings > Appearance > Text size, and A- / A+ in the steps window's "..." menu) makes the text of all QuestLineage windows 90% to 150%. The arrow, the "Where?" bar, cards and nameplate badges keep their size.
+- **The steps window can be resized both ways.** Drag its bottom right corner sideways for the width and down or up for the height (right-click: automatic height). What does not fit scrolls (mouse wheel, a thin bar) instead of growing past the screen. A new "Steps window size" slider (Settings > Appearance) sets its overall size; the old slider is now named "Quest window at NPCs".
+- **The arrow changes colour while you do a quest.** While it leads you to a quest's objective it is violet (pick the colour or switch it off in Settings > Arrow); at the pick-up and the hand-in it has its usual colour again.
+- **A question before a quest that is not in your route.** While a route runs, taking an offered quest the route does not have asks first ("Take it anyway?"): take it, take it and add it to the route, or cancel. It can be switched off (Settings > At the NPC).
+- **Clearer nameplate badge.** The picture sits on a solid dark tile, a little larger, and stays readable on nameplates the game fades. Another quest's badge no longer goes see-through: only its edge and bar lose colour. A new "Badge height" slider moves the whole badge up or down.
+
 ## 0.3.2 (2026-12-06)
 
 A clearer steps window, a fit check for the quests your route leaves out, a richer Home page that shows where you are and whose each region is, a settings page you can read, and cards for sharing quests in a group, timed quests and finished chains.
@@ -13,11 +34,6 @@ A clearer steps window, a fit check for the quests your route leaves out, a rich
 - **Route order.** A quest well above your level waits while easier work is left (setting), and a quest you add to a running route goes where it lengthens the way least instead of at the end. "+ Add" is on the quests the route does not take.
 - **Quest tools mark the target.** Clicking a target in the quest tools panel marks the nearest one in range with a star (a raid target icon above it, a bit bigger) and selects it.
 - **The settings page can be read.** Each setting has one short line, its long description is an (i) tooltip; sliders show their value on the right; crowded groups are split.
-- **Text size for every window.** One setting (Settings > Appearance > Text size, and A- / A+ in the steps window's "..." menu) makes the text of all QuestLineage windows 90% to 150%. The arrow, the "Where?" bar, cards and nameplate badges keep their size.
-- **The steps window can be resized both ways.** Drag its bottom right corner sideways for the width and down or up for the height (right-click: automatic height). What does not fit scrolls (mouse wheel, a thin bar) instead of growing past the screen. A new "Steps window size" slider (Settings > Appearance) sets its overall size; the old slider is now named "Quest window at NPCs".
-- **The arrow changes colour while you do a quest.** While it leads you to a quest's objective it is violet (pick the colour or switch it off in Settings > Arrow); at the pick-up and the hand-in it has its usual colour again.
-- **A question before a quest that is not in your route.** While a route runs, taking an offered quest the route does not have asks first ("Take it anyway?"): take it, take it and add it to the route, or cancel. It can be switched off (Settings > At the NPC).
-- **Clearer nameplate badge.** The picture sits on a solid dark tile, a little larger, and stays readable on nameplates the game fades. Another quest's badge no longer goes see-through: only its edge and bar lose colour. A new "Badge height" slider moves the whole badge up or down.
 - **Share a quest with your party.** In a group, the "Quest accepted" card stays until you close it and has two buttons, "Share with party" and "Details" (alone it is the usual card that fades). A logged quest's detail panel has a "Share with party" button too. Only for quests the game lets you push.
 - **Timed quests warn you.** A quest with a clock says so when you take it, and again with two minutes and thirty seconds left (a click turns the arrow to it).
 - **Chain complete.** Handing in the last quest of a chain of three or more shows a "CHAIN COMPLETE" card.

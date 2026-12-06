@@ -18,33 +18,33 @@ local L = QL.L
 local MEDIA = "Interface\\AddOns\\QuestLineage\\Media\\"
 
 QL.WHATS_NEW = {
-	version = "0.3.2",
+	version = "0.3.4",
+	teaser = "Text size for every window, a steps window you can resize and scroll, a violet arrow while you do a quest",
 	slides = {
-		{ tag = "new", title = "Does it fit your route?", icon = "nav_plan", chips = { "Steps window" },
+		{ tag = "new", title = "Text size and a window you can resize", icon = "nav_plan", chips = { "Appearance", "Steps" },
 			points = {
-				"Quests your route leaves out get a green, orange or red ring and one line why; hover for level, creatures and the way it adds.",
-				"\"Add the ones that fit\" adds only the green ones.",
+				"One setting makes the text of every window 90% to 150%; A- and A+ are in the steps window's menu.",
+				"Drag the steps window's corner sideways for the width and down for the height; what does not fit scrolls.",
 			},
-			try = function() if QL.RefreshSteps then QL.RefreshSteps() end end },
-		{ tag = "new", title = "Home shows your log", icon = "nav_home", chips = { "Home" },
+			try = function() if QL.OpenOptions then QL.OpenOptions("appearance") end end },
+		{ tag = "new", title = "The arrow knows when you work", icon = "arrow", chips = { "Arrow" },
 			points = {
-				"The window opens on Home: your level and pace, your log by group, quests to hand in and to take close by.",
-				"Tiles for gear, the class trainer and a dungeon for your level.",
-				"Browse lists the regions of your race and side first, each saying whose it is; the panel shows where you are.",
+				"While the arrow leads you to a quest's objective it is violet; at the pick-up and the hand-in it has its usual colour again.",
+				"Pick another colour, or switch it off, in the Arrow settings.",
 			},
-			try = function() if QL.ShowPage then QL.ShowPage("home") end end },
-		{ tag = "better", title = "A route that ends well", icon = "nav_zones", chips = { "Steps" },
+			try = function() if QL.OpenOptions then QL.OpenOptions("arrow") end end },
+		{ tag = "new", title = "Not in your route?", icon = "nav_chains", chips = { "Quest card" },
 			points = {
-				"A finished route shows what it gave you and what is left to hand in.",
-				"The stop says what to do and how far; a quest handed in elsewhere says who and where.",
-			} },
-		{ tag = "new", title = "Groups, clocks and chains", icon = "nav_chains", chips = { "Cards" },
-			points = {
-				"In a group the quest-accepted card stays until you close it, with a button that shares the quest with your party.",
-				"A quest with a clock warns you at two minutes and at thirty seconds.",
-				"Finishing the last quest of a chain shows a card.",
+				"While a route runs, taking a quest the route does not have asks first: take it, take it and add it to the route, or cancel.",
+				"You can switch the question off in the settings.",
 			},
-			try = function() if QL.ShowPage then QL.ShowPage("zone") end end },
+			try = function() if QL.OpenOptions then QL.OpenOptions("npc") end end },
+		{ tag = "better", title = "A badge you can read", icon = "nav_zones", chips = { "Nameplates" },
+			points = {
+				"The picture sits on a solid dark tile and stays clear on nameplates the game fades.",
+				"A new slider moves the whole badge up or down.",
+			},
+			try = function() if QL.OpenOptions then QL.OpenOptions("plates") end end },
 	},
 }
 
@@ -460,20 +460,56 @@ end
 
 local waitingForCombat = false
 
+-- After an update: a card once (not a window): "QuestLineage updated: 0.3.3 -> 0.3.4" with a What's new
+-- button, plus one line in the chat. The version it was last seen at is QuestLineageDB.lastVersion; a new
+-- player (no tutorial done yet) and the very first run only get it written down. Test hook:
+-- QL.lastUpdateNotice = { from, to }.
+local function updateText(from, to)
+	local text = L("%s → %s"):format(from, to)
+	local teaser = QL.WHATS_NEW and QL.WHATS_NEW.teaser
+	if teaser and teaser ~= "" then text = text .. "\n" .. L(teaser) end
+	return text
+end
+
+function QL.CheckUpdateNotice()
+	local db = QuestLineageDB
+	if type(db) ~= "table" then return false end
+	local now = QL.version
+	if not now or now == "dev" then return false end
+	if db.lastVersion == now then return false end
+	-- a new player: written down, nothing said. A player from before this was remembered has the last
+	-- What's new version they saw as the version they come from
+	local from = db.lastVersion or db.whatsNewSeen
+	if not db.tourDone or not from then db.lastVersion = now; return false end
+	if QL.DB().whatsNewAuto == false then db.lastVersion = now; return false end
+	if QL.tourState and QL.tourState.active then return false end
+	if InCombatLockdown and InCombatLockdown() then waitingForCombat = true; return false end
+	db.lastVersion = now
+	QL.lastUpdateNotice = { from = from, to = now }
+	QL.Chat(L("QuestLineage %s: updated from %s. /ql news for what is new."):format(now, from))
+	if QL.DB().toasts ~= false and QL.Toast then
+		pcall(QL.Toast, updateText(from, now), "success", {
+			head = L("QUESTLINEAGE UPDATED"), sticky = true,
+			buttons = {
+				{ label = L("What's new"), primary = true, onClick = function() QL.ShowWhatsNew(1) end },
+				{ label = L("Close"), onClick = function() end },
+			},
+		})
+	end
+	return true
+end
+
 function QL.CheckWhatsNew()
 	if type(QuestLineageDB) ~= "table" then return false end
 	-- a new player: the tour explains everything; this version counts as seen
 	if not QuestLineageDB.tourDone then
 		QL.MarkWhatsNewSeen()
 		QuestLineageDB.newDotsOff = QL.WHATS_NEW.version
+		QuestLineageDB.lastVersion = QL.version
 		QL.NewDotRefresh()
 		return false
 	end
-	if not QL.WhatsNewUnseen() or QL.DB().whatsNewAuto == false then return false end
-	if QL.tourState and QL.tourState.active then return false end
-	if InCombatLockdown and InCombatLockdown() then waitingForCombat = true; return false end
-	QL.ShowWhatsNew(1)
-	return true
+	return QL.CheckUpdateNotice()
 end
 
 local entered = false

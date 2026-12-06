@@ -160,8 +160,11 @@ local PAGES = {
 	{ id = "arrival", key = "flightCardArrival", title = "On arrival", kicker = "ON ARRIVAL" },
 	{ id = "session", key = "flightCardSession", title = "Session", kicker = "THIS SESSION" },
 	{ id = "tip", key = "flightCardTips", title = "Tip", kicker = "DID YOU KNOW?" },
+	{ id = "game", key = "flightCardGame", title = "Game", kicker = "FALLING BLOCKS" },
 }
 local card, flight
+local gameState = "ready" -- the falling-blocks game: ready | playing | paused | over
+local syncGame, pauseGame -- (defined with the game page, used by build)
 
 local function pageOn(p)
 	local db = QL.DB()
@@ -169,8 +172,21 @@ local function pageOn(p)
 	if p.id == "arrival" then return flight and flight.area ~= nil end
 	return true
 end
+-- the game alone (setting flightCardGameOnly, on by default): a flight opens the falling-blocks page
+-- directly and none of the information pages (arrival, session, tips); it opens even when the
+-- information card (flightCard) is off
+local function gameOnly()
+	local db = QL.DB()
+	return db.flightCardGame ~= false and db.flightCardGameOnly ~= false
+end
+function QL.FlightCardGameOnly() return gameOnly() end
+
 local function pagesOn()
 	local out = {}
+	if gameOnly() then
+		for _, p in ipairs(PAGES) do if p.id == "game" then out[1] = p end end
+		return out
+	end
 	for _, p in ipairs(PAGES) do if pageOn(p) then out[#out + 1] = p end end
 	return out
 end
@@ -471,14 +487,25 @@ local function build()
 		-- the time left, four times a second
 		self.tick = self.tick + elapsed
 		if self.tick >= 0.25 then self.tick = 0; QL.FlightCardTime() end
+		-- the game's clock (only while it is being played)
+		if self.pageId == "game" and gameState == "playing" and QL.blocksGame then
+			QL.blocksGame:Tick(elapsed)
+			syncGame(self)
+		end
 		-- a new tip now and then
 		if self.pageId == "tip" then
 			self.clock = self.clock + elapsed
 			if self.clock >= TIP_SECS then self.clock = 0; self.tip = nextTip(); QL.FlightCardDraw() end
 		end
 	end)
+	-- the game's keys (every other key passes on)
+	f:SetScript("OnKeyDown", function(self, key)
+		local handled = QL.FlightCardGameKey and QL.FlightCardGameKey(key) or false
+		if self.SetPropagateKeyboardInput then self:SetPropagateKeyboardInput(not handled) end
+	end)
+	if f.EnableKeyboard then f:EnableKeyboard(false) end
 	-- closed any way: the interface comes back
-	f:SetScript("OnHide", function() QL.FlightCardRestoreUI() end)
+	f:SetScript("OnHide", function() pauseGame(); QL.FlightCardRestoreUI() end)
 	if T.RewriteOnFirstShow then T.RewriteOnFirstShow(f) end
 	f:Hide()
 	card = f
@@ -764,6 +791,312 @@ local function drawSession(f)
 	place(f, f.foot, y, 0)
 end
 
+-- Falling blocks (Blocks.lua): a page of the card on a look of its own (a dark violet well with pink
+-- edges and bright blocks, mock PoleFoto/onizleme-oyun-2.png). The well replaces the scene on the left;
+-- the numbers, the next piece and the keys sit on the right. WASD move/turn/fall, Space drops (and
+-- starts or resumes), P pauses. The keyboard is taken only while this page shows and only for these
+-- keys: every other key passes on. A game that is playing pauses when the page or the card goes away;
+-- only the best score is kept (QuestLineageDB.blocksBest).
+local NEON = {
+	field = { 0.039, 0.020, 0.102, 1 }, pink = { 1, 0.314, 0.784, 1 }, grid = { 0.133, 0.078, 0.275, 1 },
+	panel = { 0.086, 0.047, 0.196, 1 }, edge = { 0.337, 0.204, 0.588, 1 }, teal = { 0.235, 0.941, 0.863, 1 },
+	gold = { 1, 0.839, 0.353, 1 }, text = { 0.941, 0.925, 1, 1 }, muted = { 0.667, 0.588, 0.843, 1 },
+}
+local KIND_COLOR = {
+	I = { 0.157, 0.941, 1 }, O = { 1, 0.882, 0.235 }, T = { 0.784, 0.353, 1 }, S = { 0.275, 1, 0.549 },
+	Z = { 1, 0.275, 0.431 }, J = { 0.353, 0.471, 1 }, L = { 1, 0.588, 0.157 },
+}
+local CELL = 18
+local KEY_ACTION = { A = "left", D = "right", W = "rotate", S = "down", SPACE = "drop", P = "pause" }
+
+function QL.FlightCardGameState() return gameState end
+
+local function number(n) return QL.FormatNumber and QL.FormatNumber(n) or tostring(n) end
+
+local function paintGame(f)
+	local g, game = f.game, QL.blocksGame
+	if not (g and game) then return end
+	local cols, rows = QL.Blocks.COLS, QL.Blocks.ROWS
+	local board = game:Board()
+	for r = 1, rows do
+		for c = 1, cols do
+			local t, kind = g.cells[r][c], board[r][c]
+			if kind then
+				local k = KIND_COLOR[kind]
+				t:SetVertexColor(k[1], k[2], k[3], 1)
+				t:Show()
+			else
+				t:Hide()
+			end
+		end
+	end
+	local piece, kind = game:Piece()
+	local k = KIND_COLOR[kind]
+	for _, cell in ipairs(piece) do
+		if cell[2] >= 0 and cell[2] < rows and cell[1] >= 0 and cell[1] < cols then
+			local t = g.cells[cell[2] + 1][cell[1] + 1]
+			t:SetVertexColor(k[1], k[2], k[3], 1)
+			t:Show()
+		end
+	end
+	-- the ghost: where it would land
+	local ghost = game:Ghost()
+	for i, t in ipairs(g.ghost) do
+		local cell = ghost[i]
+		if cell and cell[2] >= 0 and not game.over then
+			t:ClearAllPoints()
+			t:SetPoint("TOPLEFT", g, "TOPLEFT", g.ox + cell[1] * CELL + 1, -(g.oy + cell[2] * CELL + 1))
+			t:SetVertexColor(k[1], k[2], k[3], 0.28)
+			t:Show()
+		else
+			t:Hide()
+		end
+	end
+	-- the next piece
+	local cells, nkind = game:NextCells()
+	local nk = KIND_COLOR[nkind]
+	local minx, maxx, miny, maxy = 9, 0, 9, 0
+	for _, c in ipairs(cells) do minx, maxx, miny, maxy = math.min(minx, c[1]), math.max(maxx, c[1]), math.min(miny, c[2]), math.max(maxy, c[2]) end
+	local side = f.gameSide
+	local px = (110 - (maxx - minx + 1) * 18) / 2
+	local py = 54 + (60 - (maxy - miny + 1) * 18) / 2
+	for i, t in ipairs(side.nextCells) do
+		local c = cells[i]
+		t:ClearAllPoints()
+		t:SetPoint("TOPLEFT", side.nextBox, "TOPLEFT", px + (c[1] - minx) * 18 + 1, -(py + (c[2] - miny) * 18 + 1))
+		t:SetVertexColor(nk[1], nk[2], nk[3], 1)
+		t:Show()
+	end
+	-- the numbers
+	local best = tonumber(QuestLineageDB and QuestLineageDB.blocksBest) or 0
+	side.values.score:SetText(number(game.score))
+	side.values.level:SetText(tostring(game.level))
+	side.values.lines:SetText(tostring(game.lines))
+	side.values.best:SetText(number(math.max(best, game.score)))
+	-- the message over the well
+	local msg
+	if gameState == "ready" then msg = L("Press SPACE to start")
+	elseif gameState == "paused" then msg = L("Paused") .. "\n" .. L("P or SPACE: go on")
+	elseif gameState == "over" then msg = L("Game over") .. "\n" .. L("SPACE: a new game") end
+	g.msg:SetText(msg or "")
+	g.msg:SetShown(msg ~= nil)
+	g.msgBack:SetShown(msg ~= nil)
+	g.painted = game.version
+end
+
+-- the best score is kept; a finished game ends the play
+function syncGame(f)
+	local game = QL.blocksGame
+	if not game then return end
+	if type(QuestLineageDB) == "table" and game.score > (tonumber(QuestLineageDB.blocksBest) or 0) then
+		QuestLineageDB.blocksBest = game.score
+	end
+	if game.over and gameState == "playing" then gameState = "over" end
+	if f.game and (f.game.painted ~= game.version or f.game.paintedState ~= gameState) then
+		f.game.paintedState = gameState
+		paintGame(f)
+	end
+end
+
+local function startGame(f)
+	if not QL.Blocks then return end
+	local game = QL.blocksGame
+	if not game then game = QL.Blocks.New(); QL.blocksGame = game
+	elseif game.over or gameState == "over" then game:Reset() end
+	gameState = "playing"
+	syncGame(f)
+end
+
+-- a key for the game: true when it was one of ours (the card then does not pass it on)
+function QL.FlightCardGameKey(key)
+	local f = card
+	local act = KEY_ACTION[key]
+	if not (f and act and f.pageId == "game" and QL.blocksGame) then return false end
+	local game = QL.blocksGame
+	if gameState ~= "playing" then
+		if act == "drop" then
+			if gameState == "paused" then gameState = "playing"; syncGame(f) else startGame(f) end
+		elseif act == "pause" and gameState == "paused" then
+			gameState = "playing"; syncGame(f)
+		end
+		return true
+	end
+	if act == "left" then game:Move(-1)
+	elseif act == "right" then game:Move(1)
+	elseif act == "rotate" then game:Rotate()
+	elseif act == "down" then game:SoftDrop()
+	elseif act == "drop" then game:HardDrop()
+	elseif act == "pause" then gameState = "paused" end
+	syncGame(f)
+	return true
+end
+
+-- pause what is playing (the page changed, the card closed)
+function pauseGame()
+	if gameState == "playing" then gameState = "paused" end
+end
+
+local function buildGame(f)
+	if f.game then return end
+	local T = QL.Theme
+	local cols, rows = QL.Blocks.COLS, QL.Blocks.ROWS
+	-- the well, over the scene
+	local g = CreateFrame("Frame", nil, f.page)
+	g:SetAllPoints(f.scene)
+	g:SetFrameLevel((f.scene:GetFrameLevel() or 1) + 30)
+	T.Fill(g, NEON.field)
+	T.Border(g, NEON.pink)
+	g.ox, g.oy = math.floor((SCENE_W - cols * CELL) / 2), math.floor((SCENE_H - rows * CELL) / 2)
+	g.lines = {}
+	for c = 0, cols do
+		local t = g:CreateTexture(nil, "BACKGROUND")
+		t:SetTexture(T.WHITE)
+		t:SetVertexColor(NEON.grid[1], NEON.grid[2], NEON.grid[3], 1)
+		t:SetSize(1, rows * CELL)
+		t:SetPoint("TOPLEFT", g, "TOPLEFT", g.ox + c * CELL, -g.oy)
+		g.lines[#g.lines + 1] = t
+	end
+	for r = 0, rows do
+		local t = g:CreateTexture(nil, "BACKGROUND")
+		t:SetTexture(T.WHITE)
+		t:SetVertexColor(NEON.grid[1], NEON.grid[2], NEON.grid[3], 1)
+		t:SetSize(cols * CELL, 1)
+		t:SetPoint("TOPLEFT", g, "TOPLEFT", g.ox, -(g.oy + r * CELL))
+		g.lines[#g.lines + 1] = t
+	end
+	g.cells = {}
+	for r = 1, rows do
+		g.cells[r] = {}
+		for c = 1, cols do
+			local t = g:CreateTexture(nil, "ARTWORK")
+			t:SetTexture(T.WHITE)
+			t:SetSize(CELL - 2, CELL - 2)
+			t:SetPoint("TOPLEFT", g, "TOPLEFT", g.ox + (c - 1) * CELL + 1, -(g.oy + (r - 1) * CELL + 1))
+			t:Hide()
+			g.cells[r][c] = t
+		end
+	end
+	g.ghost = {}
+	for i = 1, 4 do
+		local t = g:CreateTexture(nil, "ARTWORK")
+		t:SetTexture(T.WHITE)
+		t:SetSize(CELL - 2, CELL - 2)
+		t:Hide()
+		g.ghost[i] = t
+	end
+	g.msgBack = g:CreateTexture(nil, "OVERLAY")
+	g.msgBack:SetTexture(T.WHITE)
+	g.msgBack:SetVertexColor(0, 0, 0, 0.82)
+	g.msgBack:SetSize(cols * CELL, 64)
+	g.msgBack:SetPoint("CENTER", g, "CENTER", 0, 20)
+	g.msg = T.Text(g, 16, NEON.gold, "OVERLAY", true)
+	g.msg:SetSize(cols * CELL - 12, 52)
+	g.msg:SetPoint("CENTER", g.msgBack, "CENTER", 0, 0)
+	g.msg:SetJustifyH("CENTER")
+	if g.msg.SetWordWrap then g.msg:SetWordWrap(true) end
+	f.game = g
+
+	-- the right side: Next, the numbers, the keys, a button
+	local s = CreateFrame("Frame", nil, f.page)
+	s:SetAllPoints(f.page)
+	s:SetFrameLevel((f.page:GetFrameLevel() or 1) + 5)
+	local function panel(x, y, w, h, edge)
+		local p = CreateFrame("Frame", nil, s)
+		p:SetSize(w, h)
+		p:SetPoint("TOPLEFT", s, "TOPLEFT", x, -y)
+		T.Fill(p, NEON.panel)
+		T.Border(p, edge or NEON.edge)
+		return p
+	end
+	-- Next: the first column
+	local nb = panel(TEXT_X, 84, 110, 154, NEON.teal)
+	local nt = T.Text(nb, 11, NEON.teal, "OVERLAY", true)
+	nt:SetPoint("TOP", nb, "TOP", 0, -12)
+	nt:SetText(L("NEXT"))
+	s.nextBox, s.nextTitle = nb, nt
+	s.nextCells = {}
+	for i = 1, 4 do
+		local t = nb:CreateTexture(nil, "ARTWORK")
+		t:SetTexture(T.WHITE)
+		t:SetSize(16, 16)
+		s.nextCells[i] = t
+	end
+	-- the numbers, two by two to its right
+	s.values, s.captions = {}, {}
+	local tw = math.floor((TEXT_W - 110 - 14 - 12) / 2)
+	local stats = { { "score", "Score", NEON.text }, { "level", "Level", NEON.gold }, { "lines", "Lines", NEON.text }, { "best", "Best", NEON.teal } }
+	for i, st in ipairs(stats) do
+		local x = TEXT_X + 110 + 14 + ((i - 1) % 2) * (tw + 12)
+		local y = 84 + math.floor((i - 1) / 2) * 84
+		local p = panel(x, y, tw, 70)
+		local v = T.Text(p, 20, st[3], "OVERLAY", true)
+		v:SetPoint("TOP", p, "TOP", 0, -14)
+		v:SetSize(tw - 8, 24)
+		v:SetJustifyH("CENTER")
+		local c = T.Text(p, 11, NEON.muted, "OVERLAY")
+		c:SetPoint("BOTTOM", p, "BOTTOM", 0, 10)
+		c:SetSize(tw - 8, 14)
+		c:SetJustifyH("CENTER")
+		s.values[st[1]], s.captions[st[1]] = v, c
+		c.key = st[2]
+	end
+	-- the keys
+	s.keysHead = T.Text(s, 11, NEON.muted, "OVERLAY", true)
+	s.keysHead:SetPoint("TOPLEFT", s, "TOPLEFT", TEXT_X, -262)
+	s.keys = {}
+	local x = TEXT_X
+	for i, k in ipairs({ { "A  D", "move" }, { "W", "rotate" }, { "S", "faster" }, { "Space", "drop" }, { "P", "pause" } }) do
+		local kw = 16 + #k[1] * 7
+		local cap = CreateFrame("Frame", nil, s)
+		cap:SetSize(kw, 26)
+		cap:SetPoint("TOPLEFT", s, "TOPLEFT", x, -284)
+		T.Fill(cap, NEON.edge)
+		T.Border(cap, NEON.edge)
+		cap.text = T.Text(cap, 12, NEON.text, "OVERLAY", true)
+		cap.text:SetPoint("CENTER", cap, "CENTER", 0, 0)
+		cap.text:SetText(k[1])
+		cap.label = T.Text(s, 11, NEON.muted, "OVERLAY")
+		cap.label:SetPoint("TOP", cap, "BOTTOM", 0, -6)
+		cap.words = k[2]
+		s.keys[i] = cap
+		x = x + math.max(kw, 56) + 14
+	end
+	s.newGame = T.Button(s, 130, 32)
+	s.newGame:SetPoint("TOPLEFT", s, "TOPLEFT", TEXT_X, -344)
+	s.newGame:SetActive(true)
+	s.newGame:SetScript("OnClick", function()
+		if QL.blocksGame then QL.blocksGame:Reset() end
+		gameState = "ready"
+		startGame(f)
+	end)
+	s.hint = T.Text(s, 11, NEON.muted, "OVERLAY")
+	s.hint:SetPoint("LEFT", s.newGame, "RIGHT", 14, 0)
+	f.gameSide = s
+end
+
+local function drawGame(f)
+	if not QL.Blocks then
+		f.title:SetText(L("Falling blocks"))
+		place(f, f.title, 8, 0)
+		return
+	end
+	buildGame(f)
+	QL.blocksGame = QL.blocksGame or QL.Blocks.New()
+	f.game:Show(); f.gameSide:Show()
+	f.title:SetText(L("Falling blocks"))
+	local y = place(f, f.title, 8, 6)
+	f.sub:SetText(L("Pass the time in the air. The flight ends, the game waits."))
+	place(f, f.sub, y, 0)
+	-- the words (each draw: the language may have changed)
+	local s = f.gameSide
+	s.keysHead:SetText(L("CONTROLS"))
+	for _, k in ipairs(s.keys) do k.label:SetText(L(k.words)) end
+	for _, c in pairs(s.captions) do c:SetText(L(c.key)) end
+	s.newGame:SetLabel(L("New game"))
+	s.hint:SetText(L("Keys work only while this page is open."))
+	paintGame(f)
+end
+
 local function drawTip(f)
 	local C = QL.Theme.C
 	f.tip = f.tip or nextTip()
@@ -804,8 +1137,13 @@ function QL.FlightCardDraw()
 	f.action:Hide(); f.action.onClick = nil
 	f.back:Hide(); f.qmeta:Hide(); f.objHead:Hide(); f.obj:Hide(); f.storyHead:Hide(); f.story:Hide(); f.people:Hide(); f.open:Hide()
 	f.title:SetTextColor(unpack(C.text))
+	if f.game then f.game:Hide(); f.gameSide:Hide() end
+	-- the keyboard is the game's only while its page shows; what plays pauses when it goes
+	if def.id ~= "game" then pauseGame() end
+	if f.EnableKeyboard then f:EnableKeyboard(def.id == "game") end
 	if def.id == "arrival" then drawArrival(f)
 	elseif def.id == "session" then drawSession(f)
+	elseif def.id == "game" then drawGame(f)
 	else drawTip(f) end
 	-- the dots (one per page that is on), back and next
 	local span = #on * 22
@@ -868,11 +1206,13 @@ end
 -- Shown when a flight starts (any page on); the first page on: arrival, else session, else tip.
 function QL.ShowFlightCard(s)
 	local db = QL.DB()
-	if db.flightCard == false then return end
+	if db.flightCard == false and not gameOnly() then return end
 	flight = { area = nil, state = s, name = s and s.destination }
-	if s and s.area then flight.area = s.area
+	if gameOnly() then
+		-- no arrival information: the game alone
+	elseif s and s.area then flight.area = s.area
 	elseif s and s.destMap and QL.TaxiNodeArea then flight.area = QL.TaxiNodeArea(s.destMap, s.destX, s.destY) end
-	if flight.area and db.flightCardArrival ~= false then flight.arrival = QL.FlightArrival(flight.area, QL.Context()) end
+	if not gameOnly() and flight.area and db.flightCardArrival ~= false then flight.arrival = QL.FlightArrival(flight.area, QL.Context()) end
 	if not flight.arrival then flight.area = nil end
 	local on = pagesOn()
 	if not on[1] then flight = nil; return end
@@ -905,7 +1245,7 @@ QL.Event("PLAYER_REGEN_DISABLED", function() QL.HideFlightCard() end)
 QL.Event("PLAYER_LEAVING_WORLD", function() QL.FlightCardRestoreUI() end)
 QL.On("SETTING_CHANGED", function(key)
 	if type(key) == "string" and key:sub(1, 10) == "flightCard" and key ~= "flightCardPoint" and card and card:IsShown() then
-		if QL.DB().flightCard == false then QL.HideFlightCard(); return end
+		if QL.DB().flightCard == false and not gameOnly() then QL.HideFlightCard(); return end
 		local on = pagesOn()
 		if not on[1] then QL.HideFlightCard(); return end
 		local still = false
@@ -923,7 +1263,7 @@ function QL.FlightCardTest(rest)
 		QL.Chat(L("Flight card test: landed."))
 		return
 	end
-	if QL.DB().flightCard == false then QL.Chat(L("The flight card is off (settings: Route, \"In flight\").")); return end
+	if QL.DB().flightCard == false and not gameOnly() then QL.Chat(L("The flight card is off (settings: Route, \"In flight\").")); return end
 	local area = tonumber(rest) or (QL.PlayerZone and QL.PlayerZone())
 	QL.ShowFlightCard({ area = area })
 	if card and card:IsShown() then
