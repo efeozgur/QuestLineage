@@ -30,6 +30,7 @@ QL.WHATS_NEW = {
 			points = {
 				"The window opens on Home: your level and pace, your log by group, quests to hand in and to take close by.",
 				"Tiles for gear, the class trainer and a dungeon for your level.",
+				"Browse lists the regions of your race and side first, each saying whose it is; the panel shows where you are.",
 			},
 			try = function() if QL.ShowPage then QL.ShowPage("home") end end },
 		{ tag = "better", title = "A route that ends well", icon = "nav_zones", chips = { "Steps" },
@@ -37,12 +38,13 @@ QL.WHATS_NEW = {
 				"A finished route shows what it gave you and what is left to hand in.",
 				"The stop says what to do and how far; a quest handed in elsewhere says who and where.",
 			} },
-		{ tag = "better", title = "Settings you can read", icon = "gear", chips = { "Settings" },
+		{ tag = "new", title = "Groups, clocks and chains", icon = "nav_chains", chips = { "Cards" },
 			points = {
-				"One short line per setting; the long text is an (i) tooltip.",
-				"Quest tools mark the target with a star above it.",
+				"In a group the quest-accepted card stays until you close it, with a button that shares the quest with your party.",
+				"A quest with a clock warns you at two minutes and at thirty seconds.",
+				"Finishing the last quest of a chain shows a card.",
 			},
-			try = function() if QL.OpenOptions then QL.OpenOptions("route") end end },
+			try = function() if QL.ShowPage then QL.ShowPage("zone") end end },
 	},
 }
 

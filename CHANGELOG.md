@@ -1,19 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.3.2 (2026-12-06)
 
-### New
-- **Share a quest with your party.** In a group, the "Quest accepted" card stays until you close it and has two buttons, "Share with party" and "Details" (alone it is the usual card that fades). A logged quest's detail panel has a "Share with party" button too. Only for quests the game lets you push.
-- **Timed quests warn you.** A quest with a clock says so when you take it, and again with two minutes and thirty seconds left (a click turns the arrow to it).
-- **Chain complete.** Handing in the last quest of a chain of three or more shows a "CHAIN COMPLETE" card.
-
-### Fixed
-- The steps window's stop counter ("3 / 8" between the arrows) and the level band on its tab were not drawn on some clients (their text came out 1 x 0 pixels); both are sized now.
-- Shift-click on a reward tile in the detail panel put no link in the chat on clients where `GetItemInfo` moved into `C_Item`.
-
-## 0.3.2 (2026-12-05)
-
-A clearer steps window, a fit check for the quests your route leaves out, a richer Home page and a settings page you can read.
+A clearer steps window, a fit check for the quests your route leaves out, a richer Home page that shows where you are and whose each region is, a settings page you can read, and cards for sharing quests in a group, timed quests and finished chains.
 
 ### New
 - **Does a quest fit your route?** In the steps window the quests of your log that the route does not take now show a coloured ring (green fits, orange look first, red does not) and one line why ("On your way · ~+80 yd", "Creatures Lv 36 elite", "In another zone: Stonetalon"), best fits first. Hover a row for the quest and a ROUTE FIT list (level, creatures, the way it adds, dungeon) with a verdict. "Add the ones that fit" adds only the green ones. Someone new to QuestLineage starts with a full log: this is where they decide.
@@ -24,6 +13,10 @@ A clearer steps window, a fit check for the quests your route leaves out, a rich
 - **Route order.** A quest well above your level waits while easier work is left (setting), and a quest you add to a running route goes where it lengthens the way least instead of at the end. "+ Add" is on the quests the route does not take.
 - **Quest tools mark the target.** Clicking a target in the quest tools panel marks the nearest one in range with a star (a raid target icon above it, a bit bigger) and selects it.
 - **The settings page can be read.** Each setting has one short line, its long description is an (i) tooltip; sliders show their value on the right; crowded groups are split.
+- **Share a quest with your party.** In a group, the "Quest accepted" card stays until you close it and has two buttons, "Share with party" and "Details" (alone it is the usual card that fades). A logged quest's detail panel has a "Share with party" button too. Only for quests the game lets you push.
+- **Timed quests warn you.** A quest with a clock says so when you take it, and again with two minutes and thirty seconds left (a click turns the arrow to it).
+- **Chain complete.** Handing in the last quest of a chain of three or more shows a "CHAIN COMPLETE" card.
+- **Home: the region you are in, and who each region belongs to.** The detail panel on the right now tops with the region you stand in (teal "Where you are", "Belongs to" row), and the suggested region sits under it as a card of its own with an Open button (hidden when it is the same region or the panel is too short). The Browse list is ordered by your race and side: your race's own zones first, then your side's, then shared ones, the other side's last; every row says whose region it is ("Orc and Troll zone" for a starting zone, otherwise "Alliance", "Horde" or "Shared", worked out from the quest givers), and marks the one you are in.
 
 ### Better
 - The forecast card on the Plan page sits left of "My routes" and never over the tags.
@@ -31,6 +24,8 @@ A clearer steps window, a fit check for the quests your route leaves out, a rich
 - The tabs and the sort buttons on the Quests page no longer overlap.
 
 ### Fixed
+- The steps window's stop counter ("3 / 8" between the arrows) and the level band on its tab were not drawn on some clients (their text came out 1 x 0 pixels); both are sized now.
+- Shift-click on a reward tile in the detail panel put no link in the chat on clients where `GetItemInfo` moved into `C_Item`.
 - A route could show 100% and never end when a quest had joined it without a step.
 
 ## 0.3.1 (2026-12-05)

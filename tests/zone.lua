@@ -204,3 +204,60 @@ do
 end
 
 print("zone (dungeons): ok")
+
+-- who a zone belongs to: the starting zones by race, the others by whom their quest givers are friendly to
+do
+	local savedRace, savedFaction = UnitRace, UnitFactionGroup
+	local realStarter, realN, realByZone = QL.QuestStarter, QL.N, QL.index.byZone
+	local race, faction = "Orc", "Horde"
+	UnitRace = function() return race, race, 2 end
+	UnitFactionGroup = function() return faction end
+	local text, kind = QL.ZoneOwnerText(14)
+	Eq(text, "Orc and Troll zone", "Durotar is the Orc and Troll zone")
+	Eq(kind, "race", "its kind is a race")
+	Eq(QL.ZoneOwnerText(12), "Human zone", "Elwynn Forest is the Human zone")
+	Eq(QL.ZoneOwnerText(85), "Undead zone", "Tirisfal Glades is the Undead zone")
+	-- derived: giver NPCs by their friendlyToFaction
+	local npcSide = {}
+	QL.N = function(id, field) if field == "friendlyToFaction" then return npcSide[id] end return realN(id, field) end
+	QL.QuestStarter = function(qid) return { kind = "npc", id = qid, name = "x" } end
+	local function zone(area, sides)
+		local ids = {}
+		for i, side in ipairs(sides) do
+			local id = area * 100 + i
+			ids[#ids + 1] = id
+			npcSide[id] = side
+		end
+		QL.index.byZone[area] = ids
+	end
+	zone(9001, { "H", "H", "H", "H", "H", "A", "AH" }) -- Horde (5 of 6 one-sided)
+	zone(9002, { "A", "A", "A", "A", "AH" })           -- Alliance
+	zone(9003, { "A", "A", "H", "H" })                 -- shared: split
+	zone(9004, { "H", "A" })                           -- too little to go on
+	Eq(QL.ZoneOwner(9001).faction, "H", "mostly Horde givers: Horde")
+	Eq(QL.ZoneOwner(9002).faction, "A", "Alliance givers: Alliance")
+	Eq(QL.ZoneOwner(9003).faction, "both", "a split zone is shared")
+	Eq(QL.ZoneOwner(9004).faction, "both", "too few givers: shared, never guessed")
+	local t, k = QL.ZoneOwnerText(9001)
+	Check(t == "Horde" and k == "H", "Horde zone text")
+	Eq(QL.ZoneOwnerText(9003), "Shared", "shared zone text")
+	-- the rank for an Orc: own race 0, Horde 1, shared 2, Alliance 3
+	Eq(QL.ZoneOwnerRank(14), 0, "an Orc: Durotar is his own")
+	Eq(QL.ZoneOwnerRank(215), 1, "an Orc: Mulgore is his side's")
+	Eq(QL.ZoneOwnerRank(9001), 1, "an Orc: a Horde zone is his side's")
+	Eq(QL.ZoneOwnerRank(9003), 2, "an Orc: a shared zone")
+	Eq(QL.ZoneOwnerRank(9002), 3, "an Orc: an Alliance zone is the other side's")
+	Eq(QL.ZoneOwnerRank(12), 3, "an Orc: Elwynn is the other side's")
+	race, faction = "Human", "Alliance"
+	Eq(QL.ZoneOwnerRank(12), 0, "a Human: Elwynn is his own")
+	Eq(QL.ZoneOwnerRank(1), 1, "a Human: Dun Morogh is his side's")
+	Eq(QL.ZoneOwnerRank(14), 3, "a Human: Durotar is the other side's")
+	-- no side known: nothing counts as the other side
+	UnitFactionGroup = function() return nil end
+	Eq(QL.ZoneOwnerRank(14), 2, "side unknown: nothing is the other side's")
+	for _, a in ipairs({ 9001, 9002, 9003, 9004 }) do QL.index.byZone[a] = nil end
+	QL.N, QL.QuestStarter = realN, realStarter
+	UnitRace, UnitFactionGroup = savedRace, savedFaction
+end
+
+print("zone (owners): ok")

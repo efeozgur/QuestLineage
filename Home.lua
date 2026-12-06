@@ -22,6 +22,8 @@ local CAT_MIN_PAGE = 1150 -- below this page width the category column is left o
 local OTHERS_MAX = 3
 local HERO_H = 190     -- the panel's map header
 local RECENT_MAX = 8
+local FACT_ROWS = 7        -- the panel's key/value rows
+local SUGGEST_H = 172      -- the suggestion card under the region you are in (kicker + card)
 
 local CATS = { "level", "all", "started", "finished", "fav" }
 local CAT_LABEL = { level = "For your level", all = "All regions", started = "Started", finished = "Finished", fav = "Favourites" }
@@ -32,12 +34,25 @@ local TAB_LABEL = { home = "Home", browse = "Browse", current = "Current", recen
 
 local function areaName(area) return QL.AreaName and QL.AreaName(area) or ("#" .. tostring(area)) end
 
+-- who a region belongs to (Zone.lua): the text ("Orc and Troll zone", "Horde", "Shared"), its kind
+-- (race | A | H | both) and the rank for the sort (0 your race's own, 1 your side's, 2 shared, 3 the other side's)
+local function ownerFields(area)
+	if not (QL.ZoneOwnerText and QL.ZoneOwnerRank) then return nil, nil, 2 end
+	local ok, text, kind = pcall(QL.ZoneOwnerText, area)
+	local ok2, rank = pcall(QL.ZoneOwnerRank, area)
+	local ok3, owner = pcall(QL.ZoneOwner, area)
+	return ok and text or nil, ok and kind or nil, ok2 and rank or 2, ok3 and type(owner) == "table" and owner.faction or nil
+end
+
 -- a region entry from the zone overview: what the zone holds for this character
-local function fromOverview(e)
+local function fromOverview(e, hereArea)
+	local text, kind, rank, side = ownerFields(e.area)
 	return {
+		ownerSide = side,
 		area = e.area, name = e.name or areaName(e.area), lo = e.minLevel, hi = e.maxLevel,
 		total = e.total or 0, done = e.done or 0, active = e.active or 0, available = e.available or 0,
 		percent = e.percent or 0, xp = e.xp or 0, xpMissing = e.xpMissing or 0,
+		ownerText = text, ownerKind = kind, ownerRank = rank, here = hereArea ~= nil and e.area == hereArea or nil,
 	}
 end
 
@@ -70,12 +85,16 @@ end
 function QL.HomeCategories(ctx)
 	ctx = ctx or QL.Context()
 	local byArea, all = {}, {}
+	local hereArea = QL.PlayerZone and QL.PlayerZone() or nil
 	for _, e in ipairs(QL.ZoneOverview and QL.ZoneOverview(ctx) or {}) do
-		local r = fromOverview(e)
+		local r = fromOverview(e, hereArea)
 		byArea[r.area] = r
 		all[#all + 1] = r
 	end
+	-- your race's own zones first, then your side's, then the shared ones, the other side's last; inside
+	-- each group by level, then name
 	table.sort(all, function(a, b)
+		if (a.ownerRank or 2) ~= (b.ownerRank or 2) then return (a.ownerRank or 2) < (b.ownerRank or 2) end
 		if (a.lo or 0) ~= (b.lo or 0) then return (a.lo or 0) < (b.lo or 0) end
 		return tostring(a.name) < tostring(b.name)
 	end)
@@ -83,7 +102,7 @@ function QL.HomeCategories(ctx)
 	local level = {}
 	local suggested = QL.SuggestRegions and ctx.classFlag and QL.SuggestRegions(ctx) or {}
 	for _, s in ipairs(suggested) do
-		local base = byArea[s.area] or fromOverview({ area = s.area })
+		local base = byArea[s.area] or fromOverview({ area = s.area }, hereArea)
 		local r = {}
 		for k, v in pairs(base) do r[k] = v end
 		r.suggested, r.here, r.quests = true, s.here, s.quests
@@ -592,14 +611,14 @@ function QL.BuildHome(f, left, top)
 	d.rule:SetPoint("TOPLEFT", 24, -(HERO_H + 122)); d.rule:SetPoint("TOPRIGHT", -24, -(HERO_H + 122)); d.rule:SetHeight(1)
 	T.Color(d.rule, C.line)
 	d.facts = {}
-	for i = 1, 6 do
+	for i = 1, FACT_ROWS do
 		local y = -(HERO_H + 138 + (i - 1) * 26)
 		local k = T.Text(d.ui, 12, C.muted); k:SetPoint("TOPLEFT", 24, y)
 		local v = T.Text(d.ui, 12, C.text, nil, true); v:SetPoint("TOPRIGHT", -24, y); v:SetJustifyH("RIGHT")
 		d.facts[i] = { k = k, v = v }
 	end
 	d.about = T.Text(d.ui, 12, C.muted)
-	d.about:SetPoint("TOPLEFT", 24, -(HERO_H + 138 + 6 * 26 + 12))
+	d.about:SetPoint("TOPLEFT", 24, -(HERO_H + 138 + FACT_ROWS * 26 + 12))
 	d.about:SetWidth(PANEL_W - 48)
 	d.about:SetJustifyH("LEFT")
 	d.open = T.ModernButton(d.ui, PANEL_W - 48, 40, true)
@@ -608,6 +627,32 @@ function QL.BuildHome(f, left, top)
 	d.plan = T.ModernButton(d.ui, PANEL_W - 48, 36)
 	d.plan:SetPoint("BOTTOMLEFT", 24, 22)
 	d.plan:SetScript("OnClick", function() QL.ShowPage("adventure") end)
+
+	-- the suggestion under the region you are in: a small card of its own (name, who it belongs to, level,
+	-- XP, its own Open button); shown only when there is room above the buttons and it is another region
+	local sg = CreateFrame("Frame", nil, d.ui)
+	sg:SetSize(PANEL_W - 48, SUGGEST_H)
+	sg.kicker = T.Text(sg, 11, C.accent, nil, true)
+	sg.kicker:SetPoint("TOPLEFT", 0, 0)
+	sg.card = CreateFrame("Frame", nil, sg)
+	sg.card:SetPoint("TOPLEFT", 0, -22); sg.card:SetPoint("BOTTOMRIGHT", 0, 0)
+	sg.card.face = T.RoundCard(sg.card, C.card, C.line, 10)
+	sg.pic = QL.MapPicture and QL.MapPicture(sg.card)
+	if sg.pic then sg.pic.frame:SetPoint("TOPLEFT", 10, -10) end
+	local tx, tw = 128, PANEL_W - 48 - 128 - 12
+	sg.name = T.Text(sg.card, 15, C.text, nil, true)
+	sg.name:SetPoint("TOPLEFT", tx, -12); sg.name:SetWidth(tw); sg.name:SetJustifyH("LEFT")
+	sg.owner = T.Text(sg.card, 10, C.muted)
+	sg.owner:SetPoint("TOPLEFT", tx, -36)
+	sg.line1 = T.Text(sg.card, 11, C.muted)
+	sg.line1:SetPoint("TOPLEFT", tx, -56); sg.line1:SetWidth(tw); sg.line1:SetJustifyH("LEFT")
+	sg.line2 = T.Text(sg.card, 11, C.accent)
+	sg.line2:SetPoint("TOPLEFT", tx, -74); sg.line2:SetWidth(tw); sg.line2:SetJustifyH("LEFT")
+	sg.open = T.ModernButton(sg.card, tw, 26, true)
+	sg.open:SetPoint("BOTTOMLEFT", tx, 10)
+	sg.open:SetScript("OnClick", function(self) if self.region then openRegion(self.region) end end)
+	sg:Hide()
+	d.suggest = sg
 	page.detail = d
 
 	page:SetScript("OnSizeChanged", function(self)
@@ -627,16 +672,34 @@ local function continueRoute()
 	if win and win.Hide then win:Hide() end
 end
 
--- a row of the list: name left, level and what it holds right; the picked one has a gold edge
+-- the colour of "who a region belongs to": your race's own zone gold, your side's in its side's colour
+-- (Horde red, Alliance blue), shared grey, the other side's dim
+local SIDE_COLOR = { H = { 0.92, 0.40, 0.40, 1 }, A = { 0.40, 0.68, 0.96, 1 } }
+local function ownerColor(r)
+	local C = QL.Theme.C
+	local rank = r and r.ownerRank or 2
+	if rank == 0 then return C.accent end
+	if rank == 3 then return C.dim end
+	if rank == 1 then return SIDE_COLOR[r.ownerSide] or C.muted end
+	return C.muted
+end
+
+-- a row of the list: name and who the region belongs to on the left, level and what it holds right; the
+-- picked one has a gold edge
+local ROW_H, ROW_PITCH = 52, 58
 local function listRow(i)
 	local T, C = QL.Theme, QL.Theme.C
 	local r = page.rowsPool[i]
 	if r then return r end
 	r = CreateFrame("Button", nil, page.list.child)
-	r:SetHeight(40)
+	r:SetHeight(ROW_H)
 	r.face = T.RoundCard(r, C.card, C.line, 8)
 	r.name = T.Text(r, 13, C.text, nil, true)
-	r.name:SetPoint("LEFT", 18, 0)
+	r.name:SetPoint("TOPLEFT", 18, -10)
+	r.owner = T.Text(r, 10, C.muted)
+	r.owner:SetPoint("BOTTOMLEFT", 18, 9)
+	r.hereTag = T.Text(r, 10, C.accent, nil, true)
+	r.hereTag:SetPoint("LEFT", r.owner, "RIGHT", 12, 0)
 	r.info = T.Text(r, 11, C.muted)
 	r.info:SetPoint("RIGHT", -18, 0)
 	r.info:SetJustifyH("RIGHT")
@@ -657,6 +720,9 @@ local function fillRows(list, y, w, pickedArea)
 		r:SetPoint("TOPLEFT", 0, -y)
 		r:SetWidth(w)
 		r.name:SetText(region.name or areaName(region.area))
+		r.owner:SetText(region.ownerText or "")
+		r.owner:SetTextColor(rgb(ownerColor(region)))
+		r.hereTag:SetText(region.here and L("You are here") or "")
 		local bits = {}
 		if region.count then bits[#bits + 1] = L("%d nearby quests"):format(region.count) end
 		bits[#bits + 1] = levelText(region)
@@ -665,7 +731,7 @@ local function fillRows(list, y, w, pickedArea)
 		r.info:SetText(table.concat(bits, "  ·  "))
 		r.face:SetLine(region.area == pickedArea and C.accent or C.line)
 		r:Show()
-		y = y + 46
+		y = y + ROW_PITCH
 	end
 	return y
 end
@@ -673,7 +739,7 @@ end
 local function fillPanel(d, r, ctx)
 	local C = QL.Theme.C
 	for _, p in ipairs(d.pills) do p:Hide() end
-	for _, f in ipairs(d.facts) do f.k:SetText(""); f.v:SetText("") end
+	for _, f in ipairs(d.facts) do f.k:SetText(""); f.v:SetText(""); f.v:SetTextColor(rgb(C.text)) end
 	d.region, d.open.region, d.fav.area = r, r, r and r.area or nil
 	if not r then
 		if d.pic then d.pic:Set(nil) end
@@ -692,7 +758,12 @@ local function fillPanel(d, r, ctx)
 	d.open:SetLabel(L("Open region"))
 	d.plan:SetLabel(L("Plan a guide"))
 	local level = tonumber(ctx.level)
-	d.hint:SetText(r.suggested and L("Suggested for you") or "")
+	-- the region you are in says so (teal); a suggestion says that (gold)
+	if r.here then
+		d.hint:SetText(L("Where you are")); d.hint:SetTextColor(rgb(QL.Theme.STATUS.done))
+	else
+		d.hint:SetText(r.suggested and L("Suggested for you") or ""); d.hint:SetTextColor(rgb(C.accent))
+	end
 	d.fit:SetText(level and r.lo and level >= (r.lo - 3) and level <= (r.hi or r.lo) + 1 and L("Fits level %d"):format(level) or "")
 	local tags = { { levelText(r), nil }, { xpText(r), C.accent } }
 	local x, n = 24, 0
@@ -718,10 +789,42 @@ local function fillPanel(d, r, ctx)
 	end
 	if xpText(r) then facts[#facts + 1] = { L("Known XP"), xpText(r) } end
 	facts[#facts + 1] = { L("Where"), r.here and L("You are here") or L("Another region") }
+	if r.ownerText then facts[#facts + 1] = { L("Belongs to"), r.ownerText, ownerColor(r) } end
 	for i, fct in ipairs(facts) do
-		if d.facts[i] then d.facts[i].k:SetText(fct[1]); d.facts[i].v:SetText(fct[2]) end
+		if d.facts[i] then
+			d.facts[i].k:SetText(fct[1]); d.facts[i].v:SetText(fct[2])
+			if fct[3] then d.facts[i].v:SetTextColor(rgb(fct[3])) end
+		end
 	end
 	d.about:SetText(r.lo and L("Quests for levels %d–%d; %d of them are open to you now."):format(r.lo, r.hi or r.lo, r.available or r.count or 0) or "")
+end
+
+-- the suggestion card under the panel's region: another region than the one above, with its own Open
+-- button; hidden when the panel is too short to hold it above the buttons
+local SUGGEST_TOP = HERO_H + 138 + FACT_ROWS * 26 + 66
+local SUGGEST_NEED = SUGGEST_TOP + SUGGEST_H + 110
+local function fillSuggest(d, s, ctx, room)
+	local sg = d.suggest
+	if not sg then return end
+	if not (s and room) then sg:Hide(); return end
+	sg:ClearAllPoints(); sg:SetPoint("TOPLEFT", d.ui, "TOPLEFT", 24, -SUGGEST_TOP)
+	sg.kicker:SetText(L("Suggested for you"))
+	if sg.pic then sg.pic:Set(s.area, 108, SUGGEST_H - 22 - 20) end
+	sg.name:SetText(s.name or areaName(s.area))
+	sg.owner:SetText(s.ownerText or "")
+	sg.owner:SetTextColor(rgb(ownerColor(s)))
+	local level = tonumber(ctx.level)
+	local fit = level and s.lo and level >= (s.lo - 3) and level <= (s.hi or s.lo) + 1 and L("Fits level %d"):format(level) or nil
+	local l1, l2 = {}, {}
+	if fit then l1[#l1 + 1] = fit end
+	if levelText(s) then l1[#l1 + 1] = levelText(s) end
+	if xpText(s) then l2[#l2 + 1] = xpText(s) end
+	if s.count then l2[#l2 + 1] = L("%d nearby quests"):format(s.count) end
+	sg.line1:SetText(table.concat(l1, "  ·  "))
+	sg.line2:SetText(table.concat(l2, "  ·  "))
+	sg.open:SetLabel(L("Open region"))
+	sg.open.region = s
+	sg:Show()
 end
 
 function pick(r)
@@ -1054,8 +1157,15 @@ function render()
 	local list = QL.HomeRegions(ctx, cat, query, cats)
 	local picked = page.pickedArea and cats.byArea[page.pickedArea]
 	local nextRegion = cats.byCat.level[1]
-	local pr = picked or nextRegion or list[1]
+	-- the panel's top: the region you picked, else the one you are in, else the suggestion; under it the
+	-- suggestion again as a card of its own (unless it is the region above)
+	local hereArea = QL.PlayerZone and QL.PlayerZone() or nil
+	local hereRegion = hereArea and cats.byArea[hereArea]
+	local pr = picked or hereRegion or nextRegion or list[1]
 	fillPanel(page.detail, pr, ctx)
+	local dh = page.detail:GetHeight()
+	local sgRegion = nextRegion and pr and nextRegion.area ~= pr.area and nextRegion or nil
+	fillSuggest(page.detail, sgRegion, ctx, type(dh) == "number" and dh >= SUGGEST_NEED)
 	local pickedArea = pr and pr.area
 
 	-- the middle by tab

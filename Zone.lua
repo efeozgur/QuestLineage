@@ -392,6 +392,95 @@ function QL.ZoneOverview(ctx)
 	return list
 end
 
+-- Who a zone belongs to ----------------------------------------------------------------------------------
+-- The database has no such field. The races' starting zones are a short table (the race is said by name);
+-- every other zone is Alliance, Horde or shared by whom its quest givers are friendly to (the NPCs'
+-- friendlyToFaction "A" / "H", a sample of at most ~60 quests per zone; at least four fifths one way = that
+-- side's). With too little to go on a zone stays "shared": never guessed from nothing.
+--   QL.ZoneOwner(area)      -> { races = {raceFile...} | nil, text = "Human zone" | nil, faction = "A" | "H" | "both" }
+--   QL.ZoneOwnerText(area)  -> text, kind ("race" | "A" | "H" | "both")
+--   QL.ZoneOwnerRank(area)  -> 0 your race's own zone, 1 your side's, 2 shared, 3 the other side's
+local START_ZONES = {
+	[12] = { text = "Human zone", races = { "Human" } },
+	[1] = { text = "Dwarf and Gnome zone", races = { "Dwarf", "Gnome" } },
+	[141] = { text = "Night Elf zone", races = { "NightElf" } },
+	[14] = { text = "Orc and Troll zone", races = { "Orc", "Troll" } },
+	[215] = { text = "Tauren zone", races = { "Tauren" } },
+	[85] = { text = "Undead zone", races = { "Scourge" } },
+	[3430] = { text = "Blood Elf zone", races = { "BloodElf" } },
+	[3524] = { text = "Draenei zone", races = { "Draenei" } },
+}
+local RACE_SIDE = { Human = "A", Dwarf = "A", Gnome = "A", NightElf = "A", Draenei = "A",
+	Orc = "H", Troll = "H", Tauren = "H", Scourge = "H", BloodElf = "H" }
+local OWNER_SAMPLE = 60
+
+local ownerCache = {}
+QL.On("INDEX_READY", function() ownerCache = {} end)
+
+function QL.ZoneOwner(area)
+	local hit = ownerCache[area]
+	if hit then return hit end
+	local start = START_ZONES[area]
+	local owner
+	if start then
+		owner = { races = start.races, text = start.text, faction = RACE_SIDE[start.races[1]] or "both" }
+	else
+		local a, h = 0, 0
+		local ids = QL.index and QL.index.byZone and QL.index.byZone[area]
+		if type(ids) == "table" and QL.QuestStarter and QL.N then
+			local step = math.max(1, math.floor(#ids / OWNER_SAMPLE))
+			for i = 1, #ids, step do
+				local giver = QL.QuestStarter(ids[i])
+				if giver and giver.kind == "npc" then
+					local f = QL.N(giver.id, "friendlyToFaction")
+					if f == "A" then a = a + 1 elseif f == "H" then h = h + 1 end
+				end
+			end
+		end
+		local faction = "both"
+		if a + h >= 3 then
+			local share = a / (a + h)
+			if share >= 0.8 then faction = "A" elseif share <= 0.2 then faction = "H" end
+		end
+		owner = { faction = faction }
+	end
+	if QL.IndexReady and QL.IndexReady() then ownerCache[area] = owner end
+	return owner
+end
+
+function QL.ZoneOwnerText(area)
+	local o = QL.ZoneOwner(area)
+	local L = QL.L or function(s) return s end
+	if o.text then return L(o.text), "race" end
+	if o.faction == "A" then return L("Alliance"), "A" end
+	if o.faction == "H" then return L("Horde"), "H" end
+	return L("Shared"), "both"
+end
+
+local function playerRaceFile()
+	if not UnitRace then return nil end
+	local ok, _, file = pcall(UnitRace, "player")
+	return ok and type(file) == "string" and file or nil
+end
+
+local function playerSide()
+	if not UnitFactionGroup then return nil end
+	local ok, f = pcall(UnitFactionGroup, "player")
+	if not ok then return nil end
+	return f == "Alliance" and "A" or (f == "Horde" and "H" or nil)
+end
+
+function QL.ZoneOwnerRank(area)
+	local o = QL.ZoneOwner(area)
+	local race, side = playerRaceFile(), playerSide()
+	if o.races and race then
+		for _, r in ipairs(o.races) do if r == race then return 0 end end
+	end
+	if side and o.faction == side then return 1 end
+	if o.faction == "both" or not side then return 2 end
+	return 3
+end
+
 -- One zone's progress for the zone progress window (ZoneProgress.lua): counted exactly like
 -- QL.ZoneOverview (the same quests, the same statuses), so the window and the Zones tab agree.
 -- { area, name, minLevel, maxLevel, total, done, active, available, later, percent, xp, xpMissing,

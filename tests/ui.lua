@@ -3930,14 +3930,14 @@ do
 	QL.WhatsNewGo(n)
 	Eq(QL.whatsNewShown.index, n, "the last page (the rest)")
 	-- "Try it" opens the feature, the window steps aside, seen
-	local realOptions, opened = QL.OpenOptions, nil
-	QL.OpenOptions = function(page) opened = page end
+	local realShowPage, opened = QL.ShowPage, nil
+	QL.ShowPage = function(page) opened = page end
 	Eq(w.try.shown, true, "this page can be tried")
 	w.try.scripts.OnClick(w.try)
-	Eq(opened, "route", "Try it opens the route settings")
+	Eq(opened, "zone", "Try it opens the chains page")
 	Eq(w.shown, false, "the pages step aside")
 	Eq(QuestLineageDB.whatsNewSeen, QL.WHATS_NEW.version, "seen")
-	QL.OpenOptions = realOptions
+	QL.ShowPage = realShowPage
 	-- /ql news opens them again on the same page
 	QL.Command("news")
 	Eq(w.shown, true, "/ql news opens them")
@@ -5111,6 +5111,55 @@ end)()
 			Eq(#QL.HomeRegions(QL.Context(), "fav"), 1, "and it lists under Favourites")
 			hp.detail.fav.scripts.OnClick(hp.detail.fav)
 			Check(not QL.HomeIsFavourite(row.region.area), "and takes it away again")
+		end
+		-- the region you are in tops the panel, the suggestion sits under it; the list says who owns each region
+		do
+			local realZone, realRace, realSide = QL.PlayerZone, UnitRace, UnitFactionGroup
+			QL.PlayerZone = function() return 14, 1411, "Durotar" end
+			UnitRace = function() return "Orc", "Orc", 2 end
+			UnitFactionGroup = function() return "Horde" end
+			hp.pickedArea = nil
+			hp.detail.GetHeight = function() return 1000 end
+			QL.DB().homeTab, QL.DB().homeCat = "browse", "all"
+			QL.RenderHome()
+			local cats2 = QL.HomeCategories(QL.Context())
+			Check(cats2.byArea[14] ~= nil, "the fixture has quests in Durotar")
+			Eq(hp.detail.region.area, 14, "nothing picked: the panel shows the region you are in")
+			Eq(hp.detail.hint.text, "Where you are", "and says so")
+			Eq(cats2.byArea[14].here, true, "that region knows it is yours")
+			local nxt = cats2.byCat.level[1]
+			if nxt and nxt.area ~= 14 then
+				Check(hp.detail.suggest:IsShown() and hp.detail.suggest.open.region.area == nxt.area, "the suggestion sits under it")
+			else
+				Check(not hp.detail.suggest:IsShown(), "the suggestion is the region above: no second card")
+			end
+			-- a short panel has no room for the card
+			hp.detail.GetHeight = function() return 400 end
+			QL.RenderHome()
+			Check(not hp.detail.suggest:IsShown(), "a short panel: no suggestion card")
+			hp.detail.GetHeight = function() return 1000 end
+			-- the list: each row says who owns the region, your race's own and your side's first
+			QL.RenderHome()
+			local last, shown = -1, 0
+			for _, rw in ipairs(hp.rowsPool) do
+				if rw:IsShown() and rw.region then
+					shown = shown + 1
+					Eq(rw.owner.text, rw.region.ownerText or "", "a row names who the region belongs to")
+					Check((rw.region.ownerRank or 2) >= last, "rows run from your own to the other side's")
+					last = rw.region.ownerRank or 2
+				end
+			end
+			Check(shown > 0, "the list shows regions")
+			Eq(cats2.byCat.all[1].ownerRank, 0, "an Orc: Durotar leads the list")
+			-- a pick overrides the region you are in
+			hp.pickedArea = 215
+			QL.RenderHome()
+			if cats2.byArea[215] then Eq(hp.detail.region.area, 215, "a picked region replaces it") end
+			hp.pickedArea = nil
+			hp.detail.GetHeight = nil
+			QL.PlayerZone, UnitRace, UnitFactionGroup = realZone, realRace, realSide
+			QL.DB().homeTab, QL.DB().homeCat = "home", "level"
+			QL.RenderHome()
 		end
 		-- the recent list keeps eight, latest first, no repeats
 		for i = 1, 10 do QL.HomeRemember(100 + i) end
