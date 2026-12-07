@@ -443,3 +443,53 @@ do
 	Check(QL.RouteHasQuest(10), "RouteHasQuest says yes for a quest in the route")
 	QL.StopRoute()
 end
+
+-- the Plan page's radius (opts.limitStages): no leg of the way, measured from the stop before it, may be
+-- longer than the radius; a quest not taken yet at a longer leg is left out ("far") unless a trip (flight,
+-- boat, tram) covers the leg; quests of your log and ones added with "+" are never left out for it
+do
+	SPOTS[20] = { pickup = at({ 80, 0 }), objective = at({ 900, 0 }), turnin = at({ 80, 0 }) }
+	SPOTS[21] = { objective = at({ 200, 0 }), turnin = at({ 700, 0 }) }
+	LEVEL[20], LEVEL[21] = 10, 10
+	QL.DB().routeTurninWait = 100
+	local function ids(p) local t = {} for _, q in ipairs(p.quests) do t[#t + 1] = q end table.sort(t) return " " .. table.concat(t, " ") .. " " end
+	local function has(p, id) return ids(p):find(" " .. id .. " ", 1, true) ~= nil end
+	local function farOf(p, id) for _, e in ipairs(p.spare) do if e.id == id and e.why == "far" then return e end end end
+	status[10], status[11], status[20], status[21] = "available", "available", "available", nil
+	ctx.log[10], ctx.log[11], ctx.log[20] = nil, nil, nil
+
+	local loose = QL.BuildGuidePlan(ctx, { available = true, radius = 250 })
+	Check(has(loose, 20), "without limitStages only the first stage counts (20 is in)")
+	local strict = QL.BuildGuidePlan(ctx, { available = true, radius = 250, limitStages = true })
+	Check(has(strict, 10) and has(strict, 11), "10 and 11: every leg (100, 200, 200 yd) is within 250: in" .. ids(strict))
+	Check(not has(strict, 20), "20: its objective leg is 600 yd (from the stop at 300): out")
+	local f = farOf(strict, 20)
+	Check(f and f.far > 590 and f.far < 610, "20 is offered apart as far, with the leg's length: " .. tostring(f and f.far))
+
+	local tight = QL.BuildGuidePlan(ctx, { available = true, radius = 150, limitStages = true })
+	Check(not has(tight, 10) and not has(tight, 11), "radius 150: the 200 yd leg to their objective leaves 10 and 11 out")
+	Check(farOf(tight, 10) and farOf(tight, 11), "and both wait apart as far")
+
+	-- a trip covers the leg: 20 stays, its stop says it is not walked
+	QL.TripBetween = function() return { simple = false, steps = {} } end
+	local flown = QL.BuildGuidePlan(ctx, { available = true, radius = 250, limitStages = true })
+	Check(has(flown, 20), "a flight or tram covers the leg: 20 stays")
+	local marked
+	for _, stop in ipairs(flown.stops) do if stop.travel then marked = true end end
+	Check(marked, "the stop reached that way is marked `travel`")
+	QL.TripBetween = function() return nil end
+	Check(not has(QL.BuildGuidePlan(ctx, { available = true, radius = 250, limitStages = true }), 20), "no trip known: out again")
+	QL.TripBetween = nil
+
+	-- yours is never left out: a logged quest with a long leg, a quest added with "+"
+	status[21] = "active"; ctx.log[21] = true
+	local mine = QL.BuildGuidePlan(ctx, { available = true, radius = 250, limitStages = true })
+	Check(has(mine, 21), "a logged quest stays whatever its legs (21: 200 yd, then 500 more): " .. ids(mine))
+	local plus = QL.BuildGuidePlan(ctx, { available = true, radius = 250, limitStages = true, include = { [20] = true } })
+	Check(has(plus, 20), "an included quest is taken whatever its distance")
+	-- (the bigger plan keeps its other quests)
+	Check(has(plus, 10) and has(plus, 11), "10 and 11 are still there")
+
+	ctx.log[21], status[21], SPOTS[21], SPOTS[20] = nil, nil, nil, nil
+	QL.DB().routeTurninWait = nil
+end

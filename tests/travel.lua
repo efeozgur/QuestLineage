@@ -109,4 +109,8 @@ for i, t in ipairs(QL.TRANSPORTS) do
 	Check(t.a.map and t.b.map and t.a.city and t.b.city and t.faction, "transport line " .. i .. " complete")
 end
 
+-- TripBetween (the Plan page): only what the character has; nothing known = nil, bad input = nil
+Eq(QL.TripBetween(nil, nil), nil, "TripBetween: no spots")
+Eq(QL.TripBetween(at(KALIMDOR, 0, 0), at(KALIMDOR, 9100, 0), QL.TestContext()), nil, "TripBetween: no known flight points or lines: nil")
+
 print("travel: ok")

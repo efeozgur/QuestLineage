@@ -355,6 +355,12 @@ function QL.BuildGuidePlan(ctx, opts)
 					return
 				end
 			end
+			-- opts._far (the pass below asking again): this quest's walk from the stop before was longer
+			-- than the radius, so it is left out and offered apart
+			if opts._far and opts._far[id] then
+				tooHard[#tooHard + 1] = { id = id, d = d, logged = logged, why = "far", far = opts._far[id] }
+				return
+			end
 			candidates[#candidates + 1] = { id = id, d = d * (logged and 1 or AVAILABLE_COST), real = d, logged = logged, ahead = ahead }
 		end
 	end
@@ -524,6 +530,46 @@ function QL.BuildGuidePlan(ctx, opts)
 				plan.total = plan.total + stop.dist
 				prev = stop.world
 			end
+		end
+	end
+	-- opts.limitStages (the Plan page): every stop must lie within the radius of you or of a stop before it
+	-- (the way back to a place already visited is no new distance), so a quest cannot drag the plan
+	-- thousands of yards off. A stop beyond that stays when a flight, boat, zeppelin, the tram or the
+	-- hearthstone covers the way from the stop before it (QL.TripBetween: only what this character really
+	-- has; the stop is marked `travel`) or when it holds nothing but quests of your log or ones you added
+	-- with "+" (yours already). Otherwise the quests not taken yet at that stop are left out (offered apart
+	-- as "too far") and the plan is made again without them.
+	if opts.limitStages and not only and #plan.stops > 0 then
+		local visited = { here }
+		local prev, prevPoint = here, nil
+		for _, stop in ipairs(plan.stops) do
+			local reach
+			for _, v in ipairs(visited) do
+				local d = legLength(v, stop.world)
+				if not reach or d < reach then reach = d end
+			end
+			if reach > radius then
+				local drop, any = {}, false
+				for _, st in ipairs(stop.steps) do
+					if not (ctx.log and ctx.log[st.id]) and not include[st.id] then drop[st.id] = reach; any = true end
+				end
+				local by = QL.TripBetween and QL.TripBetween(
+					{ inst = inst, x = prev.x, y = prev.y, point = prevPoint },
+					{ inst = inst, x = stop.world.x, y = stop.world.y, point = stop.point }, ctx)
+				if by then
+					stop.travel = true
+				elseif any and (opts._passes or 0) < 12 then
+					local again = {}
+					for k, v in pairs(opts) do again[k] = v end
+					again._far = {}
+					for k, v in pairs(opts._far or {}) do again._far[k] = v end
+					for k, v in pairs(drop) do again._far[k] = v end
+					again._passes = (opts._passes or 0) + 1
+					return QL.BuildGuidePlan(ctx, again)
+				end
+			end
+			visited[#visited + 1] = stop.world
+			prev, prevPoint = stop.world, stop.point
 		end
 	end
 	-- quests in the order they first appear

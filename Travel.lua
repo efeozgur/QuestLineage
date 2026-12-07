@@ -504,6 +504,33 @@ QL.On("TRIP_CHANGED", refreshShown)
 
 local function now() return call(rawget(_G, "GetTime")) or 0 end
 
+-- what PlanTrip may use right now: the flight points this character has learned, the boats / zeppelins /
+-- tram of its faction, the hearthstone when ready (shared by TripFor and TripBetween)
+local function tripOptions(ctx)
+	local known = charTable("knownTaxi")
+	local flights = {}
+	for _, f in ipairs(flightMasters()) do
+		if known[f.npcId] then
+			flights[#flights + 1] = { inst = f.inst, x = f.x, y = f.y, point = f.point, npc = f.npc, zone = f.zone, known = true }
+		end
+	end
+	local hearth = QL.DB().travelHearth ~= false and hearthReady() and QL.HearthSpot() or nil
+	return { speed = groundSpeed(ctx), flights = flights, transports = transports(), hearth = hearth, near = NEAR }
+end
+
+-- Is the way from one world spot to another covered by more than walking (a flight, a boat, a zeppelin, the
+-- tram, the hearthstone)? Used by the Plan page: a stop farther than its radius stays in the plan when you
+-- will not walk there. Only what this character really has (learned flight points, a ready hearthstone);
+-- nothing is assumed. -> plan, or nil when only riding applies
+--   QL.TripBetween(from, to, ctx): from / to = { inst, x, y [, point] } (world yards)
+function QL.TripBetween(from, to, ctx)
+	if QL.DB().travelHints == false or type(from) ~= "table" or type(to) ~= "table" then return nil end
+	if not (from.inst and to.inst and from.x and to.x) then return nil end
+	local ok, plan = pcall(QL.PlanTrip, from, { to }, tripOptions(ctx or QL.Context()))
+	if not ok or type(plan) ~= "table" or plan.simple then return nil end
+	return plan
+end
+
 -- the live plan for a quest (kept 3 s: you move)
 function QL.TripFor(id, ctx, selectedSpot)
 	if not id or QL.DB().travelHints == false then return nil end
@@ -527,18 +554,7 @@ function QL.TripFor(id, ctx, selectedSpot)
 			end
 		end
 		if not here and #goals > 0 then
-			local known = charTable("knownTaxi")
-			local flights = {}
-			for _, f in ipairs(flightMasters()) do
-				if known[f.npcId] then
-					flights[#flights + 1] = { inst = f.inst, x = f.x, y = f.y, point = f.point, npc = f.npc, zone = f.zone, known = true }
-				end
-			end
-			local hearth = QL.DB().travelHearth ~= false and hearthReady() and QL.HearthSpot() or nil
-			plan = QL.PlanTrip(start, goals, {
-				speed = groundSpeed(ctx), flights = flights, transports = transports(), hearth = hearth,
-				near = NEAR,
-			})
+			plan = QL.PlanTrip(start, goals, tripOptions(ctx))
 			-- just down the road (map borders, city maps): the arrow alone is enough
 			if plan and plan.simple and (plan.steps[#plan.steps].dist or 0) <= NEAR then plan = nil end
 		end

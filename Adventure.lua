@@ -108,6 +108,8 @@ local function stopPlace(stop)
 		local label = s.label
 		if label and not seen[label] then seen[label] = true; out[#out + 1] = label end
 	end
+	-- a stop the plan reaches by flight, boat, zeppelin or tram, not on foot (Plan.lua `stop.travel`)
+	if stop.travel then out[#out + 1] = L("by flight, boat or tram") end
 	return table.concat(out, "  ·  ")
 end
 
@@ -755,7 +757,7 @@ end
 
 local function buildPlan(ctx)
 	page.customLabel, page.customPlan = nil, nil
-	page.plan = QL.BuildGuidePlan(ctx, { exclude = page.excluded, include = page.included })
+	page.plan = QL.BuildGuidePlan(ctx, { exclude = page.excluded, include = page.included, limitStages = true })
 	page.planStamp = stamp(ctx)
 	page.builtAt = now()
 	page.builtPos = worldHere()
@@ -1283,6 +1285,9 @@ local function drawTray(plan, ctx)
 		if not it.removed then
 			bits[#bits + 1] = L(it.logged and "In your log" or "Not taken yet")
 			if it.why == "filter" then bits[#bits + 1] = L("left out by the filter") end
+			if it.why == "far" and it.far then
+				bits[#bits + 1] = T.Hex(T.STATUS.toolow) .. L("too far: ~%s from the stop before"):format(QL.FormatDistance(it.far)) .. "|r"
+			end
 			if it.why == "mobs" and it.mob then
 				bits[#bits + 1] = T.Hex(T.STATUS.toolow) .. L("creatures too high: %s (you %d)"):format(QL.MobText(it.mob), tonumber(ctx.level) or 0) .. "|r"
 			end
