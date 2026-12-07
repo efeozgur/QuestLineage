@@ -1,3 +1,39 @@
+# Oturum özeti (2026-12-08) - QuestLineage, adımlar penceresi "Yolculuk" tasarımı
+
+Dal: bu iş `gorev-listesi-yolculuk` dalında (taban: `redesign`, son yerel commit `824b18a`). Sürüm hâlâ **0.3.5** (CurseForge'a yüklenmedi). Önce bu bölümü, sonra aşağıdaki önceki özeti, `CLAUDE.md` ve `.claude/rules/*.md` dosyalarını oku.
+
+## Ne yapıldı (hepsi oyunda **doğrulanmadı**; testler 34 süit geçiyor)
+- **Adımlar (görev) penceresi baştan tasarlandı: "Yolculuk"** (`Steps.lua`). Kullanıcı önizlemeyi (`PoleFoto\onizleme-gorev-listesi-yeni.png`, A tasarımı) seçti, 3D portre istedi, sonra "simge/yazı çok büyük, diğer pencerelerle uyumsuz" dedi, her şey küçültüldü.
+  - Rota çubuğu: her durak için bir parça (biten yeşil, şimdiki altın, kalan sönük; en çok 20 parça).
+  - Durak kartı (kayan listenin en üstünde, `frame.head`): görevi veren/teslim alan NPC'nin donmuş 3D yüzü (`QL.NewCreatureModel` + `QL.SetCreatureModel`; çalışılacak iş durağında simge), köşede `!`/`?`, etiket (GÖREVİ AL / TESLİM ET / YAP), kişi adı, yer, mesafe ("çok yakın": 40 yd altı), dungeon görevi ise mor satır, iki düğme: "Oku bu yöne çevir", "Haritada göster". Eski sabit başlık, `nowHead`, `stepsBox` kaldırıldı.
+  - BU DURAKTA: her görev kendi kartında (`stepRow`/`putStep`/`closeStep`): daire işaret, ad, etiketler (seviye, XP, mor `ZİNDAN · ad`), sağ üstte tek başına "i", hedef sayaçları kartın içinde. "Elle bitirdim" kutusu artık yalnız fare görevin üstündeyken çıkan bir hap düğme (bitirilmişse hep "Geri al"); kalıcı kutu yok. Bu, "i butonu kutuya yapışıyor" şikâyetinin çözümü.
+  - SONRA: iki sütunlu küçük kartlar (`thenRow`/`putThen`): numara, kişi, fiil (+ yürüme süresi), yer ya da mor dungeon adı. "Rotada değil" satırı eski katlanır satır.
+- **Dungeon bilgisi**: görev kartında etiket; durak kartında ve SONRA kartlarında da (`dungeonChip`). `QL.QuestDungeonArea` (Details.lua): görevi veren/teslim alan NPC dungeon içindeyse görev dungeon görevi sayılır (testi `tests/details.lua`).
+- **Tanı komutu**: `/ql dungeon quest <ad ya da no>` (`QL.DungeonQuestDebug`): bölge, gereken yaratıklar, veren/teslim alan, sonuç. 1098 "Deathstalkers in Shadowfang" gerçek veride zaten dungeon çıkıyor (bölgesi 209); sorun etiketin yalnız görev kartında olmasıydı.
+- **Görev ayrıntı penceresi** (`QuestDetail.lua`): "Zincir ağacında göster" düğmesi yerine **"Haritada göster"** (`QL.ShowQuestOnMap`, görevin aşamasına göre).
+- Yan ürünler: `QL.StepsDungeonTag` ("[Dungeon: ...]", "rota dışı" satırında), yazı boyutu değişince Steps penceresi 0,3 sn sonra bir kez daha yerleşir.
+
+## Kaldırılan / rafa kalkan
+- `git stash@{0}` ("geri alinan: rota otomatik alma, sehir cizgisi, yaratik uyarisi (2026-12-07)"): kullanıcı 2026-12-07 işini geri aldırdı. İçinde rota görevlerini kendiliğinden alma, şehirde rota çizgisini gizleme/duvar düzeltmesi, yaratık seviyesi uyarısının daha görünür hali var. Gerekirse `git stash show -p stash@{0}` ile bak, kullanıcı isterse geri getir.
+- Tasarım turları: A kartlı, B/C/D, E/F/G, "sade" Kılavuz (çerçeveli ŞİMDİ kutusu), sonunda "Yolculuk" A. Önizleme PNG'leri `C:\Users\ahmet\Desktop\PoleFoto\onizleme-gorev-listesi*.png` (repoda değil).
+
+## Oyunda bakılacaklar (sırayla)
+- 3D portre: model geç yüklenebilir (önce simge, sonra yüz). Hadrec gibi bir durakta yüz geliyor mu, `!`/`?` köşe işareti yerinde mi.
+- Dar pencerede etiketlerin (seviye / XP / dungeon) alt satıra inmesi; %150 yazı boyutunda kart yükseklikleri; uzun görev adı.
+- Durak kartı kayan listenin içinde: uzun listede yukarı çıkınca kaybolur (tasarım gereği).
+- "Elle bitirdim" hapının fare üstündeyken çıkması (kart 0,1 sn'de bir `IsMouseOver` sorar).
+- Dungeon görevi: durak kartında mor satır, SONRA kartında mor dungeon adı.
+- Haritada göster düğmesi (ayrıntı penceresi): görev aşamasına göre doğru yer; yeri yoksa "No location data".
+
+## Tuzaklar (bu oturumda öğrenildi)
+- WoW'da **satır sonu içeren, kaydırması kapalı** bir `FontString` ilk satırdan sonra "..." ile kesilir, diğer satırlar kaybolur. Çok satırlı küçük metin için ya `SetWordWrap(true)` + genişlik (`fit`), ya her satır ayrı `FontString`.
+- `T.ModernButton`'da `SetUsable` yok (`flatButton`'da var); etkisiz yapmak için `SetAlpha` + `SetEnabled`.
+- Etiketli renk tabloları (`T.STATUS.*`, 4. sırada ad) `textRow`/`SetTextColor`'a doğrudan verilmez; sayısal 4'lü tablo kur.
+- Adım penceresinin başı artık `frame.content`'in çocuğu (`SetParent`): sabit alan hesapları (`topY`) başlığı içermez.
+- Araç tuzağı: komutlardaki Python metninde çift ters bölü tek bölüye çökebiliyor (`\194` -> `\194` -> sekizlik kaçış `\001`); Lua kaynağına ters bölüyü `chr(92)` ile yaz. `Edit` aracı CRLF'li çok satırlı dizelerde sık başarısız olur; `Steps.lua` çalışma kopyasında CRLF (git LF saklar).
+
+---
+
 # Oturum özeti (2026-12-06 / 07) - QuestLineage
 
 Dal: `redesign` (GitHub: efeozgur/QuestLineage). Sürüm: **0.3.5** hazır, CurseForge'a **henüz yüklenmedi**.

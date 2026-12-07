@@ -84,6 +84,16 @@ function QL.QuestDungeonArea(id)
 			end
 		end
 	end
+	-- a quest with no creature to find, only a person to meet inside ("Deathstalkers in Shadowfang": handed
+	-- in to Deathstalker Vincent in the keep): the one who takes it or gives it lives in the dungeon
+	if not main then
+		for _, who in ipairs({ QL.QuestFinisher(id) or false, QL.QuestStarter(id) or false }) do
+			if who and who.kind == "npc" then
+				main = dungeonArea(QL.N(who.id, "zoneID"))
+				if main then break end
+			end
+		end
+	end
 	return main
 end
 
@@ -388,9 +398,39 @@ function QL.DungeonProbe(arg)
 	for _, s in ipairs(samples) do say("    " .. s) end
 end
 
+-- /ql dungeon quest <id or name>: why a quest is (not) a dungeon quest: its zone, the creatures it needs, who
+-- gives and who takes it, and the dungeon each of them lives in
+function QL.DungeonQuestDebug(text)
+	local ids = QL.SearchQuests(text)
+	local id = ids[1]
+	if not id then QL.Chat("dungeon quest: no quest found for \"" .. tostring(text) .. "\""); return end
+	local function area(a)
+		local main = type(a) == "number" and dungeonArea(a) or nil
+		return tostring(a) .. (main and (" -> dungeon " .. main) or " (not a dungeon)")
+	end
+	QL.Chat(("dungeon quest %d: %s"):format(id, tostring(QL.QuestTitle(id))))
+	QL.Chat("  quest zone: " .. area(QL.Q(id, "zoneOrSort")))
+	local tasks = QL.QuestTasks(id)
+	QL.Chat("  creatures it needs: " .. (#tasks == 0 and "none" or ""))
+	for _, t in ipairs(tasks) do
+		if t.npc then QL.Chat(("    npc %d %s: zone %s"):format(t.npc, tostring(t.name), area(QL.N(t.npc, "zoneID")))) end
+	end
+	for _, pair in ipairs({ { "starts at", QL.QuestStarter(id) }, { "ends at", QL.QuestFinisher(id) } }) do
+		local who = pair[2]
+		if who and who.kind == "npc" then
+			QL.Chat(("  %s: npc %d %s, zone %s"):format(pair[1], who.id, tostring(who.name), area(QL.N(who.id, "zoneID"))))
+		else
+			QL.Chat(("  %s: %s"):format(pair[1], who and (who.kind .. " " .. tostring(who.id)) or "unknown"))
+		end
+	end
+	local d = QL.QuestDungeon(id)
+	QL.Chat("  result: " .. (d and (d.kind .. " " .. tostring(d.name) .. " (" .. tostring(d.area) .. ")") or "not a dungeon quest"))
+end
+
 function QL.DungeonDebug(arg)
 	local word, rest = tostring(arg or ""):match("^%s*(%S*)%s*(.-)%s*$")
 	if word == "test" then return QL.DungeonProbe(rest) end
+	if word == "quest" or word == "gorev" then return QL.DungeonQuestDebug(rest) end
 	if (word == "loot" or word == "ganimet") and QL.DungeonLootDebug then return QL.DungeonLootDebug(rest) end
 	if word == "map" or word == "harita" then
 		if (rest == "test" or rest == "debug") and QL.DungeonMapDebug then return QL.DungeonMapDebug() end

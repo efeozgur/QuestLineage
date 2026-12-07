@@ -4915,15 +4915,40 @@ end)()
 	Check(w.head.point ~= nil and w.sep1.point ~= nil, "the head and the line are placed")
 	local openRow
 	for _, row in ipairs(w.steps) do if row:IsShown() then openRow = row; break end end
-	Check(openRow and openRow.box:IsShown(), "an open step has its box to tick by hand")
-	Check(openRow.text.text:find("\226\128\156", 1, true), "the quest's name in quotes: " .. tostring(openRow.text.text))
-	Check(w.nexts[1] and w.nexts[1]:IsShown() and w.nexts[1].point ~= nil, "the next stop is a placed row")
+	Check(openRow and openRow.box.canTick and openRow.box.step == openRow.box.step and not openRow.box:IsShown(), "an open step can be ticked by hand, its box shows only with the mouse on the card")
+	Check(openRow.text.text:find(QL.QuestTitle(openRow.questId), 1, true), "the step shows the quest's name: " .. tostring(openRow.text.text))
+	do
+		local realD = QL.QuestDungeon
+		QL.QuestDungeon = function(id) if id == 1 then return { area = 1, name = "Deadmines", kind = "dungeon" } end end
+		Check(QL.StepsDungeonTag(1):find("[Dungeon: Deadmines]", 1, true), "a dungeon quest says so: " .. QL.StepsDungeonTag(1))
+		Eq(QL.StepsDungeonTag(2), "", "a quest outside has no tag")
+		QL.QuestDungeon = realD
+	end
+	-- a dungeon quest in the list: a violet tag on its task card
+	do
+		local realD = QL.QuestDungeon
+		local qid = openRow.questId
+		QL.QuestDungeon = function(id) if id == qid then return { area = 1, name = "Deadmines", kind = "dungeon" } end end
+		QL.RefreshSteps()
+		local found
+		for _, row in ipairs(w.steps) do
+			if row:IsShown() and row.questId == qid then
+				for _, p in ipairs(row.chips or {}) do
+					if p:IsShown() and tostring(p.text.text):find("Deadmines", 1, true) then found = p.text.text end
+				end
+			end
+		end
+		Check(found, "a dungeon quest's card has its dungeon tag")
+		QL.QuestDungeon = realD
+		QL.RefreshSteps()
+	end
+	Check(w.thens[1] and w.thens[1]:IsShown() and w.thens[1].point ~= nil, "the next stop is a placed row")
 	-- a quest's details: the small "i" button and a right click open the quest detail card (again: closes);
 	-- a left click turns the arrow
 	do
 		local errs = #QL.errors
 		local id = openRow.questId
-		Check(w.head.info:IsShown() and openRow.info:IsShown(), "the head and the step have a details button")
+		Check(openRow.info:IsShown(), "the step has a details button")
 		openRow.info.scripts.OnClick(openRow.info)
 		local dw = QL.questDetail
 		Check(dw and dw:IsShown(), "the details button opens the detail card: " .. tostring(QL.errors[#QL.errors]))
@@ -4978,7 +5003,7 @@ end)()
 		QL.HideQuestDetail()
 		Eq(QL.QuestDetailShown(), nil, "closed")
 	end
-	Check(w.nexts[1].text.text:find("Next:", 1, true), "it names the next stop: " .. tostring(w.nexts[1].text.text))
+	Check(w.thens[1].text.text ~= "" and w.thens[1].text.text ~= nil, "it names the next stop: " .. tostring(w.thens[1].text.text))
 	Check(w.pace.text == nil or w.pace.text == "" or w.pace.text:find("estimate", 1, true), "the pace says it is an estimate: " .. tostring(w.pace.text))
 	-- the quests of your log the route does not take: "+ Add" on each, "Add all" on the header
 	do
@@ -5046,11 +5071,11 @@ end)()
 	QL.RefreshSteps()
 	local autoH = setH
 	Check(autoH and autoH > 100, "automatic height follows the content: " .. tostring(autoH))
-	QL.DB().stepsHeight = 300
+	QL.DB().stepsHeight = 360
 	QL.RefreshSteps()
-	Eq(setH, 300, "a height set by hand is the window's height")
+	Eq(setH, 360, "a height set by hand is the window's height")
 	-- the grip's right click gives the height back to the content
-	QL.DB().stepsHeight = 280
+	QL.DB().stepsHeight = 340
 	w.grip.scripts.OnMouseUp(w.grip, "RightButton")
 	Eq(QL.DB().stepsHeight, 0, "right click on the grip: automatic height")
 	Eq(setH, autoH, "and the window is as tall as its content again")
@@ -5217,7 +5242,7 @@ end)()
 	local m = QL.StepModel()
 	local stop = m.stops[m.current]
 	Check(stop.verb ~= nil, "the current stop knows what to do there")
-	Eq(w.action:IsShown(), true, "the action line shows")
+	Check(w.head.tag:IsShown() and w.head.go:IsShown(), "the stop's tag and its button show")
 	Eq(w.action.text, QL.StepsActionText(stop), "with the stop's words")
 	-- a click on the head points the arrow at the stop's quest
 	local firstOpen
@@ -5247,7 +5272,7 @@ end)()
 	-- the footer: the label above the bar, the bar the full width under it
 	local function lastY(f) local p = f.point or {}; return p[#p] or 0 end
 	Check(lastY(w.barLabel) > lastY(w.bar), "the bar's label above the bar")
-	Eq(w.action.point and w.action.point[2], w.zone, "the action line sits under the zone")
+	Check(w.head.dist.point and w.head.dist.point[2] == w.zone, "the distance sits under the zone")
 	-- a narrow window: the level band gives way, the zone is not cut
 	QL.DB().stepsWidth = 320
 	QL.RefreshSteps()

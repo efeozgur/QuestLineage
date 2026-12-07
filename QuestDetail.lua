@@ -248,12 +248,15 @@ local function build()
 		if shownId and QL.SetArrowTarget then QL.SetArrowTarget(shownId) end
 		if QL.RefreshSteps then pcall(QL.RefreshSteps) end
 	end)
-	f.tree = T.ModernButton(f, 100, 32)
-	f.tree:SetLabel(L("Show in the chain tree"))
-	f.tree:SetScript("OnClick", function()
+	f.where = T.ModernButton(f, 100, 32)
+	f.where:SetLabel(L("Show on the map"))
+	f.where:SetScript("OnClick", function()
 		local id = shownId
 		f:Hide()
-		if id and QL.Open then QL.Open(id) end
+		if id and QL.ShowQuestOnMap then
+			local ok, stage = pcall(QL.QuestStage, id, QL.Context())
+			QL.ShowQuestOnMap(id, ok and stage or nil)
+		end
 	end)
 	f:SetScript("OnHide", function() shownId = nil end)
 	f:Hide()
@@ -591,7 +594,7 @@ local function draw(id)
 	frame.scroll:SetContentHeight(y)
 	local half = math.floor((W - 4 - PAD * 2 - 8) / 2)
 	frame.arrow:SetSize(half, 32); frame.arrow:ClearAllPoints(); frame.arrow:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", PAD, 12)
-	frame.tree:SetSize(half, 32); frame.tree:ClearAllPoints(); frame.tree:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -PAD - 2, 12)
+	frame.where:SetSize(half, 32); frame.where:ClearAllPoints(); frame.where:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -PAD - 2, 12)
 end
 
 function QL.ShowQuestDetail(id)

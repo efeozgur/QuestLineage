@@ -321,7 +321,7 @@ function QL.StepModel(ctx)
 	for i = current + 1, #stops do
 		local stop = stops[i]
 		if not stop.done then
-			local item = { index = i, person = stop.person, zone = stop.zone, text = stop.steps[1].text, known = stop.known }
+			local item = { index = i, id = stop.steps[1].id, person = stop.person, zone = stop.zone, text = stop.steps[1].text, known = stop.known }
 			model.thenAll[#model.thenAll + 1] = item
 			if #model.thenList < THEN_MAX then model.thenList[#model.thenList + 1] = item else model.more = model.more + 1 end
 		end
@@ -766,17 +766,34 @@ local function build()
 	frame.skip:SetPoint("RIGHT", frame.map, "LEFT", -6, 0)
 	frame.sep1 = hline(frame)
 
-	-- the stop: an accent bar, a talk or work sign, the person (a click shows the stop on the map)
+	-- the stop: ONE card (design "Journey", 2026-12-08): the giver's 3D face, what to do, who and where,
+	-- two buttons; a click on it points the arrow at the stop
 	local head = CreateFrame("Button", nil, frame)
-	head.bg = T.Fill(head, { C.accent[1], C.accent[2], C.accent[3], 0.07 }, "BACKGROUND")
-	head.bar = head:CreateTexture(nil, "ARTWORK")
-	head.bar:SetTexture(T.WHITE)
-	head.bar:SetPoint("TOPLEFT"); head.bar:SetPoint("BOTTOMLEFT")
-	head.bar:SetWidth(3)
-	tint(head.bar, C.accent)
-	head.icon = head:CreateTexture(nil, "ARTWORK")
-	head.icon:SetSize(18, 18)
-	head.icon:SetPoint("TOPLEFT", 14, -9)
+	head.face = T.RoundCard(head, { 0.085, 0.125, 0.235, 1 }, { 0.51, 0.42, 0.2, 1 }, 14)
+	-- the face: a frozen 3D portrait (a creature that is not known: the sign of talk or work)
+	head.pframe = CreateFrame("Frame", nil, head)
+	head.pframe:SetSize(52, 52)
+	head.pframe:SetPoint("TOPLEFT", 14, -14)
+	head.pframe.face = T.RoundCard(head.pframe, { 0.17, 0.15, 0.3, 1 }, { 0.47, 0.39, 0.78, 1 }, 10)
+	head.icon = head.pframe:CreateTexture(nil, "ARTWORK")
+	head.icon:SetSize(22, 22)
+	head.icon:SetPoint("CENTER")
+	head.model = QL.NewCreatureModel and QL.NewCreatureModel(head.pframe) or nil
+	if head.model then
+		head.model:SetPoint("TOPLEFT", 3, -3)
+		head.model:SetPoint("BOTTOMRIGHT", -3, 3)
+		head.model:Hide()
+	end
+	-- the quest mark on the face's corner (! to take, ? to hand in), above the model
+	head.badgeFrame = CreateFrame("Frame", nil, head.pframe)
+	head.badgeFrame:SetAllPoints()
+	head.badgeFrame:SetFrameLevel((head.pframe:GetFrameLevel() or 1) + 6)
+	head.badge = head.badgeFrame:CreateTexture(nil, "OVERLAY")
+	head.badge:SetSize(16, 16)
+	head.badge:SetPoint("BOTTOMRIGHT", 5, -5)
+	head.tag = T.Pill(head)
+	head.tag:SetPoint("TOPLEFT", 76, -14)
+	head.tag:SetHeight(18)
 	-- a click points the arrow at the stop (the pin button shows it on the map); the current stop while
 	-- off route = back to the route
 	head:RegisterForClicks("LeftButtonUp", "RightButtonUp")
@@ -820,20 +837,48 @@ local function build()
 		head.remove = rb
 	end
 	head.info = infoButton(head)
-	local link = T.STATUS.active
-	frame.person = textRow(head, 15, { link[1], link[2], link[3], 1 }, true)
+	local green = T.STATUS.done
+	frame.person = textRow(head, 15, C.text, true)
 	frame.person:SetJustifyH("LEFT")
-	frame.person:SetPoint("TOPLEFT", 40, -7)
+	frame.person:SetPoint("TOPLEFT", 76, -36)
 	frame.zone = textRow(head, 11, C.muted)
 	frame.zone:SetJustifyH("LEFT")
-	-- what to do at the stop and how far: "Turn in · 3 quests · ~45 yd"
+	head.dungeon = textRow(head, 11, { 0.74, 0.69, 0.94, 1 }, true)
+	head.dungeon:SetJustifyH("LEFT")
+	head.dist = textRow(head, 11, { green[1], green[2], green[3], 1 }, true)
+	head.dist:SetJustifyH("LEFT")
+	-- what to do at the stop and how far, as one line of text (the card says it with its tag; the menu
+	-- and the tests use this)
 	frame.action = textRow(head, 12, C.accent, true)
 	frame.action:SetJustifyH("LEFT")
+	frame.action:Hide()
+	-- the two buttons: point the arrow (the stop itself, or back to the route), and the map
+	head.go = toolButton(head, L("Point the arrow here"), 180, function()
+		local stop = shownStop()
+		if not stop then return end
+		local isCurrent = lastModel and lastModel.stops[lastModel.current] == stop
+		if isCurrent and QL.RouteOff and QL.RouteOff() and QL.ResumeRoute then QL.ResumeRoute(); QL.RefreshSteps(); return end
+		local step = stop.lead
+		if not step then for _, s in ipairs(stop.steps) do if not s.done then step = s; break end end end
+		if step and QL.SetArrowTarget then QL.SetArrowTarget(step.id) end
+		QL.RefreshSteps()
+	end, nil, true)
+	head.go:SetHeight(26)
+	head.where = toolButton(head, L("Show on the map"), 140, function()
+		local stop = shownStop()
+		if stop and stop.point and QL.ShowSpotOnWorldMap then QL.ShowSpotOnWorldMap(stop.point) end
+	end, nil, false)
+	head.where:SetHeight(26)
 
 	-- the middle of the window (the stop's work, the lists) scrolls when it does not fit: its rows live in
 	-- frame.content, whose y positions start at 0 at its top; the footer hangs under it on frame.foot
 	frame.scroll = T.Scroll(frame)
 	frame.content = frame.scroll.child
+	-- the stop's card lives in the scrolling part, at its top
+	frame.head:SetParent(frame.content)
+	frame.head:SetFrameLevel((frame.content:GetFrameLevel() or 1) + 4)
+	frame.taskHead = textRow(frame.content, 10, C.muted, true)
+	frame.segs = {}
 	frame.foot = CreateFrame("Frame", nil, frame)
 	frame.foot:SetSize(1, 1)
 
@@ -1289,7 +1334,7 @@ function QL.StepsOutsideRow(row, y, item, routing)
 	local C = QL.Theme.HUD
 	local fit = item.fit
 	local fc = fitColor(fit and fit.verdict)
-	local label = (item.level and ("[" .. item.level .. "] ") or "") .. item.text
+	local label = (item.level and ("[" .. item.level .. "] ") or "") .. item.text .. QL.StepsDungeonTag(item.id)
 	local brief = QL.RouteFitBrief and QL.RouteFitBrief(fit)
 	if brief and brief ~= "" then
 		local lc = (fit.verdict == "good") and C.muted or fc
@@ -1338,30 +1383,77 @@ function QL.StepsElsewhereRow(row, y, item, routing)
 	return nextY
 end
 
--- a step of the stop: its sign (! to pick up, ? to hand in, a ring for work, a tick when done), the
--- verb and the quest's name, and on the right the box to tick it by hand (not on work the game has
--- already counted as done)
+-- The "Journey" layout (design chosen by the user, 2026-12-08, mock PoleFoto/onizleme-gorev-listesi-yeni.png):
+-- a bar of the route's stops, one card for the stop (the giver's 3D face, what to do, who, where, two
+-- buttons), each task a card of its own (level, XP and dungeon as tags, the work's counters inside), the next
+-- stops as small cards in two columns. The "done by hand" button is a pill that shows only while the mouse
+-- is on the task (or while it is ticked, to undo it): never beside the "i", so a slip cannot tick a step.
+local CARD_FILL, CARD_LINE = { 0.07, 0.1, 0.2, 1 }, nil
+
+-- a round sign: a dark disc with a ring in the stage's colour and the picture in it
+local function signDisc(parent, size)
+	local T = QL.Theme
+	local f = CreateFrame("Frame", nil, parent)
+	f:SetSize(size, size)
+	f.face = T.RoundCard(f, { 0.08, 0.12, 0.22, 1 }, { 0.4, 0.45, 0.6, 1 }, size / 2)
+	f.icon = f:CreateTexture(nil, "OVERLAY")
+	f.icon:SetSize(math.floor(size * 0.55), math.floor(size * 0.55))
+	f.icon:SetPoint("CENTER")
+	function f:SetSign(file, col)
+		self.icon:SetTexture(file)
+		tint(self.icon, col)
+		self.face:SetFill({ col[1] * 0.16 + 0.04, col[2] * 0.16 + 0.05, col[3] * 0.16 + 0.09, 1 })
+		self.face:SetLine({ col[1], col[2], col[3], 1 })
+	end
+	return f
+end
+
+-- tags under a task's name: each a small pill; a new line when the next does not fit
+local function putChips(row, x, y, maxX, chips)
+	row.chips = row.chips or {}
+	local T = QL.Theme
+	local cx, cy, lines = x, y, 1
+	for i, c in ipairs(chips) do
+		local p = row.chips[i]
+		if not p then p = T.Pill(row); p:SetHeight(18); row.chips[i] = p end
+		p:SetText(c.text, c.color)
+		local w = (QL.Theme.TextWidth and QL.Theme.TextWidth(p.text) or 0) + 18
+		if w < 30 then w = 30 end
+		p:SetWidth(w)
+		if cx > x and cx + w > maxX then cx = x; cy = cy + 22; lines = lines + 1 end
+		p:ClearAllPoints()
+		p:SetPoint("TOPLEFT", row, "TOPLEFT", cx, -cy)
+		p:Show()
+		cx = cx + w + 6
+	end
+	for i = #chips + 1, #row.chips do row.chips[i]:Hide() end
+	return lines
+end
+
 local function stepRow(i)
 	local row = frame.steps[i]
 	if row then return row end
 	local T, C = QL.Theme, QL.Theme.HUD
 	row = CreateFrame("Button", nil, frame.content)
-	row.icon = row:CreateTexture(nil, "ARTWORK")
-	row.icon:SetSize(14, 14)
-	row.icon:SetPoint("TOPLEFT", 0, -1)
+	row.card = T.RoundCard(row, CARD_FILL, C.line, 12)
+	row.disc = signDisc(row, 24)
+	row.disc:SetPoint("TOPLEFT", 12, -11)
+	row.icon = row.disc.icon
 	row.text = textRow(row, 13, C.text, true)
-	row.text:SetPoint("TOPLEFT", 22, 0)
+	row.text:SetPoint("TOPLEFT", 46, -13)
 	row.text:SetJustifyH("LEFT")
 	row.text:SetJustifyV("TOP")
+	-- the box to tick by hand: a pill
 	local box = CreateFrame("Button", nil, row)
-	box:SetSize(15, 15)
-	box:SetPoint("TOPRIGHT", -2, -1)
-	box.face = T.RoundCard(box, { 0, 0, 0, 0 }, C.muted, 3)
+	box:SetHeight(20)
+	box.face = T.RoundCard(box, { 0.07, 0.24, 0.19, 1 }, { 0.16, 0.47, 0.35, 1 }, 10)
 	box.check = box:CreateTexture(nil, "OVERLAY")
 	box.check:SetTexture(MEDIA .. "step_check")
-	box.check:SetSize(12, 12)
-	box.check:SetPoint("CENTER")
+	box.check:SetSize(11, 11)
+	box.check:SetPoint("LEFT", 8, 0)
 	tint(box.check, T.STATUS.done)
+	box.label = textRow(box, 10, { T.STATUS.done[1], T.STATUS.done[2], T.STATUS.done[3], 1 }, true)
+	box.label:SetPoint("LEFT", 23, 0)
 	box:SetScript("OnClick", function(self)
 		local s = self.step
 		if s then QL.StepsTick(s.id, s.stage, not s.ticked) end
@@ -1370,7 +1462,10 @@ local function stepRow(i)
 		return self.step and (self.step.ticked and L("Done by hand: click to undo") or L("Mark as done by hand (the route lets it go)")) or nil
 	end)
 	row.box = box
+	box:Hide()
 	row.info = infoButton(row)
+	row.info:ClearAllPoints()
+	row.info:SetPoint("TOPRIGHT", row, "TOPRIGHT", -10, -11)
 	row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 	row:SetScript("OnClick", function(self, button)
 		if not self.questId then return end
@@ -1381,48 +1476,167 @@ local function stepRow(i)
 			QL.RefreshSteps()
 		end
 	end)
+	-- the box shows while the mouse is anywhere on the task (a child under the mouse takes the OnLeave
+	-- from the task, so the task asks every 0.1 s)
+	local waited = 0
+	row:SetScript("OnUpdate", function(self, dt)
+		waited = waited + (dt or 0)
+		if waited < 0.1 then return end
+		waited = 0
+		local b = self.box
+		if not b.step or not b.canTick then return end
+		local over = self.IsMouseOver and self:IsMouseOver()
+		local want = (b.step.ticked == true) or over == true
+		if b:IsShown() ~= want then b:SetShown(want) end
+	end)
 	addTip(row, L("Click: point the arrow  ·  Right-click: quest info"))
 	frame.steps[i] = row
 	return row
 end
 
+-- " [Dungeon: Deadmines]" in the muted colour after a quest done inside a dungeon, raid or battleground,
+-- else ""
+function QL.StepsDungeonTag(id)
+	local d = QL.QuestDungeon and id and QL.QuestDungeon(id)
+	if not d then return "" end
+	local kind = d.kind == "raid" and L("Raid") or (d.kind == "battleground" and L("Battleground") or L("Dungeon"))
+	local C = QL.Theme.HUD
+	return " " .. hex(C.muted) .. "[" .. kind .. (d.name and (": " .. d.name) or "") .. "]|r"
+end
+
+-- "DUNGEON · Gnomeregan" (raid / battleground likewise), or nil
+local function dungeonChip(id)
+	local d = QL.QuestDungeon and id and QL.QuestDungeon(id)
+	if not d then return nil end
+	local kind = d.kind == "raid" and L("Raid") or (d.kind == "battleground" and L("Battleground") or L("Dungeon"))
+	return kind:upper() .. (d.name and ("  ·  " .. d.name) or "")
+end
+
+-- a task: its sign, its name, tags (level, XP, dungeon) and the "i"; the work's counters follow under it
+-- (put by the caller) and closeStep draws the card round all of it. Returns the y under the tags.
+local VIOLET = { 0.74, 0.69, 0.94, 1 }
 local function putStep(row, y, s)
 	local T, C = QL.Theme, QL.Theme.HUD
 	row.questId = s.id
 	row.box.step = s
+	row.top = y
 	row:ClearAllPoints()
 	row:SetPoint("TOPLEFT", 14, y)
 	row:SetWidth(ROW_W)
-	local verbC = s.done and C.muted or C.text
-	local titleC = s.done and C.muted or T.STATUS.ready
-	row.text:SetText(hex(verbC) .. L(VERB[s.stage] or "Do") .. ":|r " .. hex(titleC) .. "\226\128\156" .. QL.QuestTitle(s.id) .. "\226\128\157|r")
-	local h = fit(row.text, ROW_W - 22 - 24, 16)
-	if s.done and not s.ticked then
-		row.icon:SetTexture(MEDIA .. "step_check"); tint(row.icon, T.STATUS.done)
+	local byHand = s.ticked == true
+	local gameDone = s.done and not s.ticked -- the game counted it: no box
+	local col, file
+	if s.done then
+		col, file = T.STATUS.done, "step_check"
 	elseif s.stage == "pickup" then
-		row.icon:SetTexture(MEDIA .. "mark_excl"); tint(row.icon, T.STATUS.ready)
+		col, file = T.STATUS.ready, "mark_excl"
 	elseif s.stage == "turnin" then
-		row.icon:SetTexture(MEDIA .. "mark_query"); tint(row.icon, T.STATUS.ready)
+		col, file = T.STATUS.ready, "mark_query"
 	else
-		row.icon:SetTexture(MEDIA .. "ring"); tint(row.icon, C.accent)
+		col, file = C.accent, "ring"
 	end
-	-- the box: open work and work ticked by hand; work the game counted as done has none
-	row.box:SetShown(not (s.done and not s.ticked))
+	row.disc:SetSign(MEDIA .. file, col)
+	local titleC = s.done and C.muted or C.text
+	row.text:SetTextColor(titleC[1], titleC[2], titleC[3], 1)
+	row.text:SetText(QL.QuestTitle(s.id))
+	local h = fit(row.text, ROW_W - 46 - 10 - 26, 16)
+	-- tags: the level, the XP (at your level), the dungeon
+	local chips = {}
+	local lvl = QL.QuestLevel and QL.QuestLevel(s.id)
+	if byHand then
+		chips[#chips + 1] = { text = L("Done by hand"), color = T.STATUS.done }
+	elseif not s.done then
+		if lvl then chips[#chips + 1] = { text = L("Lv %d"):format(lvl), color = C.muted } end
+		local xp
+		if QL.QuestXPAt and lvl then
+			local ok, v = pcall(QL.QuestXPAt, s.id, (QL.Context and QL.Context().level) or lvl)
+			xp = ok and type(v) == "number" and v > 0 and v or nil
+		end
+		if xp and QL.XPText then chips[#chips + 1] = { text = "+" .. QL.XPText(xp), color = T.STATUS.done } end
+		local dc = dungeonChip(s.id)
+		if dc then chips[#chips + 1] = { text = dc, color = VIOLET } end
+	end
+	local cy = 13 + h + 6
+	local lines = #chips > 0 and putChips(row, 46, cy, ROW_W - 10, chips) or 0
+	if #chips == 0 then for _, p in ipairs(row.chips or {}) do p:Hide() end end
+	-- the box: only for work still open, or one ticked by hand (to undo); shown while the mouse is on the task
+	row.box.canTick = not gameDone
+	row.box.label:SetText(byHand and L("Undo") or L("Mark as done"))
+	local lw = QL.Theme.TextWidth and QL.Theme.TextWidth(row.box.label) or 0
+	row.box:SetWidth(math.max(60, lw + 34))
+	row.box:SetHeight(18)
+	row.box:ClearAllPoints()
+	row.box:SetPoint("TOPRIGHT", row, "TOPRIGHT", -10, -(cy + (lines - 1) * 22))
+	row.box:SetShown(byHand)
 	row.info.questId = s.id
-	-- the details button sits right after the name (a long name: in the left margin under the sign), never
-	-- beside the box that ticks the step
-	row.info:ClearAllPoints()
-	local tw = QL.Theme.TextWidth and QL.Theme.TextWidth(row.text) or 0
-	if h <= G(18) and 22 + tw + 8 + 17 <= ROW_W - 28 then
-		row.info:SetPoint("TOPLEFT", row, "TOPLEFT", 22 + tw + 8, 0)
-	else
-		row.info:SetPoint("TOPLEFT", row, "TOPLEFT", 0, -18)
-	end
 	row.info:Show()
-	row.box.check:SetShown(s.ticked == true)
-	row:SetHeight(h + 2)
+	local bottom = cy + (lines > 0 and (lines * 22 - 4) or (gameDone and -6 or 18))
+	row:SetHeight(bottom + 12)
+	return y - bottom
+end
+
+-- the card is as tall as the task and the work listed under it
+local function closeStep(row, yEnd)
+	local total = row.top - yEnd + 12
+	row:SetHeight(total)
 	row:Show()
-	return y - (h + 8)
+	return row.top - total - 8
+end
+
+-- a stop after the current one: a small card (number, who, what to do, where / how far)
+local THEN_H = 54
+local function thenRow(pool, i)
+	local row = pool[i]
+	if row then return row end
+	local T, C = QL.Theme, QL.Theme.HUD
+	row = CreateFrame("Frame", nil, frame.content)
+	row.card = T.RoundCard(row, CARD_FILL, C.line, 12)
+	row.disc = CreateFrame("Frame", nil, row)
+	row.disc:SetSize(22, 22)
+	row.disc:SetPoint("TOPLEFT", 10, -10)
+	row.disc.face = T.RoundCard(row.disc, { 0, 0, 0, 0 }, C.muted, 11)
+	row.num = textRow(row.disc, 11, C.muted, true)
+	row.num:SetPoint("CENTER")
+	row.num:SetJustifyH("CENTER")
+	row.text = textRow(row, 12, C.text, true)
+	row.text:SetPoint("TOPLEFT", 38, -9)
+	row.text:SetJustifyH("LEFT")
+	row.what = textRow(row, 10, C.muted)
+	row.what:SetPoint("TOPLEFT", 38, -25)
+	row.what:SetJustifyH("LEFT")
+	row.where = textRow(row, 10, C.dim)
+	row.where:SetPoint("TOPLEFT", 38, -38)
+	row.where:SetJustifyH("LEFT")
+	pool[i] = row
+	return row
+end
+
+local function putThen(row, y, col, item, eta)
+	local colW = math.floor((ROW_W - 8) / 2)
+	row:ClearAllPoints()
+	row:SetPoint("TOPLEFT", 14 + col * (colW + 8), y)
+	row:SetSize(colW, THEN_H)
+	row.num:SetText(tostring(item.index or ""))
+	row.text:SetWidth(colW - 38 - 8)
+	row.what:SetWidth(colW - 38 - 8)
+	row.where:SetWidth(colW - 38 - 8)
+	row.text:SetText(item.person or item.text or "")
+	-- "Pick up: Quest name" -> what to do is the part before the colon
+	local verb = item.text and item.text:match("^(.-):")
+	local what = verb or (item.person and item.text) or ""
+	if eta then what = what .. "  \194\183  " .. eta end
+	row.what:SetText(what)
+	-- a dungeon quest says so (in violet) where the zone would be
+	local dc = item.id and dungeonChip(item.id)
+	if dc then
+		row.where:SetText(dc)
+		row.where:SetTextColor(VIOLET[1], VIOLET[2], VIOLET[3], 1)
+	else
+		row.where:SetText(item.zone or L("place not known"))
+		local dim = QL.Theme.HUD.dim
+		row.where:SetTextColor(dim[1], dim[2], dim[3], 1)
+	end
+	row:Show()
 end
 
 -- A quest's details: the "i" button after a quest's name and a right click on it open the quest detail card
@@ -1445,6 +1659,7 @@ local BODY = { "prev", "counter", "next", "more", "search", "map", "skip", "head
 local function showBody(shown)
 	for _, key in ipairs(BODY) do frame[key]:SetShown(shown) end
 	if not shown then
+		frame.taskHead:Hide()
 		frame.back:Hide(); frame.start:Hide(); frame.nearHead:Hide(); frame.doneRow:Hide(); frame.outRow:Hide(); frame.outFit:Hide()
 		frame.thenHead:Hide(); frame.expand:Hide(); frame.todoHead:Hide(); frame.pace:Hide(); frame.paceIcon:Hide(); frame.sep2:Hide()
 		frame.barLabel:Hide(); frame.action:Hide()
@@ -1630,6 +1845,7 @@ function QL.RefreshSteps()
 	-- as the counter: a text with no size of its own came out 1 x 0 and was not drawn
 	frame.band:SetSize(bandW > 0 and bandW + 2 or 1, 14)
 	showBody(not minimized)
+	for _, t in ipairs(frame.segs) do t:Hide() end
 	showFinished(false)
 	-- the route just finished: its card instead of the stops
 	if model.finished and not minimized then
@@ -1678,6 +1894,30 @@ function QL.RefreshSteps()
 	frame.start:SetPoint("TOPLEFT", 12, navY)
 	frame.start:SetShown(model.idle == true)
 	local y = navY - 34
+	-- the route as a bar of its stops: done green, this one gold, the rest dim (one piece for each stop, up to 20)
+	if not model.idle and model.total > 0 then
+		local n = math.min(model.total, 20)
+		local gap = 4
+		local segW = math.max(4, (ROW_W - (n - 1) * gap) / n)
+		for k = 1, n do
+			local seg = frame.segs[k]
+			if not seg then
+				seg = frame:CreateTexture(nil, "ARTWORK")
+				seg:SetTexture(T.WHITE)
+				seg:SetHeight(5)
+				frame.segs[k] = seg
+			end
+			local idx = n == model.total and k or math.ceil(k * model.total / n)
+			local st = model.stops[idx]
+			local c = (idx == shownIndex) and T.STATUS.ready or ((st and st.done) and T.STATUS.done or C.line)
+			seg:SetVertexColor(c[1], c[2], c[3], 1)
+			seg:ClearAllPoints()
+			seg:SetPoint("TOPLEFT", frame, "TOPLEFT", 14 + (k - 1) * (segW + gap), y)
+			seg:SetWidth(segW)
+			seg:Show()
+		end
+		y = y - 14
+	end
 	placeLine(frame.sep1, y)
 	y = y - 8
 	-- off the route: the way back, first thing under the tools
@@ -1687,14 +1927,44 @@ function QL.RefreshSteps()
 		frame.back:SetPoint("TOPLEFT", 14, y)
 		y = y - 32
 	end
-	-- the stop: its person and zone, each in full
+	-- the stop: ONE card at the top of the scrolling part (the giver's face, what to do, who, where, buttons)
 	local head = frame.head
 	head:ClearAllPoints()
-	head:SetPoint("TOPLEFT", 1, y)
-	head:SetPoint("TOPRIGHT", -1, y)
-	local work = stop and stop.steps[1] and stop.steps[1].stage == "objective" and stop.person == QL.QuestTitle(stop.steps[1].id)
-	head.icon:SetTexture(MEDIA .. (work and "obj_slay" or "obj_talk"))
+	head:SetPoint("TOPLEFT", frame.content, "TOPLEFT", 8, 0)
+	head:SetWidth(ROW_W + 12)
+	local lead = stop and stop.lead
+	if stop and not lead then
+		for _, s in ipairs(stop.steps) do if not s.done then lead = s; break end end
+		lead = lead or stop.steps[1]
+	end
+	local stage = lead and lead.stage
+	-- the face: the creature that gives or takes the quest, a frozen 3D portrait
+	local npc
+	if lead and (stage == "pickup" or stage == "turnin") then
+		local who = (stage == "pickup" and QL.QuestStarter and QL.QuestStarter(lead.id)) or (stage == "turnin" and QL.QuestFinisher and QL.QuestFinisher(lead.id)) or nil
+		if who and who.kind == "npc" then npc = who.id end
+	end
+	local faceShown = false
+	if npc and head.model and QL.SetCreatureModel then
+		head.model.facing = -0.35
+		faceShown = QL.SetCreatureModel(head.model, npc, 1.7, true)
+	end
+	if head.model and not faceShown then head.model:Hide(); head.model.npcId = nil end
+	head.icon:SetShown(not faceShown)
+	head.icon:SetTexture(MEDIA .. (stage == "objective" and "obj_slay" or "obj_talk"))
 	tint(head.icon, C.muted)
+	head.badge:SetShown(stage == "pickup" or stage == "turnin")
+	if stage == "pickup" then head.badge:SetTexture(MEDIA .. "mark_excl"); tint(head.badge, T.STATUS.ready)
+	elseif stage == "turnin" then head.badge:SetTexture(MEDIA .. "mark_query"); tint(head.badge, T.STATUS.ready) end
+	-- what to do here, in a tag
+	local tagText = stage == "pickup" and L("TAKE THE QUEST") or (stage == "turnin" and L("HAND IN THE QUEST") or (stage and L("DO THE WORK")) or "")
+	local tagCol = stage == "objective" and C.accent or T.STATUS.ready
+	head.tag:SetShown(tagText ~= "")
+	if tagText ~= "" then
+		head.tag:SetText(tagText, tagCol)
+		local tw0 = QL.Theme.TextWidth and QL.Theme.TextWidth(head.tag.text) or 0
+		if tw0 > 0 then head.tag:SetWidth(tw0 + 20) end
+	end
 	frame.person:SetText(stop and (stop.person or QL.QuestTitle(stop.steps[1].id)) or L("No quest is open right now"))
 	-- the x: only while a route runs and this stop has a quest that is part of it
 	local leadId = stop and stop.lead and stop.lead.id or (stop and stop.steps[1] and stop.steps[1].id)
@@ -1702,39 +1972,65 @@ function QL.RefreshSteps()
 	frame.head.remove.questId = canRemove and leadId or nil
 	frame.head.remove:SetShown(canRemove)
 	frame.head.info.questId = leadId
-	frame.head.info:SetShown(leadId ~= nil)
-	local ph = fit(frame.person, ROW_W - (canRemove and 56 or 30), 18)
-	-- the button sits after the person's name (a long name: under the sign), away from the x
-	frame.head.info:ClearAllPoints()
-	local ptw = QL.Theme.TextWidth and QL.Theme.TextWidth(frame.person) or 0
-	if ph <= G(22) and 40 + ptw + 8 + 17 <= ROW_W - (canRemove and 56 or 30) then
-		frame.head.info:SetPoint("TOPLEFT", frame.head, "TOPLEFT", 40 + ptw + 8, -8)
-	else
-		frame.head.info:SetPoint("TOPLEFT", frame.head, "TOPLEFT", 16, -32)
-	end
+	frame.head.info:SetShown(false) -- every task has its own "i"
+	local textW = ROW_W + 12 - 76 - 36
+	local ph = fit(frame.person, textW, 18)
 	frame.zone:ClearAllPoints()
-	frame.zone:SetPoint("TOPLEFT", frame.person, "BOTTOMLEFT", 0, -2)
+	frame.zone:SetPoint("TOPLEFT", frame.person, "BOTTOMLEFT", 0, -3)
 	frame.zone:SetText(stop and (stop.zone or L("place not known")) or L("Take a quest, or start a guide from My adventure."))
 	frame.zone:SetTextColor(unpack((stop and stop.zone) and C.muted or C.dim))
-	local zh = fit(frame.zone, ROW_W - 30, 14)
-	local headH = 7 + ph + 2 + zh + 8
-	-- what to do here and how far: "Turn in · 3 quests · ~45 yd" (straight line from you)
-	local actionText = QL.StepsActionText(stop)
-	frame.action:SetShown(actionText ~= nil)
-	if actionText then
-		local ac = stop.verb == "objective" and C.accent or T.STATUS.ready
-		frame.action:SetTextColor(ac[1], ac[2], ac[3], 1)
-		frame.action:ClearAllPoints()
-		frame.action:SetPoint("TOPLEFT", frame.zone, "BOTTOMLEFT", 0, -4)
-		frame.action:SetText(actionText)
-		headH = headH + fit(frame.action, ROW_W - 30, 14) + 4
+	local zh = fit(frame.zone, textW, 14)
+	local blockH = 36 + ph + 2 + zh
+	-- how far (a straight line from you), in words
+	local distText
+	if stop and type(stop.dist) == "number" and QL.FormatDistance then
+		distText = QL.FormatDistance(stop.dist)
+		if stop.dist < 40 then distText = distText .. "  ·  " .. L("very close") end
 	end
+	head.dist:ClearAllPoints()
+	head.dist:SetPoint("TOPLEFT", frame.zone, "BOTTOMLEFT", 0, -4)
+	head.dist:SetText(distText or "")
+	head.dist:SetShown(distText ~= nil)
+	if distText then blockH = blockH + 4 + G(14) end
+	-- a dungeon quest at this stop says so
+	local dgText = lead and dungeonChip(lead.id)
+	head.dungeon:ClearAllPoints()
+	head.dungeon:SetPoint("TOPLEFT", distText and head.dist or frame.zone, "BOTTOMLEFT", 0, -4)
+	head.dungeon:SetText(dgText or "")
+	head.dungeon:SetShown(dgText ~= nil)
+	if dgText then blockH = blockH + 4 + G(14) end
+	-- the text for the tests and the menu
+	local actionText = QL.StepsActionText(stop)
+	frame.action:SetText(actionText or "")
+	-- the buttons
+	local hasStop = stop ~= nil
+	head.go:SetShown(hasStop)
+	head.where:SetShown(hasStop)
+	local by = math.max(14 + 52, blockH) + 12
+	local inner = ROW_W + 12 - 28
+	local goW = math.floor(inner * 0.56)
+	head.go:ClearAllPoints(); head.go:SetPoint("TOPLEFT", head, "TOPLEFT", 14, -by); head.go:SetWidth(goW)
+	head.where:ClearAllPoints(); head.where:SetPoint("TOPLEFT", head, "TOPLEFT", 14 + goW + 8, -by); head.where:SetWidth(inner - goW - 8)
+	local canMap = stop ~= nil and stop.point ~= nil
+	head.where:SetAlpha(canMap and 1 or 0.4)
+	if head.where.SetEnabled then head.where:SetEnabled(canMap) end
+	local headH = hasStop and (by + 26 + 14) or (blockH + 14)
 	head:SetHeight(headH)
 	head:Show()
-	y = y - headH - 10
 	-- what is above stays; the stop's work and the lists below scroll (rows sit in frame.content, y from 0)
 	local topY = y
-	y = 0
+	y = -headH - 14
+	-- the tasks: a heading with their count
+	local cnt = 0
+	local doneOpen0 = db.stepsDoneOpen == true
+	for _, s in ipairs(stop and stop.steps or {}) do if (s.done and doneOpen0) or not s.done then cnt = cnt + 1 end end
+	frame.taskHead:SetShown(cnt > 0)
+	if cnt > 0 then
+		frame.taskHead:ClearAllPoints()
+		frame.taskHead:SetPoint("TOPLEFT", 14, y)
+		frame.taskHead:SetText(L("AT THIS STOP") .. "  " .. hex(C.dim) .. L("%d quests"):format(cnt) .. "|r")
+		y = y - G(22)
+	end
 	-- the stop's work: what is done folds on one row (open: listed with its ticks); what is left, each
 	-- with its box, and under a work step its objectives with their counters
 	local done = stop and stop.doneCount or 0
@@ -1752,22 +2048,22 @@ function QL.RefreshSteps()
 	end
 	local n, nl = 0, 0
 	for _, s in ipairs(stop and stop.steps or {}) do
-		if s.done and doneOpen then
+		if (s.done and doneOpen) or not s.done then
 			n = n + 1
-			y = putStep(stepRow(n), y, s)
-		elseif not s.done then
-			-- the headline already names this quest and its work is listed: no "Do: <same name>" row
-			local asHeadline = s.stage == "objective" and s.objectives and #s.objectives > 0 and stop.person == QL.QuestTitle(s.id)
-			if not asHeadline then
-				n = n + 1
-				y = putStep(stepRow(n), y, s)
+			local row = stepRow(n)
+			y = putStep(row, y, s)
+			if not s.done then
+				for _, o in ipairs(s.objectives or {}) do
+					nl = nl + 1
+					local oc = o.done and T.STATUS.done or C.muted
+					local count = o.need and { have = o.have or 0, need = o.need, done = o.done } or nil
+					local lr = linePool(frame.lines, nl, 11, C.muted)
+					y = putRow(lr, y, o.text, oc, o.done and 0.8 or 1, o.done and "disc" or "ring", oc, s.id, 46, count)
+					lr:SetWidth(ROW_W - 46 - 12)
+					y = y - 2
+				end
 			end
-			for _, o in ipairs(s.objectives or {}) do
-				nl = nl + 1
-				local oc = o.done and T.STATUS.done or C.muted
-				local count = o.need and { have = o.have or 0, need = o.need, done = o.done } or nil
-				y = putRow(linePool(frame.lines, nl, 11, C.muted), y, o.text, oc, o.done and 0.8 or 1, o.done and "disc" or "ring", oc, s.id, asHeadline and 0 or 22, count)
-			end
+			y = closeStep(row, y)
 		end
 	end
 	hidePool(frame.steps, n + 1)
@@ -1851,34 +2147,35 @@ function QL.RefreshSteps()
 	hidePool(frame.nears, near + 1)
 	-- the next stop: who, and where with the time to walk there (an estimate)
 	local nx = current and model.next or nil
-	if nx then
-		y = y - 6
-		local what = nx.person and nx.person ~= nx.text and (nx.person .. ": " .. nx.text) or nx.text
-		local parts = { nx.zone or L("place not known") }
-		local eta = nx.secs and QL.TravelText and QL.TravelText(nx.secs)
-		if eta then parts[#parts + 1] = L("%s, straight line"):format(eta) end
-		local text = L("Next: %s"):format(what or "") .. "\n" .. hex(C.muted) .. table.concat(parts, "  \194\183  ") .. "|r"
-		y = putRow(linePool(frame.nexts, 1, 12, C.text), y, text, C.text, 1, "step_chev_r", C.accent, nil)
-		y = y - 2
-	end
-	hidePool(frame.nexts, nx and 2 or 1)
-	-- then: the stops after the next one, the first few or all of them (Show all / Show fewer)
+	hidePool(frame.nexts, 1)
+	-- then: the stops after this one, numbered (the first few or all of them: Show all / Show fewer); the
+	-- next one says how long the walk is
 	local t = 0
 	local open = db.stepsThenOpen == true
 	local rest = {}
-	for i, item in ipairs(open and model.thenAll or model.thenList) do if i > 1 then rest[#rest + 1] = item end end
+	for _, item in ipairs(open and model.thenAll or model.thenList) do rest[#rest + 1] = item end
 	local showThen = #rest > 0 and current
 	frame.thenHead:SetShown(showThen)
 	if showThen then
-		y = y - 6
+		y = y - 10
 		frame.thenHead:ClearAllPoints()
 		frame.thenHead:SetPoint("TOPLEFT", 14, y)
 		frame.thenHead:SetText(L("THEN"))
-		y = y - G(16)
+		y = y - G(20)
+		local idx = 0
+		local rowTop = y
 		for _, item in ipairs(rest) do
 			t = t + 1
-			local who = item.person or item.text
-			y = putRow(linePool(frame.thens, t, 11, C.muted), y, who .. (item.zone and ("  ·  " .. item.zone) or ""), C.muted, 1, "ring", C.dim, nil)
+			local col = idx % 2
+			if col == 0 then rowTop = y end
+			local eta
+			if nx and item.index == nx.index and nx.secs and QL.TravelText then
+				local tt = QL.TravelText(nx.secs)
+				eta = tt and L("%s, straight line"):format(tt)
+			end
+			putThen(thenRow(frame.thens, t), rowTop, col, item, eta)
+			idx = idx + 1
+			if col == 1 or idx == #rest then y = rowTop - THEN_H - 8 end
 		end
 	end
 	if showThen and model.more > 0 then
@@ -2053,7 +2350,16 @@ end
 QL.On("STATE_CHANGED", onChange)
 QL.On("ROUTE_CHANGED", onChange)
 -- the texts were written again with the real font: their heights change, so the rows are laid out again
-QL.On("TEXTS_REWRITTEN", function() if frame and frame:IsShown() and QL.RefreshSteps then pcall(QL.RefreshSteps) end end)
+-- the new font's text widths are right a moment after the change: lay out once more then (the "i" button
+-- is placed from a measured width)
+QL.On("TEXTS_REWRITTEN", function()
+	if frame and frame:IsShown() and QL.RefreshSteps then
+		pcall(QL.RefreshSteps)
+		if C_Timer and C_Timer.After then
+			C_Timer.After(0.3, function() if frame and frame:IsShown() and QL.RefreshSteps then pcall(QL.RefreshSteps) end end)
+		end
+	end
+end)
 QL.On("ARROW_CHANGED", function() if QL.RefreshSteps then QL.RefreshSteps() end end)
 
 -- /ql steps text: every text of the window that is meant to show, with what the client holds for it

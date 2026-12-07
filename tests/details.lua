@@ -101,6 +101,10 @@ Eq(QL.QuestDungeon(26) and QL.QuestDungeon(26).area, 1581, "dungeon by its creat
 Eq(QL.QuestDungeon(3), nil, "a field quest")
 Eq(QL.QuestDungeonArea(26), 1581, "the dungeon area alone")
 Eq(QL.QuestDungeonArea(3), nil, "no dungeon area for a field quest")
+Check(pcall(QL.DungeonQuestDebug, "26"), "the dungeon quest debug runs")
+QL.QUESTS[90] = { zoneOrSort = 1637, name = "Meet Me Inside", questLevel = 20, requiredLevel = 16, finishedBy = { { 103 } } }
+Eq(QL.QuestDungeonArea(90), 1581, "a quest handed in to someone inside the dungeon is a dungeon quest")
+QL.QUESTS[90] = nil
 local di = QL.DungeonInfo(1581)
 Eq(di and di.parent, 40, "the dungeon's parent area")
 Eq(#di.entrances, 1, "a malformed entrance is skipped")
