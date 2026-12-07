@@ -2685,6 +2685,21 @@ local TR = {
 	["Click: open the quest beside the map"] = "Tık: görevi haritanın yanında aç",
 	["No map picture for this zone on this client"] = "Bu istemcide bu bölgenin harita resmi yok",
 	["No quests to place on this map right now."] = "Şu an bu haritada gösterilecek görev yok.",
+	-- What's new 0.3.5
+	["A detail card for every quest, a red trembling arrow in a zone above your level"] = "Her görev için bir detay kartı, seviyenin üstündeki bölgede kırmızı titreyen ok",
+	["A card for every quest"] = "Her görev için bir kart",
+	["A small i after a quest's name in the steps window opens its card: what to do, where, the story, the rewards and the chain."] = "Adımlar penceresinde görev adının yanındaki küçük i kartı açar: ne yapılacak, nerede, hikâye, ödüller ve zincir.",
+	["A dungeon quest says so, and its dungeon's name opens that dungeon's page."] = "Zindan görevi bunu açıkça söyler; zindanın adına tıklayınca o zindanın sayfası açılır.",
+	["A warning arrow"] = "Uyarı oku",
+	["In a zone whose quests start 3 or more levels above you, the arrow turns red and trembles."] = "Görevleri senden 3 ya da daha çok seviye yüksekten başlayan bir bölgede ok kırmızı olur ve titrer.",
+	["Switch it off, or change how many levels above, in the Arrow settings."] = "Ok ayarlarından kapatabilir ya da kaç seviye üstü olacağını değiştirebilirsin.",
+	["Falling blocks in the air"] = "Havada düşen bloklar",
+	["A flight opens a small falling-blocks game: A and D move, W turns, S speeds up, Space drops."] = "Uçuş küçük bir düşen bloklar oyunu açar: A ve D hareket, W döndürme, S hızlandırma, Boşluk bırakma.",
+	["The information pages come back when you switch off \"Open only the game when I fly\" in the Route settings."] = "Rota ayarlarında \"Uçarken yalnız oyunu aç\" seçeneğini kapatınca bilgi sayfaları geri gelir.",
+	["After an update a card tells you what changed, with a What's new button; the pages no longer open by themselves."] = "Güncellemeden sonra bir kart neyin değiştiğini söyler ve Yenilikler düğmesi taşır; sayfalar artık kendiliğinden açılmaz.",
+	["You can switch the card off in the General settings."] = "Kartı Genel ayarlardan kapatabilirsin.",
+	["Steps"] = "Adımlar",
+	["Flights"] = "Uçuşlar",
 }
 QL.TR = TR
 
